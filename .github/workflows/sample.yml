@@ -181,13 +181,16 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
+          # Assets are named for the version, so sample-v0.2.0 gives passkey-sample-v0.2.0.apk, not
+          # passkey-sample-sample-v0.2.0.apk.
+          VERSION="${TAG#sample-}"
           for level in prod test dev; do
             apk=$(ls "$RUNNER_TEMP"/android-$level/*-Signed.apk | head -1)
             suffix=""
             [ "$level" = prod ] || suffix="-$level"
-            cp "$apk" "$RUNNER_TEMP/passkey-sample-$TAG$suffix.apk"
+            cp "$apk" "$RUNNER_TEMP/passkey-sample-$VERSION$suffix.apk"
           done
-          (cd "$RUNNER_TEMP/windows" && 7z a -tzip "$RUNNER_TEMP/passkey-sample-$TAG-windows-x64.zip" . > /dev/null)
+          (cd "$RUNNER_TEMP/windows" && 7z a -tzip "$RUNNER_TEMP/passkey-sample-$VERSION-windows-x64.zip" . > /dev/null)
           cd "$RUNNER_TEMP"
           {
             echo "Install steps: bam.maui.sample/README.md."
@@ -196,8 +199,8 @@ jobs:
             echo
             echo "SHA-256:"
             echo '```'
-            sha256sum "passkey-sample-$TAG.apk" "passkey-sample-$TAG-test.apk" "passkey-sample-$TAG-dev.apk" "passkey-sample-$TAG-windows-x64.zip"
+            sha256sum "passkey-sample-$VERSION.apk" "passkey-sample-$VERSION-test.apk" "passkey-sample-$VERSION-dev.apk" "passkey-sample-$VERSION-windows-x64.zip"
             echo '```'
           } > notes.md
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Passkey sample $TAG" --notes-file notes.md \
-            "passkey-sample-$TAG.apk" "passkey-sample-$TAG-test.apk" "passkey-sample-$TAG-dev.apk" "passkey-sample-$TAG-windows-x64.zip"
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Passkey sample $VERSION" --notes-file notes.md \
+            "passkey-sample-$VERSION.apk" "passkey-sample-$VERSION-test.apk" "passkey-sample-$VERSION-dev.apk" "passkey-sample-$VERSION-windows-x64.zip"

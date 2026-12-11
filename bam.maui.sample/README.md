@@ -62,6 +62,6 @@ dotnet build bam.maui.sample/bam.maui.sample.csproj -f net10.0-windows10.0.19041
 The `sample` workflow builds both on every pull request, read-only and with no secrets. A `sample-v*` tag on a commit that's on `main` runs the release job, which publishes a Release with a signed APK for each level and the Windows zip. That job alone has write access and the signing key, from the `sample-release` environment, and it waits for the owner to approve each run. The release notes give the bamtk commit and each asset's SHA-256.
 
 Release builds are signed with the key whose fingerprint is in the sign-in domain's `assetlinks.json`:
-- **CI:** the key comes from the `sample-release` environment's secrets, not repository secrets, so no other workflow run can read it.
+- **CI:** the key comes from the `sample-release` environment's secrets, not repository secrets, so only a run on a `sample-v*` tag that the owner approves can read it.
 - **Local:** set `BAM_SAMPLE_KEYSTORE`, `BAM_SAMPLE_KEY_ALIAS`, `BAM_SAMPLE_KEYSTORE_PASSWORD` and `BAM_SAMPLE_KEY_PASSWORD`.
 - **Without them** a Release build is debug-signed, and Android won't offer passkeys for the domain.
