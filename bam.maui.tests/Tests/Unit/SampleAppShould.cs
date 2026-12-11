@@ -98,6 +98,65 @@ public class SampleAppShould : UnitTestMenuContainer
     }
 
     [UnitTest]
+    public void TitleTheWindowWithTheLevelsName()
+    {
+        After.Setup(reg => reg.Set(SampleSettings.ReadBundled()))
+        .When<SampleSettings>("titles a window for prod, test and dev", (prod, reg) =>
+        {
+            return new TitleOutcome(
+                SampleApp.WindowTitle(prod),
+                SampleApp.WindowTitle(Bundled("samplesettings.test.json")),
+                SampleApp.WindowTitle(Bundled("samplesettings.dev.json")));
+        })
+        .TheTest
+        .ShouldPass<TitleOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("prod is plain: " + outcome.Prod, outcome.Prod == "Passkey Sample");
+            because.ItsTrue("test says so: " + outcome.Test, outcome.Test == "Passkey Sample (test)");
+            because.ItsTrue("dev says so: " + outcome.Dev, outcome.Dev == "Passkey Sample (dev)");
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void EndAButtonQuietlyWhenItsWindowHasClosed()
+    {
+        After.Setup(reg => reg.Set(new CallLog()))
+        .When<CallLog>("runs a move with no window, a move that works, and a move that fails another way", (log, reg) =>
+        {
+            ServiceRegistry registry = new ServiceRegistry();
+            registry.For<IPasskeyBackend>().Use(new FakePasskeyBackend(log));
+            registry.For<IPasskeyAuthenticator>().Use(new FakePasskeyAuthenticator(log));
+            registry.AddPasskeyClient(PasskeyClientFixture.ValidConfiguration());
+            SampleNavigator noWindow = new SampleNavigator(registry, () => null);
+            registry.AddPasskeyUi(noWindow);
+            bool closed = SignedInPage.WhileWindowOpenAsync(noWindow.SignInRequestedAsync).GetAwaiter().GetResult();
+            bool finished = SignedInPage.WhileWindowOpenAsync(() => Task.CompletedTask).GetAwaiter().GetResult();
+            bool otherSurfaced;
+            try
+            {
+                SignedInPage.WhileWindowOpenAsync(() => throw new InvalidOperationException("not a closed window")).GetAwaiter().GetResult();
+                otherSurfaced = false;
+            }
+            catch (InvalidOperationException ex) when (ex is not SampleWindowClosedException)
+            {
+                otherSurfaced = true;
+            }
+            return new ClosedWindowOutcome(closed, finished, otherSurfaced);
+        })
+        .TheTest
+        .ShouldPass<ClosedWindowOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("a move with no window ends quietly and says so", !outcome.Closed);
+            because.ItsTrue("a move that works says it finished", outcome.Finished);
+            because.ItsTrue("any other failure still surfaces", outcome.OtherSurfaced);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
     public void NameTheAccountFromWhatTheBackendSent()
     {
         After.Setup(reg => reg.Set(new PasskeySignIn { Handle = "ada" }))
@@ -160,7 +219,7 @@ public class SampleAppShould : UnitTestMenuContainer
                 new SampleNavigator(registry, () => null).SignInRequestedAsync().GetAwaiter().GetResult();
                 noWindowRefused = false;
             }
-            catch (InvalidOperationException)
+            catch (SampleWindowClosedException)
             {
                 noWindowRefused = true;
             }
@@ -269,6 +328,10 @@ public class SampleAppShould : UnitTestMenuContainer
     private sealed record RefusalOutcome(bool UnknownMember, bool Truncated, bool Empty, bool SchemeInRelyingParty, bool BlankRelyingParty, bool EndpointNotUri, bool EndpointOffSite, bool EndpointNotHttps, bool DuplicateKey, bool NumericThemeMode, bool UndefinedThemeMode, bool NamedThemeMode);
 
     private sealed record NavigationOutcome(string Start, string SignedIn, string Managed, string SignedOut, string FailedSignOut, string Registration, bool NoWindowRefused, int SignOutCalls);
+
+    private sealed record TitleOutcome(string Prod, string Test, string Dev);
+
+    private sealed record ClosedWindowOutcome(bool Closed, bool Finished, bool OtherSurfaced);
 
     private sealed record DescribeOutcome(string HandleOnly, string WithName, string BlankName);
 }

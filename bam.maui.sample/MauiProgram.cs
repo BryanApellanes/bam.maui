@@ -22,6 +22,7 @@ public static class MauiProgram
         builder.Services.AddBamPasskeys(registry, configuration);
         builder.Services.AddBamPasskeyUi(registry, navigator);
         builder.Services.AddSingleton(navigator);
+        builder.Services.AddSingleton(settings);
         return builder.Build();
     }
 

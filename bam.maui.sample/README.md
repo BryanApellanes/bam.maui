@@ -9,12 +9,14 @@ Its brand comes from one settings file per deployment level: the sign-in domain,
 
 ## Install
 - **Android 9 (API 28) or later, with Google Play services:**
-  1. Download `passkey-sample-<version>.apk` from the repository's Releases page.
-  2. Open it on the phone and allow installs from that source.
+  1. Download `passkey-sample-<version>.apk` from the repository's Releases page. For the test or dev level, take `passkey-sample-<version>-test.apk` or `-dev.apk`; all three install side by side.
+  2. Check it against the SHA-256 in the release notes.
+  3. Open it on the phone and allow installs from that source.
 - **Windows 10 or 11:**
-  1. Download `passkey-sample-<version>-windows-x64.zip` and unzip it anywhere. It's self-contained: no .NET install is needed.
-  2. Run `bam.maui.sample.exe`.
-  3. Check the download against the SHA-256 in the release notes. The zip isn't code-signed.
+  1. Download `passkey-sample-<version>-windows-x64.zip`.
+  2. Check it against the SHA-256 in the release notes before you run anything in it. The zip isn't code-signed. The hash sits on the same Release, so it catches a bad download, not a replaced Release.
+  3. Unzip it anywhere. It's self-contained: no .NET install is needed.
+  4. Run `bam.maui.sample.exe`. The Windows build is prod only.
 
   Passkeys use Windows Hello.
 - **iOS and Mac Catalyst** aren't built yet: they need an Apple developer account.
@@ -57,9 +59,9 @@ dotnet build bam.maui.sample/bam.maui.sample.csproj -f net10.0-android
 dotnet build bam.maui.sample/bam.maui.sample.csproj -f net10.0-windows10.0.19041.0
 ```
 
-The `sample` workflow builds both on every pull request, read-only and with no secrets. A `sample-v*` tag on a commit that's on `main` runs the release job, which publishes a Release. That job alone has write access and the signing key, from the `sample-release` environment. The release notes give the bamtk commit and each asset's SHA-256.
+The `sample` workflow builds both on every pull request, read-only and with no secrets. A `sample-v*` tag on a commit that's on `main` runs the release job, which publishes a Release with a signed APK for each level and the Windows zip. That job alone has write access and the signing key, from the `sample-release` environment, and it waits for the owner to approve each run. The release notes give the bamtk commit and each asset's SHA-256.
 
 Release builds are signed with the key whose fingerprint is in the sign-in domain's `assetlinks.json`:
-- **CI:** the key comes from repository secrets.
+- **CI:** the key comes from the `sample-release` environment's secrets, not repository secrets, so no other workflow run can read it.
 - **Local:** set `BAM_SAMPLE_KEYSTORE`, `BAM_SAMPLE_KEY_ALIAS`, `BAM_SAMPLE_KEYSTORE_PASSWORD` and `BAM_SAMPLE_KEY_PASSWORD`.
 - **Without them** a Release build is debug-signed, and Android won't offer passkeys for the domain.
