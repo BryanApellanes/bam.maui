@@ -1,5 +1,6 @@
 # Builds the white-label sample app (bam.maui#23) and runs the library tests on every pull request to main. A tag
-# sample-v* also publishes a signed Android APK and a Windows zip to a GitHub Release, from the release job only.
+# sample-v* also publishes signed Android APKs (prod, test and dev) and a Windows zip to a GitHub Release, from the
+# release job only.
 # bam.maui builds inside bamtk (its framework references are bamtk's sibling submodules), so each job checks bamtk
 # out and puts this repository at submodules/bam.maui. bamtk and the framework repositories are public; their
 # submodule URLs are SSH, so they're rewritten to anonymous https. No credential is used to read them.
@@ -21,7 +22,8 @@ permissions:
 
 concurrency:
   group: sample-${{ github.ref }}
-  cancel-in-progress: true
+  # A re-run on a tag waits instead of cancelling a release part-way through its upload.
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 env:
   BAM_ARG_STYLE: Posix
@@ -89,7 +91,8 @@ jobs:
     needs: build
     runs-on: windows-latest
     timeout-minutes: 60
-    # The BAM_SAMPLE_* secrets live in this environment, which is limited to sample-v* tags.
+    # The BAM_SAMPLE_* secrets live only in this environment. It accepts sample-v* tags only, and the owner approves
+    # each run.
     environment: sample-release
     permissions:
       contents: write
@@ -146,14 +149,20 @@ jobs:
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/sample.keystore"
           echo "BAM_SAMPLE_KEYSTORE=$RUNNER_TEMP/sample.keystore" >> "$GITHUB_ENV"
 
-      - name: Build Android (prod level, release-signed)
+      - name: Build Android (prod, test and dev levels, release-signed)
         working-directory: bamtk/submodules/bam.maui
         shell: bash
         env:
           BAM_SAMPLE_KEY_ALIAS: ${{ secrets.BAM_SAMPLE_KEY_ALIAS }}
           BAM_SAMPLE_KEYSTORE_PASSWORD: ${{ secrets.BAM_SAMPLE_KEYSTORE_PASSWORD }}
           BAM_SAMPLE_KEY_PASSWORD: ${{ secrets.BAM_SAMPLE_KEY_PASSWORD }}
-        run: dotnet publish bam.maui.sample/bam.maui.sample.csproj -f net10.0-android -c Release -p:BamSampleLevel=prod -o "$RUNNER_TEMP/android" -nologo
+        # One key signs all three. Each level is its own package and relying party, and each level's domain lists the
+        # key's fingerprint in its own assetlinks.json.
+        run: |
+          set -euo pipefail
+          for level in prod test dev; do
+            dotnet publish bam.maui.sample/bam.maui.sample.csproj -f net10.0-android -c Release -p:BamSampleLevel=$level -o "$RUNNER_TEMP/android-$level" -nologo
+          done
 
       - name: Remove the signing key
         if: always()
@@ -172,9 +181,16 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          apk=$(ls "$RUNNER_TEMP"/android/*-Signed.apk | head -1)
-          cp "$apk" "$RUNNER_TEMP/passkey-sample-$TAG.apk"
-          (cd "$RUNNER_TEMP/windows" && 7z a -tzip "$RUNNER_TEMP/passkey-sample-$TAG-windows-x64.zip" . > /dev/null)
+          # Assets are named for the version, so sample-v0.2.0 gives passkey-sample-v0.2.0.apk, not
+          # passkey-sample-sample-v0.2.0.apk.
+          VERSION="${TAG#sample-}"
+          for level in prod test dev; do
+            apk=$(ls "$RUNNER_TEMP"/android-$level/*-Signed.apk | head -1)
+            suffix=""
+            [ "$level" = prod ] || suffix="-$level"
+            cp "$apk" "$RUNNER_TEMP/passkey-sample-$VERSION$suffix.apk"
+          done
+          (cd "$RUNNER_TEMP/windows" && 7z a -tzip "$RUNNER_TEMP/passkey-sample-$VERSION-windows-x64.zip" . > /dev/null)
           cd "$RUNNER_TEMP"
           {
             echo "Install steps: bam.maui.sample/README.md."
@@ -183,8 +199,8 @@ jobs:
             echo
             echo "SHA-256:"
             echo '```'
-            sha256sum "passkey-sample-$TAG.apk" "passkey-sample-$TAG-windows-x64.zip"
+            sha256sum "passkey-sample-$VERSION.apk" "passkey-sample-$VERSION-test.apk" "passkey-sample-$VERSION-dev.apk" "passkey-sample-$VERSION-windows-x64.zip"
             echo '```'
           } > notes.md
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Passkey sample $TAG" --notes-file notes.md \
-            "passkey-sample-$TAG.apk" "passkey-sample-$TAG-windows-x64.zip"
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Passkey sample $VERSION" --notes-file notes.md \
+            "passkey-sample-$VERSION.apk" "passkey-sample-$VERSION-test.apk" "passkey-sample-$VERSION-dev.apk" "passkey-sample-$VERSION-windows-x64.zip"

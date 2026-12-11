@@ -33,11 +33,11 @@ public sealed class SignedInPage : ContentPage
         _manage = new Button { Text = "Manage passkeys" };
         _manage.SetDynamicResource(Button.BackgroundColorProperty, PasskeyResourceKeys.Primary);
         _manage.SetDynamicResource(Button.TextColorProperty, PasskeyResourceKeys.OnPrimary);
-        _manage.Clicked += async (_, _) => await ManagePasskeysAsync();
+        _manage.Clicked += async (_, _) => await WhileWindowOpenAsync(ManagePasskeysAsync);
         _signOut = new Button { Text = "Sign out" };
         _signOut.SetDynamicResource(Button.BackgroundColorProperty, PasskeyResourceKeys.Secondary);
         _signOut.SetDynamicResource(Button.TextColorProperty, PasskeyResourceKeys.OnPrimary);
-        _signOut.Clicked += async (_, _) => await SignOutAsync();
+        _signOut.Clicked += async (_, _) => await WhileWindowOpenAsync(SignOutAsync);
 
         Content = new VerticalStackLayout { Padding = 24, Spacing = 16, Children = { who, _manage, _signOut } };
     }
@@ -51,6 +51,27 @@ public sealed class SignedInPage : ContentPage
         return string.IsNullOrWhiteSpace(signIn.DisplayName)
             ? "Signed in as " + signIn.Handle
             : "Signed in as " + signIn.DisplayName + " (" + signIn.Handle + ")";
+    }
+
+    /// <summary>
+    /// Runs a button's move, and lets it end quietly if the window closed first: on a slow sign-out the user can press
+    /// Back and close the app before the reply comes, and there's nothing left to show.  The click handlers are
+    /// <c>async void</c>, so anything thrown there would end the process.  Any other failure still surfaces.
+    /// </summary>
+    /// <param name="move">The move to run.</param>
+    /// <returns>True when the move finished; false when the window had closed.</returns>
+    public static async Task<bool> WhileWindowOpenAsync(Func<Task> move)
+    {
+        ArgumentNullException.ThrowIfNull(move);
+        try
+        {
+            await move();
+            return true;
+        }
+        catch (SampleWindowClosedException)
+        {
+            return false;
+        }
     }
 
     /// <summary>
