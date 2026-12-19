@@ -275,6 +275,106 @@ public class PasskeyClientDiagnosticsShould : UnitTestMenuContainer
         .UnlessItFailed();
     }
 
+    [UnitTest]
+    public void ReportWhatTheServerDidWhenTheCallerCancelsAfterTheRequestIsSent()
+    {
+        After.Setup(reg => reg.Set(new CallLog()))
+        .When<CallLog>("cancels while each state-changing request is in flight, and once just before one is sent", (unused, reg) =>
+        {
+            // Sign-in: the caller cancels while the completion is in flight, and the server signs the account in.
+            PasskeyClientFixture signIn = new PasskeyClientFixture();
+            using CancellationTokenSource signInSource = new CancellationTokenSource();
+            signIn.Backend.BeforeCall = call => CancelAt(call, "backend.completeAuthentication", signInSource);
+            PasskeyResult<PasskeySignIn> signedIn = Wait(signIn.Client().AuthenticateAsync(signInSource.Token));
+
+            // Registration: the account is created although the caller cancelled mid-request.
+            PasskeyClientFixture register = new PasskeyClientFixture();
+            using CancellationTokenSource registerSource = new CancellationTokenSource();
+            register.Backend.BeforeCall = call => CancelAt(call, "backend.completeRegistration", registerSource);
+            PasskeyResult<PasskeySignIn> registered = Wait(register.Client().RegisterPasskeyAsync(new PasskeyRegistrationRequest { Handle = "ada" }, registerSource.Token));
+
+            // Adding a passkey, removing one, and signing out.
+            PasskeyClientFixture add = new PasskeyClientFixture();
+            using CancellationTokenSource addSource = new CancellationTokenSource();
+            add.Backend.BeforeCall = call => CancelAt(call, "backend.completeAdditional", addSource);
+            PasskeyResult<string> added = Wait(add.Client().AddPasskeyAsync(null, addSource.Token));
+
+            PasskeyClientFixture remove = new PasskeyClientFixture();
+            using CancellationTokenSource removeSource = new CancellationTokenSource();
+            remove.Backend.DeleteResult = new PasskeySignOut { SignedOut = true, NextUrl = "/account/signedout" };
+            remove.Backend.BeforeCall = call => CancelAt(call, "backend.deletePasskey", removeSource);
+            PasskeyResult<PasskeySignOut> removed = Wait(remove.Client().DeletePasskeyAsync("cred-1", removeSource.Token));
+
+            PasskeyClientFixture signOut = new PasskeyClientFixture();
+            using CancellationTokenSource signOutSource = new CancellationTokenSource();
+            signOut.Backend.BeforeCall = call => CancelAt(call, "backend.signOut", signOutSource);
+            PasskeyResult<PasskeySignOut> signedOut = Wait(signOut.Client().SignOutAsync(signOutSource.Token));
+
+            // The server refuses after the caller cancelled: the refusal is reported, not a cancel.
+            PasskeyClientFixture refused = new PasskeyClientFixture();
+            using CancellationTokenSource refusedSource = new CancellationTokenSource();
+            refused.Backend.BeforeCall = call => CancelAt(call, "backend.completeAuthentication", refusedSource);
+            refused.Backend.Failures["backend.completeAuthentication"] = new PasskeyException(PasskeyErrorCategory.ServerVerificationFailed);
+            PasskeyResult<PasskeySignIn> refusal = Wait(refused.Client().AuthenticateAsync(refusedSource.Token));
+
+            // The server answers without naming the account after the caller cancelled: still a bad answer, not a cancel.
+            PasskeyClientFixture nameless = new PasskeyClientFixture();
+            using CancellationTokenSource namelessSource = new CancellationTokenSource();
+            nameless.Backend.SignIn = new PasskeySignIn { Handle = "" };
+            nameless.Backend.BeforeCall = call => CancelAt(call, "backend.completeAuthentication", namelessSource);
+            PasskeyResult<PasskeySignIn> namelessAnswer = Wait(nameless.Client().AuthenticateAsync(namelessSource.Token));
+
+            // The transport gives up after the caller cancelled: nobody knows what the server did, so it is a network failure.
+            PasskeyClientFixture aborted = new PasskeyClientFixture();
+            using CancellationTokenSource abortedSource = new CancellationTokenSource();
+            aborted.Backend.BeforeCall = call => CancelAt(call, "backend.completeAuthentication", abortedSource);
+            aborted.Backend.Failures["backend.completeAuthentication"] = new TaskCanceledException("timeout", new TimeoutException());
+            PasskeyResult<PasskeySignIn> abortedAnswer = Wait(aborted.Client().AuthenticateAsync(abortedSource.Token));
+
+            // The caller cancels after the prompt but before the completion is sent: cancelled, and nothing is sent.
+            PasskeyClientFixture early = new PasskeyClientFixture();
+            using CancellationTokenSource earlySource = new CancellationTokenSource();
+            early.Backend.BeforeCall = call => CancelAt(call, "backend.beginAuthentication", earlySource);
+            PasskeyResult<PasskeySignIn> earlyCancel = Wait(early.Client().AuthenticateAsync(earlySource.Token));
+
+            return new SentRequestOutcome(
+                signedIn.Succeeded, signedIn.Value?.Handle, signIn.Backend.CompleteAuthenticationToken.CanBeCanceled,
+                registered.Succeeded,
+                added.Succeeded, added.Value,
+                removed.Succeeded, removed.Value?.SignedOut,
+                signedOut.Succeeded,
+                refusal.Error?.Category, refusal.WasCancelled,
+                namelessAnswer.Error?.Category,
+                abortedAnswer.Error?.Category,
+                earlyCancel.WasCancelled, early.Log.Joined);
+        })
+        .TheTest
+        .ShouldPass<SentRequestOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("a sign-in the server completed is reported as signed in", outcome.SignedIn && outcome.SignedInHandle == "ada");
+            because.ItsTrue("the completion is sent without the caller's token", !outcome.CompletionTokenCancellable);
+            because.ItsTrue("an account the server created is reported as created", outcome.Registered);
+            because.ItsTrue("a passkey the server added is reported with its id", outcome.Added && outcome.AddedId == "added-1");
+            because.ItsTrue("a removal the server made is reported, with the session it ended", outcome.Removed && outcome.RemovedSignedOut == true);
+            because.ItsTrue("a sign-out the server made is reported", outcome.SignedOut);
+            because.ItsTrue("a refusal after the cancel is the refusal", outcome.RefusalCategory == PasskeyErrorCategory.ServerVerificationFailed && !outcome.RefusalWasCancelled);
+            because.ItsTrue("a nameless answer after the cancel is a bad answer", outcome.NamelessCategory == PasskeyErrorCategory.InvalidServerResponse);
+            because.ItsTrue("a transport abort after the cancel is a network failure", outcome.AbortedCategory == PasskeyErrorCategory.NetworkFailure);
+            because.ItsTrue("a cancel before the completion is sent is a cancel", outcome.EarlyCancelled);
+            because.ItsTrue("and the completion is never sent: " + outcome.EarlyCalls, !outcome.EarlyCalls.Contains("backend.completeAuthentication"));
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    private static void CancelAt(string call, string target, CancellationTokenSource source)
+    {
+        if (call == target)
+        {
+            source.Cancel();
+        }
+    }
+
     private static void SignInWith(ILogger logger, Action<PasskeyClientFixture> arrange)
     {
         PasskeyClientFixture fixture = new PasskeyClientFixture();
@@ -317,6 +417,8 @@ public class PasskeyClientDiagnosticsShould : UnitTestMenuContainer
     }
 
     private sealed record CancellationSourceOutcome(PasskeyErrorCategory? BackendAbort, bool BackendAbortWasCancelled, PasskeyErrorCategory? BackendAbortAtComplete, PasskeyErrorCategory? ListingAbort, PasskeyErrorCategory? DeleteAbort, PasskeyErrorCategory? CallerCancelled, PasskeyErrorCategory? UserDismissed, PasskeyErrorCategory? RegistrationAbort, PasskeyErrorCategory? RegistrationCompleteAbort, PasskeyErrorCategory? AddAbort, PasskeyErrorCategory? AddCompleteAbort, PasskeyErrorCategory? CallerCancelledWithTimeoutShape);
+
+    private sealed record SentRequestOutcome(bool SignedIn, string? SignedInHandle, bool CompletionTokenCancellable, bool Registered, bool Added, string? AddedId, bool Removed, bool? RemovedSignedOut, bool SignedOut, PasskeyErrorCategory? RefusalCategory, bool RefusalWasCancelled, PasskeyErrorCategory? NamelessCategory, PasskeyErrorCategory? AbortedCategory, bool EarlyCancelled, string EarlyCalls);
 
     private sealed record ProbeOutcome(PasskeyErrorCategory? CeremonyCategory, bool CeremonyWasCancelled, int CollaboratorCalls, bool CapabilitiesThrew, bool IsSupportedThrew, bool StatusThrew, bool StrayCancellationSupported, string Misreported, bool StatusThrewDuringListing, LogEventType? StrayCancellationSeverity);
 

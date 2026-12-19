@@ -97,8 +97,7 @@ public sealed class PasskeyClient : IPasskeyClient
             }
             WebAuthnRegistrationResponse response = Require(await _authenticator.CreateAsync(challenge.Options, token).ConfigureAwait(false));
             PasskeyRegistrationRequest completion = string.IsNullOrWhiteSpace(challenge.Handle) ? request : request with { Handle = challenge.Handle };
-            PasskeySignIn signIn = await FromBackend(() => _backend.CompleteRegistrationAsync(completion, response, token), token).ConfigureAwait(false);
-            return RequireSignIn(signIn);
+            return await Sent(async sent => RequireSignIn(await _backend.CompleteRegistrationAsync(completion, response, sent).ConfigureAwait(false)), token).ConfigureAwait(false);
         }, cancellationToken);
     }
 
@@ -114,12 +113,7 @@ public sealed class PasskeyClient : IPasskeyClient
                 throw new PasskeyException(PasskeyErrorCategory.InvalidServerResponse, "The backend returned no creation options.");
             }
             WebAuthnRegistrationResponse response = Require(await _authenticator.CreateAsync(options, token).ConfigureAwait(false));
-            string credentialId = await FromBackend(() => _backend.CompleteAdditionalRegistrationAsync(response, passkeyName, token), token).ConfigureAwait(false);
-            if (string.IsNullOrWhiteSpace(credentialId))
-            {
-                throw new PasskeyException(PasskeyErrorCategory.InvalidServerResponse, "The backend did not name the new passkey.");
-            }
-            return credentialId;
+            return await Sent(async sent => RequireNewCredentialId(await _backend.CompleteAdditionalRegistrationAsync(response, passkeyName, sent).ConfigureAwait(false)), token).ConfigureAwait(false);
         }, cancellationToken);
     }
 
@@ -183,8 +177,7 @@ public sealed class PasskeyClient : IPasskeyClient
             {
                 throw new PasskeyException(PasskeyErrorCategory.InvalidOptions, "Unknown key-set removal choice.");
             }
-            PasskeySignOut signOut = await FromBackend(() => _backend.DeletePasskeyAsync(credentialId, keySet, token), token).ConfigureAwait(false);
-            return RequireSignOut(signOut);
+            return await Sent(async sent => RequireSignOut(await _backend.DeletePasskeyAsync(credentialId, keySet, sent).ConfigureAwait(false)), token).ConfigureAwait(false);
         }, cancellationToken);
     }
 
@@ -210,8 +203,7 @@ public sealed class PasskeyClient : IPasskeyClient
             {
                 throw new PasskeyException(PasskeyErrorCategory.PlatformFailure, "The authenticator returned no assertion.");
             }
-            PasskeySignOut signOut = await FromBackend(() => _backend.CompleteKeySetHandoverAsync(credentialId, challenge, response, token), token).ConfigureAwait(false);
-            return RequireSignOut(signOut);
+            return await Sent(async sent => RequireSignOut(await _backend.CompleteKeySetHandoverAsync(credentialId, challenge, response, sent).ConfigureAwait(false)), token).ConfigureAwait(false);
         }, cancellationToken);
     }
 
@@ -238,12 +230,7 @@ public sealed class PasskeyClient : IPasskeyClient
             {
                 throw new PasskeyException(PasskeyErrorCategory.PlatformFailure, "The authenticator returned no assertion.");
             }
-            PasskeyRecoveryStarted started = await FromBackend(() => _backend.CompleteKeySetRecoveryAsync(challenge, response, token), token).ConfigureAwait(false);
-            if (started?.SignOut is null)
-            {
-                throw new PasskeyException(PasskeyErrorCategory.InvalidServerResponse, "The backend did not say whether the recovery ended the session.");
-            }
-            return started;
+            return await Sent(async sent => RequireRecoveryStarted(await _backend.CompleteKeySetRecoveryAsync(challenge, response, sent).ConfigureAwait(false)), token).ConfigureAwait(false);
         }, cancellationToken);
     }
 
@@ -256,7 +243,7 @@ public sealed class PasskeyClient : IPasskeyClient
             {
                 throw new PasskeyException(PasskeyErrorCategory.InvalidOptions, "A recovery id is required.");
             }
-            await FromBackend(() => Completed(_backend.CancelKeySetRecoveryAsync(recoveryId, token)), token).ConfigureAwait(false);
+            await Sent(sent => Completed(_backend.CancelKeySetRecoveryAsync(recoveryId, sent)), token).ConfigureAwait(false);
             return true;
         }, cancellationToken).ConfigureAwait(false);
         return WithoutValue(result);
@@ -269,7 +256,7 @@ public sealed class PasskeyClient : IPasskeyClient
         PasskeyResult<bool> result = await RunAsync<bool>("passkey rename", _configuration.Features.EnableManagement, false, async token =>
         {
             RequireCredentialId(credentialId);
-            await FromBackend(() => Completed(_backend.RenamePasskeyAsync(credentialId, passkeyName, token)), token).ConfigureAwait(false);
+            await Sent(sent => Completed(_backend.RenamePasskeyAsync(credentialId, passkeyName, sent)), token).ConfigureAwait(false);
             return true;
         }, cancellationToken).ConfigureAwait(false);
         return WithoutValue(result);
@@ -280,8 +267,7 @@ public sealed class PasskeyClient : IPasskeyClient
     {
         return RunAsync<PasskeySignOut>("sign-out", true, false, async token =>
         {
-            PasskeySignOut signOut = await FromBackend(() => _backend.SignOutAsync(token), token).ConfigureAwait(false);
-            return signOut ?? throw new PasskeyException(PasskeyErrorCategory.InvalidServerResponse, "The backend did not say whether the session ended.");
+            return await Sent(async sent => RequireSignOut(await _backend.SignOutAsync(sent).ConfigureAwait(false)), token).ConfigureAwait(false);
         }, cancellationToken);
     }
 
@@ -299,7 +285,7 @@ public sealed class PasskeyClient : IPasskeyClient
                 DisplayName = profile.DisplayName.Trim(),
                 Email = string.IsNullOrWhiteSpace(profile.Email) ? null : profile.Email.Trim()
             };
-            await FromBackend(() => Completed(_backend.SaveProfileAsync(trimmed, token)), token).ConfigureAwait(false);
+            await Sent(sent => Completed(_backend.SaveProfileAsync(trimmed, sent)), token).ConfigureAwait(false);
             return true;
         }, cancellationToken).ConfigureAwait(false);
         return WithoutValue(result);
@@ -334,8 +320,7 @@ public sealed class PasskeyClient : IPasskeyClient
         {
             throw new PasskeyException(PasskeyErrorCategory.PlatformFailure, "The authenticator returned no assertion.");
         }
-        PasskeySignIn signIn = await FromBackend(() => _backend.CompleteAuthenticationAsync(challenge, response, cancellationToken), cancellationToken).ConfigureAwait(false);
-        return RequireSignIn(signIn);
+        return await Sent(async sent => RequireSignIn(await _backend.CompleteAuthenticationAsync(challenge, response, sent).ConfigureAwait(false)), cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<PasskeyResult<TValue>> RunAsync<TValue>(string operation, bool enabled, bool needsAuthenticator, Func<CancellationToken, Task<TValue>> work, CancellationToken cancellationToken)
@@ -359,6 +344,15 @@ public sealed class PasskeyClient : IPasskeyClient
             TValue value = await work(cancellationToken).ConfigureAwait(false);
             return PasskeyResult<TValue>.Success(value);
         }
+        catch (SentRequestFailedException sentFailure)
+        {
+            // The request reached the server, so the caller's cancellation no longer decides the outcome: report the
+            // failure itself, which is what the server did (or what the transport could tell us about it).
+            Exception failure = sentFailure.InnerException ?? sentFailure;
+            PasskeyError error = _normalizer.Normalize(failure);
+            LogFailure(operation, error.Category, failure);
+            return PasskeyResult<TValue>.Failure(error);
+        }
         catch (Exception exception)
         {
             // The caller's cancellation wins over whatever shape the failure took on the way out.
@@ -368,6 +362,32 @@ public sealed class PasskeyClient : IPasskeyClient
             LogFailure(operation, error.Category, exception);
             return PasskeyResult<TValue>.Failure(error);
         }
+    }
+
+    /// <summary>
+    /// Sends a request that changes state on the server.  The caller can still cancel up to the moment it is sent;
+    /// after that the caller's token no longer applies, so the result is what the server did.  A cancel that arrived
+    /// while the request was in flight would otherwise report <see cref="PasskeyErrorCategory.UserCancelled"/> for an
+    /// account that was created, a passkey that was added or removed, or a session that ended.  The backend's own
+    /// timeout still bounds the exchange (<see cref="PasskeyHttpBackendOptions.Timeout"/> for the HTTP backend).
+    /// </summary>
+    private static async Task<TValue> Sent<TValue>(Func<CancellationToken, Task<TValue>> call, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        try
+        {
+            return await FromBackend(() => call(CancellationToken.None), CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            throw new SentRequestFailedException(exception);
+        }
+    }
+
+    /// <summary>Carries the failure of a request that was already sent past the caller's cancellation; never leaves this class.</summary>
+    private sealed class SentRequestFailedException : Exception
+    {
+        public SentRequestFailedException(Exception inner) : base("A request sent to the backend failed.", inner) { }
     }
 
     /// <summary>
@@ -403,6 +423,24 @@ public sealed class PasskeyClient : IPasskeyClient
     private static PasskeySignOut RequireSignOut(PasskeySignOut? signOut)
     {
         return signOut ?? throw new PasskeyException(PasskeyErrorCategory.InvalidServerResponse, "The backend did not say whether the session ended.");
+    }
+
+    private static string RequireNewCredentialId(string? credentialId)
+    {
+        if (string.IsNullOrWhiteSpace(credentialId))
+        {
+            throw new PasskeyException(PasskeyErrorCategory.InvalidServerResponse, "The backend did not name the new passkey.");
+        }
+        return credentialId;
+    }
+
+    private static PasskeyRecoveryStarted RequireRecoveryStarted(PasskeyRecoveryStarted? started)
+    {
+        if (started?.SignOut is null)
+        {
+            throw new PasskeyException(PasskeyErrorCategory.InvalidServerResponse, "The backend did not say whether the recovery ended the session.");
+        }
+        return started;
     }
 
     private static WebAuthnRegistrationResponse Require(WebAuthnRegistrationResponse? response)

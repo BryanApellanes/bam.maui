@@ -186,7 +186,7 @@ Cancellation is not a failure; check `WasCancelled` and return the user to where
 
 Authenticators and backends report a known failure by throwing `PasskeyException(category)`. `HttpRequestException` and timeouts become `NetworkFailure` and malformed JSON becomes `InvalidServerResponse`.
 
-A cancellation is `UserCancelled` only when the caller's token was cancelled or the authenticator reported it. A cancellation thrown by the backend while the caller's token is live (an aborted request, the backend's own timeout) is `NetworkFailure`, so a network fault never looks like the user's choice. Once the caller's token is cancelled, any failure of that operation is reported as cancelled, whatever the platform threw.
+A cancellation is `UserCancelled` only when the caller's token was cancelled or the authenticator reported it. A cancellation thrown by the backend while the caller's token is live (an aborted request, the backend's own timeout) is `NetworkFailure`, so a network fault never looks like the user's choice. Once the caller's token is cancelled, any failure of that operation is reported as cancelled, whatever the platform threw, up to the moment the state-changing request is sent (a ceremony's completion, a removal, a rename, a sign-out, a profile write, a recovery cancel). From then on the token no longer applies: the result is what the server did, success included, and only the backend's own timeout bounds the wait. A cancel that lands while a completion is in flight therefore never reports `UserCancelled` for an account that was created or a passkey that was added or removed.
 
 How the platforms' own failures map:
 

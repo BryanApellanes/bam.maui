@@ -59,6 +59,7 @@ public sealed class FakePasskeyBackend : IPasskeyBackend
     public string? RenamedCredentialId { get; private set; }
     public string? RenamedTo { get; private set; }
     public PasskeyProfile? SavedProfile { get; private set; }
+    public CancellationToken CompleteAuthenticationToken { get; private set; }
 
     public Task<PasskeyRegistrationChallenge> BeginRegistrationAsync(PasskeyRegistrationRequest request, CancellationToken cancellationToken = default)
     {
@@ -103,6 +104,7 @@ public sealed class FakePasskeyBackend : IPasskeyBackend
 
     public Task<PasskeySignIn> CompleteAuthenticationAsync(PasskeyAuthenticationChallenge challenge, WebAuthnAssertionResponse response, CancellationToken cancellationToken = default)
     {
+        CompleteAuthenticationToken = cancellationToken;
         Enter("backend.completeAuthentication");
         CompletedChallenge = challenge;
         CompletedAssertionJson = response.Json;

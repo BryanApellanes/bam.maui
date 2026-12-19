@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### A late cancel no longer hides what the server did (bam.maui#35)
+
+Changed
+- **`PasskeyClient`:** the caller's token cancels an operation only until its state-changing request is sent: a ceremony's completion, a passkey removal or rename, sign-out, a profile write, or a recovery cancel. From then on the result is what the server did, success included. Before, a cancel that landed mid-request reported `UserCancelled` even when the account was created, the passkey added or removed, or the session ended. The backend's own timeout (`PasskeyHttpBackendOptions.Timeout`) still bounds the wait.
+
 ### Installable sample app (bam.maui#23)
 
 Added
