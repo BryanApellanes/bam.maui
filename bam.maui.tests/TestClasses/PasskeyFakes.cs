@@ -59,11 +59,12 @@ public sealed class FakePasskeyBackend : IPasskeyBackend
     public string? RenamedCredentialId { get; private set; }
     public string? RenamedTo { get; private set; }
     public PasskeyProfile? SavedProfile { get; private set; }
-    public CancellationToken CompleteAuthenticationToken { get; private set; }
+    /// <summary>For each call, whether the token it received could be cancelled.</summary>
+    public Dictionary<string, bool> CancellableTokens { get; } = new Dictionary<string, bool>();
 
     public Task<PasskeyRegistrationChallenge> BeginRegistrationAsync(PasskeyRegistrationRequest request, CancellationToken cancellationToken = default)
     {
-        Enter("backend.beginRegistration");
+        Enter("backend.beginRegistration", cancellationToken);
         PasskeyRegistrationChallenge challenge = ReturnNullOptions
             ? null!
             : new PasskeyRegistrationChallenge { Options = new WebAuthnCreationOptions("{\"challenge\":\"reg\"}"), Handle = NormalizedHandle };
@@ -72,7 +73,7 @@ public sealed class FakePasskeyBackend : IPasskeyBackend
 
     public Task<PasskeySignIn> CompleteRegistrationAsync(PasskeyRegistrationRequest request, WebAuthnRegistrationResponse response, CancellationToken cancellationToken = default)
     {
-        Enter("backend.completeRegistration");
+        Enter("backend.completeRegistration", cancellationToken);
         CompletedRegistration = request;
         CompletedRegistrationJson = response.Json;
         return Task.FromResult(SignIn!);
@@ -80,13 +81,13 @@ public sealed class FakePasskeyBackend : IPasskeyBackend
 
     public Task<WebAuthnCreationOptions> BeginAdditionalRegistrationAsync(CancellationToken cancellationToken = default)
     {
-        Enter("backend.beginAdditional");
+        Enter("backend.beginAdditional", cancellationToken);
         return Task.FromResult(new WebAuthnCreationOptions("{\"challenge\":\"add\"}"));
     }
 
     public Task<string> CompleteAdditionalRegistrationAsync(WebAuthnRegistrationResponse response, string? name = null, CancellationToken cancellationToken = default)
     {
-        Enter("backend.completeAdditional");
+        Enter("backend.completeAdditional", cancellationToken);
         CompletedRegistrationJson = response.Json;
         AddedName = name;
         return Task.FromResult(AddedCredentialId);
@@ -94,7 +95,7 @@ public sealed class FakePasskeyBackend : IPasskeyBackend
 
     public Task<PasskeyAuthenticationChallenge> BeginAuthenticationAsync(string? handle, CancellationToken cancellationToken = default)
     {
-        Enter("backend.beginAuthentication");
+        Enter("backend.beginAuthentication", cancellationToken);
         BegunHandle = handle;
         PasskeyAuthenticationChallenge challenge = ReturnNullOptions
             ? null!
@@ -104,8 +105,7 @@ public sealed class FakePasskeyBackend : IPasskeyBackend
 
     public Task<PasskeySignIn> CompleteAuthenticationAsync(PasskeyAuthenticationChallenge challenge, WebAuthnAssertionResponse response, CancellationToken cancellationToken = default)
     {
-        CompleteAuthenticationToken = cancellationToken;
-        Enter("backend.completeAuthentication");
+        Enter("backend.completeAuthentication", cancellationToken);
         CompletedChallenge = challenge;
         CompletedAssertionJson = response.Json;
         return Task.FromResult(SignIn!);
@@ -113,20 +113,20 @@ public sealed class FakePasskeyBackend : IPasskeyBackend
 
     public Task<IReadOnlyList<PasskeyCredential>> GetPasskeysAsync(CancellationToken cancellationToken = default)
     {
-        Enter("backend.getPasskeys");
+        Enter("backend.getPasskeys", cancellationToken);
         IReadOnlyList<PasskeyCredential> credentials = Credentials;
         return Task.FromResult(credentials);
     }
 
     public Task<PasskeyList> GetPasskeyListAsync(CancellationToken cancellationToken = default)
     {
-        Enter("backend.getPasskeyList");
+        Enter("backend.getPasskeyList", cancellationToken);
         return Task.FromResult(new PasskeyList { Passkeys = Credentials, PendingRecovery = PendingRecovery, KeySetRecoverable = KeySetRecoverable });
     }
 
     public Task<PasskeyRecoveryChallenge> BeginKeySetRecoveryAsync(string? removedCredentialId, string? heirCredentialId, CancellationToken cancellationToken = default)
     {
-        Enter("backend.beginRecovery");
+        Enter("backend.beginRecovery", cancellationToken);
         RecoveryRemoves = removedCredentialId;
         RecoveryHeir = heirCredentialId;
         PasskeyRecoveryChallenge challenge = ReturnNullOptions
@@ -137,7 +137,7 @@ public sealed class FakePasskeyBackend : IPasskeyBackend
 
     public Task<PasskeyRecoveryStarted> CompleteKeySetRecoveryAsync(PasskeyRecoveryChallenge challenge, WebAuthnAssertionResponse response, CancellationToken cancellationToken = default)
     {
-        Enter("backend.completeRecovery");
+        Enter("backend.completeRecovery", cancellationToken);
         CompletedRecovery = challenge;
         CompletedAssertionJson = response.Json;
         return Task.FromResult(ReturnNullRecovery ? null! : RecoveryResult);
@@ -145,14 +145,14 @@ public sealed class FakePasskeyBackend : IPasskeyBackend
 
     public Task CancelKeySetRecoveryAsync(string recoveryId, CancellationToken cancellationToken = default)
     {
-        Enter("backend.cancelRecovery");
+        Enter("backend.cancelRecovery", cancellationToken);
         CancelledRecoveryId = recoveryId;
         return Task.CompletedTask;
     }
 
     public Task<PasskeySignOut> DeletePasskeyAsync(string credentialId, PasskeyKeySetRemoval keySet, CancellationToken cancellationToken = default)
     {
-        Enter("backend.deletePasskey");
+        Enter("backend.deletePasskey", cancellationToken);
         DeletedCredentialId = credentialId;
         DeletedKeySet = keySet;
         return Task.FromResult(DeleteResult);
@@ -160,7 +160,7 @@ public sealed class FakePasskeyBackend : IPasskeyBackend
 
     public Task<PasskeyHandoverChallenge> BeginKeySetHandoverAsync(string credentialId, string? heirCredentialId, CancellationToken cancellationToken = default)
     {
-        Enter("backend.beginHandover");
+        Enter("backend.beginHandover", cancellationToken);
         HandoverCredentialId = credentialId;
         HandoverHeir = heirCredentialId;
         PasskeyHandoverChallenge challenge = ReturnNullOptions
@@ -171,7 +171,7 @@ public sealed class FakePasskeyBackend : IPasskeyBackend
 
     public Task<PasskeySignOut> CompleteKeySetHandoverAsync(string credentialId, PasskeyHandoverChallenge challenge, WebAuthnAssertionResponse response, CancellationToken cancellationToken = default)
     {
-        Enter("backend.completeHandover");
+        Enter("backend.completeHandover", cancellationToken);
         CompletedHandover = challenge;
         CompletedAssertionJson = response.Json;
         return Task.FromResult(HandoverResult);
@@ -179,7 +179,7 @@ public sealed class FakePasskeyBackend : IPasskeyBackend
 
     public Task RenamePasskeyAsync(string credentialId, string? name, CancellationToken cancellationToken = default)
     {
-        Enter("backend.renamePasskey");
+        Enter("backend.renamePasskey", cancellationToken);
         RenamedCredentialId = credentialId;
         RenamedTo = name;
         return Task.CompletedTask;
@@ -187,19 +187,20 @@ public sealed class FakePasskeyBackend : IPasskeyBackend
 
     public Task<PasskeySignOut> SignOutAsync(CancellationToken cancellationToken = default)
     {
-        Enter("backend.signOut");
+        Enter("backend.signOut", cancellationToken);
         return Task.FromResult(SignOutResult);
     }
 
     public Task SaveProfileAsync(PasskeyProfile profile, CancellationToken cancellationToken = default)
     {
-        Enter("backend.saveProfile");
+        Enter("backend.saveProfile", cancellationToken);
         SavedProfile = profile;
         return Task.CompletedTask;
     }
 
-    private void Enter(string call)
+    private void Enter(string call, CancellationToken cancellationToken)
     {
+        CancellableTokens[call] = cancellationToken.CanBeCanceled;
         _log.Add(call);
         BeforeCall?.Invoke(call);
         if (Failures.TryGetValue(call, out Exception? failure))

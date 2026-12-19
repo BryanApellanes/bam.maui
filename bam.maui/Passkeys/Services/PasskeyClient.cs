@@ -15,7 +15,10 @@ namespace Bam.Maui.Passkeys;
 /// <para>
 /// A cancellation is reported as <see cref="PasskeyErrorCategory.UserCancelled"/> only when the
 /// caller's token was cancelled or the authenticator reported it; once the caller's token is
-/// cancelled, any failure of that operation is reported as cancelled.  A cancellation thrown by the
+/// cancelled, any failure of that operation is reported as cancelled, up to the moment its
+/// state-changing request is sent.  From then on the request goes out with a token the client never
+/// cancels, and the result is what the server did, success included; the backend's own timeout
+/// bounds the wait.  A cancellation thrown by the
 /// backend while the caller's token is live (an aborted request, the backend's own timeout) is a
 /// <see cref="PasskeyErrorCategory.NetworkFailure"/>, so a network fault never looks like the
 /// user's choice.
@@ -384,7 +387,11 @@ public sealed class PasskeyClient : IPasskeyClient
         }
     }
 
-    /// <summary>Carries the failure of a request that was already sent past the caller's cancellation; never leaves this class.</summary>
+    /// <summary>
+    /// Carries a failure from the state-changing call, so the caller's cancellation doesn't override it; never leaves this
+    /// class.  It also wraps a throw from before the request went out (a backend's own argument check), which is still
+    /// that call's real failure rather than a cancel.
+    /// </summary>
     private sealed class SentRequestFailedException : Exception
     {
         public SentRequestFailedException(Exception inner) : base("A request sent to the backend failed.", inner) { }
