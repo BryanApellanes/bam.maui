@@ -12,6 +12,12 @@ namespace Bam.Maui.Passkeys;
 /// <see cref="PasskeyError"/> carries a category and a message that is safe to show.
 /// </para>
 /// <para>
+/// The caller's token cancels an operation only until its state-changing request is sent (a ceremony's completion, a
+/// removal, a rename, a sign-out, a profile write, a recovery cancel).  After that the result is what the server did,
+/// success included, so a late cancel never reports "cancelled" for an account that was created or a passkey that was
+/// added or removed.
+/// </para>
+/// <para>
 /// The library's screens show <see cref="PasskeyError.Message"/> to the user as it is.  An implementation other than
 /// <see cref="PasskeyClient"/> must take that message from <see cref="PasskeyMessages"/> (or other text the app wrote),
 /// never from a server response, an exception or a WebAuthn payload.

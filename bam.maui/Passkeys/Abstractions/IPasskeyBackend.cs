@@ -11,6 +11,13 @@ namespace Bam.Maui.Passkeys;
 /// and are normalized by <see cref="PasskeyErrorNormalizer"/>.  Session state (a cookie, a token)
 /// is the implementation's to hold.
 /// </para>
+/// <para>
+/// <see cref="PasskeyClient"/> calls the state-changing members (each <c>Complete</c> call, <see cref="DeletePasskeyAsync"/>,
+/// <see cref="RenamePasskeyAsync"/>, <see cref="SignOutAsync"/>, <see cref="SaveProfileAsync"/> and
+/// <see cref="CancelKeySetRecoveryAsync"/>) with a token that is never cancelled, so that a late cancel can't hide what
+/// the server did.  An implementation must bound those calls itself, as <see cref="HttpPasskeyBackend"/> does with
+/// <see cref="PasskeyHttpBackendOptions.Timeout"/>; otherwise a server that never answers holds the screen in progress.
+/// </para>
 /// </summary>
 public interface IPasskeyBackend
 {
