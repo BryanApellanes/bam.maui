@@ -37,6 +37,12 @@ public static class PasskeyUiRegistration
         registry.For<PasskeyManagementViewModel>().Use<PasskeyManagementViewModel>(r => new PasskeyManagementViewModel(r.Get<IPasskeyClient>(), configuration, r.Get<IPasskeyNavigator>(), logger));
         registry.For<PasskeyManagementView>().Use<PasskeyManagementView>(r => new PasskeyManagementView(r.Get<PasskeyManagementViewModel>(), r.Get<PasskeyTheme>()));
         registry.For<PasskeyManagementPage>().Use<PasskeyManagementPage>(r => new PasskeyManagementPage(r.Get<PasskeyManagementView>()));
+        registry.For<LinkThisDeviceViewModel>().Use<LinkThisDeviceViewModel>(r => new LinkThisDeviceViewModel(r.Get<IPasskeyClient>(), r.Get<IDeviceLinkClient>(), configuration, r.Get<IPasskeyNavigator>(), logger));
+        registry.For<LinkThisDeviceView>().Use<LinkThisDeviceView>(r => new LinkThisDeviceView(r.Get<LinkThisDeviceViewModel>(), r.Get<PasskeyTheme>()));
+        registry.For<LinkThisDevicePage>().Use<LinkThisDevicePage>(r => new LinkThisDevicePage(r.Get<LinkThisDeviceView>()));
+        registry.For<ApproveDeviceViewModel>().Use<ApproveDeviceViewModel>(r => new ApproveDeviceViewModel(r.Get<IPasskeyClient>(), r.Get<IDeviceLinkClient>(), configuration, r.Get<IPasskeyNavigator>(), logger));
+        registry.For<ApproveDeviceView>().Use<ApproveDeviceView>(r => new ApproveDeviceView(r.Get<ApproveDeviceViewModel>(), r.Get<PasskeyTheme>()));
+        registry.For<ApproveDevicePage>().Use<ApproveDevicePage>(r => new ApproveDevicePage(r.Get<ApproveDeviceView>()));
         return registry;
     }
 
@@ -63,6 +69,12 @@ public static class PasskeyUiRegistration
         services.AddTransient(_ => registry.Get<PasskeyManagementViewModel>());
         services.AddTransient(_ => registry.Get<PasskeyManagementView>());
         services.AddTransient(_ => registry.Get<PasskeyManagementPage>());
+        services.AddTransient(_ => registry.Get<LinkThisDeviceViewModel>());
+        services.AddTransient(_ => registry.Get<LinkThisDeviceView>());
+        services.AddTransient(_ => registry.Get<LinkThisDevicePage>());
+        services.AddTransient(_ => registry.Get<ApproveDeviceViewModel>());
+        services.AddTransient(_ => registry.Get<ApproveDeviceView>());
+        services.AddTransient(_ => registry.Get<ApproveDevicePage>());
         return services;
     }
 }

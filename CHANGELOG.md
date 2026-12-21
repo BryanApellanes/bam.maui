@@ -2,12 +2,26 @@
 
 ## Unreleased
 
+### Device linking: the screens (bam.maui#40, part 2b)
+
+Added
+- **`LinkThisDeviceViewModel` / `LinkThisDeviceView` / `LinkThisDevicePage`:** the new device's side. Name the device, get a code, wait while it shows, then "Create a passkey" and sign in. The passkey prompt follows the person's tap, never the approval by itself.
+- **`ApproveDeviceViewModel` / `ApproveDeviceView` / `ApproveDevicePage`:** the signed-in device's side. Type the code, see which device asks and the site's warning, then Approve with a passkey or Deny. Approve is offered only once a preview is on screen, and editing the code clears it.
+- **Entry points:** "Sign in with another device" on sign-in and "Link a device" on management, behind the new `PasskeyExperience.OfferDeviceLinking` (default true). New `IPasskeyNavigator` members `DeviceLinkRequestedAsync` and `DeviceApprovalRequestedAsync`, with defaults so older navigators still compile. `PasskeyFlow` gains `LinkDevice` and `ApproveDevice`.
+- **Wording:** `PasskeyRecovery` words each link refusal for the side that sees it, and offers no Try again for a request that has ended. New `PasskeyText` members for both screens.
+- **Sample:** a "Link a device" button on the signed-in page, and "Sign in with another device" on sign-in.
+
+Changed (breaking)
+- **`IDeviceLinkClient.ApproveAsync(code, linkId)`:** takes the previewed request's id, and fails before the passkey prompt (`DeviceLinkCodeInvalid`) when the server's approval is for another request (bam.maui#42 security review). Part 2a has not shipped in a release, so no app calls the old shape.
+- **README:** a custom `IPasskeyBackend` for a ceremony-keyed server should override the three ceremony-id members (bam.maui#43).
+
 ### Registration sends back its ceremony id (bam.maui#43)
 
 Changed
 - **`HttpPasskeyBackend`:** sign-up and adding a passkey read the `ceremonyId` the begin returns, and send it back in the completion. bam.useraccounts#23 refuses a registration completion without it, so a stranger can't finish someone else's sign-up. The id is optional on the way in, so the app works against servers from before and after #23.
 - **`IPasskeyBackend`:** three new members, each with a default so an existing backend still compiles and works: `CompleteRegistrationAsync(challenge, request, response)`, `BeginAdditionalRegistrationChallengeAsync()` and `CompleteAdditionalRegistrationAsync(challenge, response, name)`. `PasskeyClient` calls them.
 - **`PasskeyRegistrationChallenge`** gains `CeremonyId`; new `PasskeyAdditionalRegistrationChallenge`. Neither prints its ceremony id.
+
 ### Device linking: the client (bam.maui#40, part 2a)
 
 Added

@@ -34,6 +34,7 @@ public sealed class PasskeySignInViewModel : PasskeyFlowViewModel
         ContinueCommand = new PasskeyCommand(ContinueAsync, () => ShowsUsername && CanStart && !string.IsNullOrWhiteSpace(Handle));
         CancelRecoveryCommand = new PasskeyCommand(CancelRecoveryAsync, () => ShowsPendingRecovery && OffersCancelRecovery);
         ContinueSignedInCommand = new PasskeyCommand(ContinueSignedInAsync, () => ShowsPendingRecovery);
+        LinkDeviceCommand = new PasskeyCommand(() => NavigateAsync(() => Navigator.DeviceLinkRequestedAsync()), () => OffersDeviceLinking && State != PasskeyViewState.Working && _held is null);
     }
 
     /// <inheritdoc />
@@ -102,6 +103,12 @@ public sealed class PasskeySignInViewModel : PasskeyFlowViewModel
     /// <summary>Signs in with whatever passkey the operating system offers for the relying party.</summary>
     public PasskeyCommand SignInCommand { get; }
 
+    /// <summary>True when the screen offers "Sign in with another device" (<see cref="PasskeyExperience.OfferDeviceLinking"/>).</summary>
+    public bool OffersDeviceLinking => Configuration.Experience.OfferDeviceLinking && Configuration.Features.EnableAuthentication;
+
+    /// <summary>Asks the app to show <see cref="LinkThisDevicePage"/> (<see cref="IPasskeyNavigator.DeviceLinkRequestedAsync"/>).</summary>
+    public PasskeyCommand LinkDeviceCommand { get; }
+
     /// <summary>Signs in the account named in <see cref="Handle"/>.</summary>
     public PasskeyCommand ContinueCommand { get; }
 
@@ -158,6 +165,7 @@ public sealed class PasskeySignInViewModel : PasskeyFlowViewModel
         ContinueCommand?.RaiseCanExecuteChanged();
         CancelRecoveryCommand?.RaiseCanExecuteChanged();
         ContinueSignedInCommand?.RaiseCanExecuteChanged();
+        LinkDeviceCommand?.RaiseCanExecuteChanged();
     }
 
     /// <inheritdoc />

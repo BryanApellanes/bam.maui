@@ -32,4 +32,20 @@ public interface IPasskeyNavigator
     /// <param name="signOut">What the backend said; <see cref="PasskeySignOut.NextUrl"/> is a path on the relying party's site or null.</param>
     /// <returns>A task that completes when navigation is done.</returns>
     Task SignedOutAsync(PasskeySignOut signOut) => SignInRequestedAsync();
+
+    /// <summary>
+    /// The person chose "Sign in with another device": show <see cref="LinkThisDevicePage"/>.  The default shows sign-in
+    /// again, so an app written before device linking still compiles; turn off
+    /// <see cref="PasskeyExperience.OfferDeviceLinking"/> or implement this.
+    /// </summary>
+    /// <returns>A task that completes when the screen is shown.</returns>
+    Task DeviceLinkRequestedAsync() => SignInRequestedAsync();
+
+    /// <summary>
+    /// The person chose "Link a device" while signed in: show <see cref="ApproveDevicePage"/>.  The default throws
+    /// <see cref="NotSupportedException"/>, which the screen reports as a failure with Try again, so the button never
+    /// silently does nothing.
+    /// </summary>
+    /// <returns>A task that completes when the screen is shown.</returns>
+    Task DeviceApprovalRequestedAsync() => Task.FromException(new NotSupportedException("This app's IPasskeyNavigator doesn't implement DeviceApprovalRequestedAsync; implement it or turn off PasskeyExperience.OfferDeviceLinking."));
 }

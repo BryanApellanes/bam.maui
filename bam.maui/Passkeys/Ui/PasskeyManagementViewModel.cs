@@ -54,6 +54,7 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
         AddCommand = new PasskeyCommand(AddAsync, () => IsReady && _loaded);
         RefreshCommand = new PasskeyCommand(LoadAsync, () => State != PasskeyViewState.Working);
         SignOutCommand = new PasskeyCommand(SignOutAsync, () => State != PasskeyViewState.Working);
+        ApproveDeviceCommand = new PasskeyCommand(() => NavigateAsync(() => Navigator.DeviceApprovalRequestedAsync()), () => OffersDeviceLinking && State != PasskeyViewState.Working);
         SaveNameCommand = new PasskeyCommand(SaveNameAsync, () => IsReady && _editing is not null);
         CancelEditCommand = new PasskeyCommand(CancelEditAsync, () => _editing is not null);
         ConfirmRemoveCommand = new PasskeyCommand(ConfirmRemoveAsync, () => IsReady && _pendingRemoval is not null && _pendingRemoval.CanRemove);
@@ -282,6 +283,12 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
     /// <summary>Ends the session.</summary>
     public PasskeyCommand SignOutCommand { get; }
 
+    /// <summary>True when the screen offers "Link a device" (<see cref="PasskeyExperience.OfferDeviceLinking"/>).</summary>
+    public bool OffersDeviceLinking => Configuration.Experience.OfferDeviceLinking && Configuration.Features.EnableManagement;
+
+    /// <summary>Asks the app to show <see cref="ApproveDevicePage"/> (<see cref="IPasskeyNavigator.DeviceApprovalRequestedAsync"/>).</summary>
+    public PasskeyCommand ApproveDeviceCommand { get; }
+
     /// <summary>Saves the rename panel's name.</summary>
     public PasskeyCommand SaveNameCommand { get; }
 
@@ -331,6 +338,7 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
     {
         base.RaiseCommands();
         AddCommand?.RaiseCanExecuteChanged();
+        ApproveDeviceCommand?.RaiseCanExecuteChanged();
         RefreshCommand?.RaiseCanExecuteChanged();
         SignOutCommand?.RaiseCanExecuteChanged();
         SaveNameCommand?.RaiseCanExecuteChanged();

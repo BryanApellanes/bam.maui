@@ -52,6 +52,20 @@ public sealed class SampleNavigator : IPasskeyNavigator
     /// <summary>Shows passkey management on top of the current page.</summary>
     /// <param name="from">The page the user is on.</param>
     /// <returns>A task that completes when the page is shown.</returns>
+    /// <summary>Shows the new-device side of device linking.</summary>
+    /// <returns>A task that completes when the screen is shown.</returns>
+    public Task DeviceLinkRequestedAsync() => ShowRootAsync(new NavigationPage(_registry.Get<LinkThisDevicePage>()));
+
+    /// <summary>Shows the approving side of device linking on top of the current page.</summary>
+    /// <returns>A task that completes when the screen is shown.</returns>
+    public Task DeviceApprovalRequestedAsync()
+    {
+        // The approving screen is pushed on top of the signed-in page, so Back returns to it.
+        Window window = _window() ?? throw new SampleWindowClosedException();
+        INavigation navigation = (window.Page as NavigationPage)?.Navigation ?? throw new SampleWindowClosedException();
+        return navigation.PushAsync(_registry.Get<ApproveDevicePage>());
+    }
+
     public Task ManagePasskeysAsync(Page from)
     {
         ArgumentNullException.ThrowIfNull(from);

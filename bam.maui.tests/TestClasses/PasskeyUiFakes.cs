@@ -87,6 +87,20 @@ public sealed class FakePasskeyNavigator : IPasskeyNavigator
         SignedOut = signOut;
         return Task.CompletedTask;
     }
+    /// <summary>Thrown by DeviceApprovalRequestedAsync while set.</summary>
+    public Exception? ApprovalFailure { get; set; }
+
+    public Task DeviceLinkRequestedAsync()
+    {
+        Calls.Add("linkDevice");
+        return Task.CompletedTask;
+    }
+
+    public Task DeviceApprovalRequestedAsync()
+    {
+        Calls.Add("approveDevice");
+        return ApprovalFailure is null ? Task.CompletedTask : Task.FromException(ApprovalFailure);
+    }
 }
 
 /// <summary>A navigator that leaves SignedOutAsync to the interface default, as an app written before it would.</summary>

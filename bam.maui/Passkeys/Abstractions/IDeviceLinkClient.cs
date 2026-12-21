@@ -23,8 +23,9 @@ public interface IDeviceLinkClient
 
     /// <summary>
     /// New device: waits, claiming every <see cref="DeviceLinkTicket.Interval"/>, until a signed-in device approves, the
-    /// request ends (denied, expired, locked, used), or the caller cancels.  A dropped connection or a rate limit doesn't
-    /// end the wait; the request's expiry does.
+    /// request ends (denied, expired, locked, used), or the caller cancels.  A dropped connection, a 502–504 or a rate
+    /// limit doesn't end the wait; a refusal, an answer that isn't the contract, or the expiry does.  At the expiry one
+    /// final claim decides, because the server keeps an approved request claimable a while longer.
     /// </summary>
     /// <param name="ticket">The ticket from <see cref="RequestLinkAsync"/>.</param>
     /// <param name="cancellationToken">Stops waiting.</param>
@@ -45,11 +46,16 @@ public interface IDeviceLinkClient
     /// <returns>Which device is asking.</returns>
     Task<PasskeyResult<DeviceLinkPreview>> PreviewAsync(string code, CancellationToken cancellationToken = default);
 
-    /// <summary>Signed-in device: approves the request with a passkey of the signed-in account.</summary>
+    /// <summary>
+    /// Signed-in device: approves the request the person previewed, with a passkey of the signed-in account.  The
+    /// approval fails closed, before the passkey prompt, unless the server's approval is for <paramref name="linkId"/>:
+    /// the person approves the device they saw, never whatever the code points at by then.
+    /// </summary>
     /// <param name="code">The code the person typed.</param>
+    /// <param name="linkId">The previewed request's id (<see cref="DeviceLinkPreview.LinkId"/>).</param>
     /// <param name="cancellationToken">Cancels until the approval is sent.</param>
     /// <returns>Success once the request is approved.</returns>
-    Task<PasskeyResult> ApproveAsync(string code, CancellationToken cancellationToken = default);
+    Task<PasskeyResult> ApproveAsync(string code, string linkId, CancellationToken cancellationToken = default);
 
     /// <summary>Signed-in device: refuses the request.</summary>
     /// <param name="linkId">The request's id, from <see cref="PreviewAsync"/>.</param>

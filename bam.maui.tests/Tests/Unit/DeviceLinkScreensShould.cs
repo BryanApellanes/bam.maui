@@ -1,0 +1,327 @@
+using Bam.DependencyInjection;
+using Bam.Maui.Passkeys;
+using Bam.Maui.Tests.TestClasses;
+using Bam.Test;
+
+namespace Bam.Maui.Tests.Unit;
+
+/// <summary>The device-linking screens (bam.maui#40 part 2b): the new device's and the approving device's.</summary>
+[UnitTestMenu("DeviceLinkScreens Should", Selector = "dlsc")]
+public class DeviceLinkScreensShould : UnitTestMenuContainer
+{
+    public DeviceLinkScreensShould(ServiceRegistry serviceRegistry) : base(serviceRegistry) { }
+
+    [UnitTest]
+    public void LinkThisDeviceFromCodeToSignedIn()
+    {
+        After.Setup(reg => reg.Set(new DeviceLinkFixture()))
+        .When<DeviceLinkFixture>("names the device, gets a code, is approved, then makes its passkey", (fixture, reg) =>
+        {
+            fixture.Backend.Claims.Enqueue(() => new DeviceLinkClaim { Approved = false });
+            fixture.Backend.Claims.Enqueue(() => new DeviceLinkClaim { Approved = true, Options = new WebAuthnCreationOptions("{\"challenge\":\"new\"}") });
+            FakePasskeyNavigator navigator = new FakePasskeyNavigator();
+            LinkThisDeviceViewModel screen = new LinkThisDeviceViewModel(new ScriptedPasskeyClient(), fixture.Client(), fixture.Configuration, navigator);
+            bool startBlank = screen.StartCommand.CanExecute(null);
+            bool formBlank = screen.ShowsForm;
+            screen.DeviceName = "  Pixel 9  ";
+            screen.Platform = "Android phone";
+            bool startNamed = screen.StartCommand.CanExecute(null);
+            bool createBefore = screen.CreatePasskeyCommand.CanExecute(null);
+            List<string> whileWaiting = new List<string>();
+            fixture.Backend.BeforeCall = call =>
+            {
+                if (call == "link.claim")
+                {
+                    whileWaiting.Add(screen.Code + "|" + screen.ShowsCode + "|" + screen.ShowsForm + "|" + screen.WorkingText);
+                }
+            };
+            Wait(screen.StartCommand.ExecuteAsync());
+            string logAtApproval = fixture.Log.Joined;
+            bool approved = screen.IsApproved;
+            bool showsCreate = screen.ShowsCreatePasskey;
+            bool startAfter = screen.StartCommand.CanExecute(null);
+            Wait(screen.CreatePasskeyCommand.ExecuteAsync());
+            return new LinkedOutcome(startBlank, formBlank, startNamed, createBefore, string.Join(";", whileWaiting), logAtApproval, approved, showsCreate, startAfter,
+                fixture.Log.Joined, navigator.Joined, navigator.SignedInFrom, fixture.Backend.FinishedName, screen.IsApproved, screen.Code);
+        })
+        .TheTest
+        .ShouldPass<LinkedOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("a code needs a device name", !outcome.StartBlank);
+            because.ItsTrue("the form shows first", outcome.FormBlank);
+            because.ItsTrue("a named device can ask for a code", outcome.StartNamed);
+            because.ItsTrue("no passkey before the approval", !outcome.CreateBefore);
+            because.ItsTrue("the code shows, without the form, while waiting: " + outcome.WhileWaiting, outcome.WhileWaiting == "ABCD-EFGH|True|False|Waiting for your other device.;ABCD-EFGH|True|False|Waiting for your other device.");
+            because.ItsTrue("the passkey prompt waits for the person's own tap: " + outcome.LogAtApproval, outcome.LogAtApproval == "link.request,link.claim,link.claim");
+            because.ItsTrue("the screen says it was approved", outcome.Approved && outcome.ShowsCreate);
+            because.ItsTrue("no second code once approved", !outcome.StartAfter);
+            because.ItsTrue("the passkey is made then the link finished: " + outcome.Log, outcome.Log == "link.request,link.claim,link.claim,authenticator.create,link.finish");
+            because.ItsTrue("the app takes over as signed in from linking: " + outcome.Navigator, outcome.Navigator == "signedIn" && outcome.From == PasskeyFlow.LinkDevice);
+            because.ItsTrue("the passkey is named for the device, trimmed: " + outcome.FinishedName, outcome.FinishedName == "Pixel 9");
+            because.ItsTrue("the screen is clear for next time", !outcome.ApprovedAfter && outcome.CodeAfter.Length == 0);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void SayTheRequestIsGoneOnTheNewDevice()
+    {
+        After.Setup(reg => reg.Set(new DeviceLinkFixture()))
+        .When<DeviceLinkFixture>("waits on a request the server no longer knows, then on one the other device denied", (fixture, reg) =>
+        {
+            fixture.Backend.Claims.Enqueue(() => throw new PasskeyException(PasskeyErrorCategory.InvalidOptions, null, null, "DeviceLinkCodeInvalid"));
+            fixture.Backend.Claims.Enqueue(() => throw new PasskeyException(PasskeyErrorCategory.InvalidOptions, null, null, "DeviceLinkDenied"));
+            LinkThisDeviceViewModel screen = new LinkThisDeviceViewModel(new ScriptedPasskeyClient(), fixture.Client(), fixture.Configuration, new FakePasskeyNavigator());
+            screen.DeviceName = "Pixel 9";
+            Wait(screen.StartCommand.ExecuteAsync());
+            string goneMessage = screen.ErrorMessage;
+            string goneTitle = screen.ErrorTitle;
+            bool goneTryAgain = screen.OffersTryAgain;
+            bool goneBack = screen.OffersBack;
+            Wait(screen.BackCommand.ExecuteAsync());
+            bool formAfterBack = screen.ShowsForm;
+            string codeAfterBack = screen.Code;
+            Wait(screen.StartCommand.ExecuteAsync());
+            return new GoneOutcome(goneMessage, goneTitle, goneTryAgain, goneBack, formAfterBack, codeAfterBack, screen.ErrorMessage, screen.OffersTryAgain);
+        })
+        .TheTest
+        .ShouldPass<GoneOutcome>((because, outcome) =>
+        {
+            PasskeyText text = new PasskeyText();
+            because.ItsTrue("a code the server doesn't know means the request is gone, not a typo: " + outcome.GoneMessage, outcome.GoneMessage == text.LinkRequestGoneMessage);
+            because.ItsTrue("the heading names linking: " + outcome.GoneTitle, outcome.GoneTitle == text.LinkDeviceFailedTitle);
+            because.ItsTrue("a request that ended isn't tried again", !outcome.GoneTryAgain);
+            because.ItsTrue("Back starts over", outcome.GoneBack && outcome.FormAfterBack && outcome.CodeAfterBack.Length == 0);
+            because.ItsTrue("a denial says so: " + outcome.DeniedMessage, outcome.DeniedMessage == text.LinkDeniedMessage && !outcome.DeniedTryAgain);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void ApproveOnlyThePreviewedDevice()
+    {
+        After.Setup(reg => reg.Set(new DeviceLinkFixture()))
+        .When<DeviceLinkFixture>("types a code, previews, edits the code, previews again, then approves", (fixture, reg) =>
+        {
+            ApproveDeviceViewModel screen = new ApproveDeviceViewModel(new ScriptedPasskeyClient(), fixture.Client(), fixture.Configuration, new FakePasskeyNavigator());
+            bool checkBlank = screen.CheckCodeCommand.CanExecute(null);
+            bool approveBlank = screen.ApproveCommand.CanExecute(null);
+            screen.Code = " abcd-efgh ";
+            Wait(screen.CheckCodeCommand.ExecuteAsync());
+            bool previewed = screen.ShowsPreview;
+            string title = screen.PreviewTitle;
+            string warning = screen.PreviewWarning;
+            bool approveAfterPreview = screen.ApproveCommand.CanExecute(null);
+            screen.Code = "wxyz-0000";
+            bool previewAfterEdit = screen.ShowsPreview;
+            bool approveAfterEdit = screen.ApproveCommand.CanExecute(null);
+            screen.Code = "abcd-efgh";
+            bool previewRestoredByTyping = screen.ShowsPreview;
+            Wait(screen.CheckCodeCommand.ExecuteAsync());
+            Wait(screen.ApproveCommand.ExecuteAsync());
+            string outcomeTitle = screen.OutcomeTitle;
+            bool hasOutcome = screen.HasOutcome;
+            bool checkAfter = screen.CheckCodeCommand.CanExecute(null);
+            Wait(screen.LinkAnotherCommand.ExecuteAsync());
+            return new ApprovedOutcome(checkBlank, approveBlank, previewed, title, warning, approveAfterPreview, previewAfterEdit, approveAfterEdit, previewRestoredByTyping,
+                fixture.Log.Joined, outcomeTitle, hasOutcome, checkAfter, screen.HasOutcome, screen.Code, screen.ShowsForm);
+        })
+        .TheTest
+        .ShouldPass<ApprovedOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("nothing runs without a code", !outcome.CheckBlank && !outcome.ApproveBlank);
+            because.ItsTrue("the preview names the device: " + outcome.Title, outcome.Previewed && outcome.Title == "Let Pixel 9 sign in to your account?");
+            because.ItsTrue("the app's warning shows when the site sent none", outcome.Warning == new PasskeyText().ApproveDeviceWarning);
+            because.ItsTrue("approve is offered once previewed", outcome.ApproveAfterPreview);
+            because.ItsTrue("editing the code clears the preview and approve", !outcome.PreviewAfterEdit && !outcome.ApproveAfterEdit);
+            because.ItsTrue("typing the old code back doesn't bring a preview back unseen", !outcome.PreviewRestoredByTyping);
+            because.ItsTrue("preview, preview, then approve with a passkey: " + outcome.Log, outcome.Log == "link.preview,link.preview,link.approveBegin,authenticator.assert,link.approveComplete");
+            because.ItsTrue("the outcome names the device: " + outcome.OutcomeTitle, outcome.HasOutcome && outcome.OutcomeTitle == "Pixel 9 can finish signing in");
+            because.ItsTrue("no code check on the outcome", !outcome.CheckAfter);
+            because.ItsTrue("link another clears the screen", !outcome.OutcomeAfterReset && outcome.CodeAfterReset.Length == 0 && outcome.FormAfterReset);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void RefuseAnApprovalForAnotherRequest()
+    {
+        After.Setup(reg => reg.Set(new DeviceLinkFixture()))
+        .When<DeviceLinkFixture>("approves link-2 while the code now points at link-1, then with no link id", (fixture, reg) =>
+        {
+            DeviceLinkClient client = fixture.Client();
+            PasskeyResult other = Wait(client.ApproveAsync("abcd", "link-2"));
+            PasskeyResult blank = Wait(client.ApproveAsync("abcd", " "));
+            return new MismatchOutcome(other.Succeeded, other.Error?.BackendCode, blank.Succeeded, fixture.Log.Joined);
+        })
+        .TheTest
+        .ShouldPass<MismatchOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("another request's approval fails", !outcome.OtherSucceeded && outcome.OtherCode == "DeviceLinkCodeInvalid");
+            because.ItsTrue("a blank link id fails", !outcome.BlankSucceeded);
+            because.ItsTrue("it fails before the passkey prompt, and a blank id before any call: " + outcome.Log, outcome.Log == "link.approveBegin");
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void DenyThePreviewedRequest()
+    {
+        After.Setup(reg => reg.Set(new DeviceLinkFixture()))
+        .When<DeviceLinkFixture>("previews and denies, then previews a request that has expired by approval", (fixture, reg) =>
+        {
+            ApproveDeviceViewModel screen = new ApproveDeviceViewModel(new ScriptedPasskeyClient(), fixture.Client(), fixture.Configuration, new FakePasskeyNavigator());
+            screen.Code = "abcd-efgh";
+            Wait(screen.CheckCodeCommand.ExecuteAsync());
+            Wait(screen.DenyCommand.ExecuteAsync());
+            string deniedTitle = screen.OutcomeTitle;
+            string? deniedId = fixture.Backend.DeniedLinkId;
+
+            ApproveDeviceViewModel late = new ApproveDeviceViewModel(new ScriptedPasskeyClient(), fixture.Client(), fixture.Configuration, new FakePasskeyNavigator());
+            late.Code = "abcd-efgh";
+            Wait(late.CheckCodeCommand.ExecuteAsync());
+            fixture.Backend.Failures["link.approveBegin"] = new PasskeyException(PasskeyErrorCategory.InvalidOptions, null, null, "DeviceLinkExpired");
+            Wait(late.ApproveCommand.ExecuteAsync());
+            string expiredMessage = late.ErrorMessage;
+            bool expiredTryAgain = late.OffersTryAgain;
+            Wait(late.BackCommand.ExecuteAsync());
+            return new DeniedOutcome(deniedTitle, deniedId, expiredMessage, expiredTryAgain, late.ShowsPreview, late.ShowsForm);
+        })
+        .TheTest
+        .ShouldPass<DeniedOutcome>((because, outcome) =>
+        {
+            PasskeyText text = new PasskeyText();
+            because.ItsTrue("denying says so: " + outcome.DeniedTitle, outcome.DeniedTitle == text.DeviceDeniedTitle);
+            because.ItsTrue("the previewed request is the one denied", outcome.DeniedId == "link-1");
+            because.ItsTrue("an expired request says so, without try again: " + outcome.ExpiredMessage, outcome.ExpiredMessage == text.LinkExpiredMessage && !outcome.ExpiredTryAgain);
+            because.ItsTrue("Back from an ended request drops the preview", !outcome.PreviewAfterBack && outcome.FormAfterBack);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void OfferLinkingFromSignInAndManagement()
+    {
+        After.Setup(reg => reg.Set(new ScriptedPasskeyClient()))
+        .When<ScriptedPasskeyClient>("follows both entry points, with linking on and off, and through an older navigator", (client, reg) =>
+        {
+            FakePasskeyNavigator navigator = new FakePasskeyNavigator();
+            PasskeySignInViewModel signIn = new PasskeySignInViewModel(client, PasskeyClientFixture.ValidConfiguration(), navigator);
+            PasskeyManagementViewModel manage = new PasskeyManagementViewModel(client, PasskeyClientFixture.ValidConfiguration(), navigator);
+            bool signInOffers = signIn.OffersDeviceLinking;
+            bool manageOffers = manage.OffersDeviceLinking;
+            Wait(signIn.LinkDeviceCommand.ExecuteAsync());
+            Wait(manage.ApproveDeviceCommand.ExecuteAsync());
+            string calls = navigator.Joined;
+
+            PasskeyConfiguration off = PasskeyClientFixture.ValidConfiguration();
+            off.Experience.OfferDeviceLinking = false;
+            PasskeySignInViewModel signInOff = new PasskeySignInViewModel(client, off, navigator);
+            PasskeyManagementViewModel manageOff = new PasskeyManagementViewModel(client, off, navigator);
+
+            OlderPasskeyNavigator older = new OlderPasskeyNavigator();
+            PasskeySignInViewModel olderSignIn = new PasskeySignInViewModel(client, PasskeyClientFixture.ValidConfiguration(), older);
+            PasskeyManagementViewModel olderManage = new PasskeyManagementViewModel(client, PasskeyClientFixture.ValidConfiguration(), older);
+            Wait(olderSignIn.LinkDeviceCommand.ExecuteAsync());
+            Wait(olderManage.ApproveDeviceCommand.ExecuteAsync());
+            return new EntryOutcome(signInOffers, manageOffers, calls, signInOff.OffersDeviceLinking, signInOff.LinkDeviceCommand.CanExecute(null),
+                manageOff.OffersDeviceLinking, manageOff.ApproveDeviceCommand.CanExecute(null), string.Join(",", older.Calls), olderManage.State, olderManage.OffersTryAgain);
+        })
+        .TheTest
+        .ShouldPass<EntryOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("both screens offer linking by default", outcome.SignInOffers && outcome.ManageOffers);
+            because.ItsTrue("each entry asks the navigator for its screen: " + outcome.Calls, outcome.Calls == "linkDevice,approveDevice");
+            because.ItsTrue("turned off, sign-in neither offers nor runs it", !outcome.SignInOffOffers && !outcome.SignInOffRuns);
+            because.ItsTrue("turned off, management neither offers nor runs it", !outcome.ManageOffOffers && !outcome.ManageOffRuns);
+            because.ItsTrue("an older navigator shows sign-in for the new device: " + outcome.OlderCalls, outcome.OlderCalls == "signIn");
+            because.ItsTrue("an older navigator's approval is a failure with try again, never silent", outcome.OlderManageState == PasskeyViewState.Failed && outcome.OlderManageTryAgain);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void WordEachRefusalForItsSide()
+    {
+        After.Setup(reg => reg.Set(PasskeyClientFixture.ValidConfiguration()))
+        .When<PasskeyConfiguration>("plans every link refusal on both sides", (configuration, reg) =>
+        {
+            string[] codes = { "DeviceLinkCodeInvalid", "DeviceLinkExpired", "DeviceLinkDenied", "DeviceLinkLocked", "DeviceLinkUsed", "DeviceLinkApprovalRefused", "DeviceLinkDisabled" };
+            List<string> plans = new List<string>();
+            foreach (PasskeyFlow flow in new[] { PasskeyFlow.LinkDevice, PasskeyFlow.ApproveDevice })
+            {
+                foreach (string code in codes)
+                {
+                    PasskeyRecoveryPlan plan = PasskeyRecovery.For(new PasskeyError(PasskeyErrorCategory.InvalidOptions, "raw", code), flow, configuration);
+                    plans.Add(flow + "/" + code + "=" + plan.Title + "|" + plan.Message + "|" + string.Join(",", plan.Actions));
+                }
+            }
+            PasskeyRecoveryPlan signIn = PasskeyRecovery.For(new PasskeyError(PasskeyErrorCategory.InvalidOptions, "raw", "DeviceLinkExpired"), PasskeyFlow.SignIn, configuration);
+            return new WordingOutcome(plans, signIn.Message);
+        })
+        .TheTest
+        .ShouldPass<WordingOutcome>((because, outcome) =>
+        {
+            PasskeyText text = new PasskeyText();
+            string link = text.LinkDeviceFailedTitle;
+            string approve = text.ApproveDeviceFailedTitle;
+            List<string> expected = new List<string>
+            {
+                $"LinkDevice/DeviceLinkCodeInvalid={link}|{text.LinkRequestGoneMessage}|Back",
+                $"LinkDevice/DeviceLinkExpired={link}|{text.LinkExpiredMessage}|Back",
+                $"LinkDevice/DeviceLinkDenied={link}|{text.LinkDeniedMessage}|Back",
+                $"LinkDevice/DeviceLinkLocked={link}|{text.LinkLockedMessage}|Back",
+                $"LinkDevice/DeviceLinkUsed={link}|{text.LinkUsedMessage}|Back",
+                $"LinkDevice/DeviceLinkApprovalRefused={link}|{text.LinkApprovalRefusedMessage}|TryAgain,Back",
+                $"LinkDevice/DeviceLinkDisabled={text.LinkUnavailableTitle}|{text.LinkUnavailableMessage}|Back",
+                $"ApproveDevice/DeviceLinkCodeInvalid={approve}|{text.LinkCodeWrongMessage}|TryAgain,Back",
+                $"ApproveDevice/DeviceLinkExpired={approve}|{text.LinkExpiredMessage}|Back",
+                $"ApproveDevice/DeviceLinkDenied={approve}|{text.LinkRequestGoneMessage}|Back",
+                $"ApproveDevice/DeviceLinkLocked={approve}|{text.LinkLockedMessage}|Back",
+                $"ApproveDevice/DeviceLinkUsed={approve}|{text.LinkUsedMessage}|Back",
+                $"ApproveDevice/DeviceLinkApprovalRefused={approve}|{text.LinkApprovalRefusedMessage}|TryAgain,Back",
+                $"ApproveDevice/DeviceLinkDisabled={text.LinkUnavailableTitle}|{text.LinkUnavailableMessage}|Back"
+            };
+            for (int i = 0; i < expected.Count; i++)
+            {
+                because.ItsTrue("planned " + expected[i] + ", got " + outcome.Plans[i], outcome.Plans[i] == expected[i]);
+            }
+            because.ItsTrue("other flows keep the error's own message", outcome.SignInMessage == "raw");
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    private static void Wait(Task task)
+    {
+        task.GetAwaiter().GetResult();
+    }
+
+    private static TResult Wait<TResult>(Task<TResult> task)
+    {
+        return task.GetAwaiter().GetResult();
+    }
+
+    private sealed record LinkedOutcome(bool StartBlank, bool FormBlank, bool StartNamed, bool CreateBefore, string WhileWaiting, string LogAtApproval, bool Approved, bool ShowsCreate,
+        bool StartAfter, string Log, string Navigator, PasskeyFlow? From, string? FinishedName, bool ApprovedAfter, string CodeAfter);
+
+    private sealed record GoneOutcome(string GoneMessage, string GoneTitle, bool GoneTryAgain, bool GoneBack, bool FormAfterBack, string CodeAfterBack, string DeniedMessage, bool DeniedTryAgain);
+
+    private sealed record ApprovedOutcome(bool CheckBlank, bool ApproveBlank, bool Previewed, string Title, string Warning, bool ApproveAfterPreview, bool PreviewAfterEdit,
+        bool ApproveAfterEdit, bool PreviewRestoredByTyping, string Log, string OutcomeTitle, bool HasOutcome, bool CheckAfter, bool OutcomeAfterReset, string CodeAfterReset, bool FormAfterReset);
+
+    private sealed record MismatchOutcome(bool OtherSucceeded, string? OtherCode, bool BlankSucceeded, string Log);
+
+    private sealed record DeniedOutcome(string DeniedTitle, string? DeniedId, string ExpiredMessage, bool ExpiredTryAgain, bool PreviewAfterBack, bool FormAfterBack);
+
+    private sealed record WordingOutcome(List<string> Plans, string SignInMessage);
+
+    private sealed record EntryOutcome(bool SignInOffers, bool ManageOffers, string Calls, bool SignInOffOffers, bool SignInOffRuns, bool ManageOffOffers, bool ManageOffRuns,
+        string OlderCalls, PasskeyViewState OlderManageState, bool OlderManageTryAgain);
+}

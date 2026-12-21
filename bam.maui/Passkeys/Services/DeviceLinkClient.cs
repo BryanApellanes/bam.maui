@@ -136,15 +136,24 @@ public sealed class DeviceLinkClient : IDeviceLinkClient
     }
 
     /// <inheritdoc />
-    public async Task<PasskeyResult> ApproveAsync(string code, CancellationToken cancellationToken = default)
+    public async Task<PasskeyResult> ApproveAsync(string code, string linkId, CancellationToken cancellationToken = default)
     {
         PasskeyResult<bool> result = await RunWithAuthenticatorAsync<bool>("device link approval", _configuration.Features.EnableManagement, async (backend, token) =>
         {
             string typed = RequireCode(code);
+            if (string.IsNullOrWhiteSpace(linkId))
+            {
+                throw new PasskeyException(PasskeyErrorCategory.InvalidOptions, "Approving needs the previewed request's id.");
+            }
             DeviceLinkApproval approval = await PasskeySendBoundary.FromBackendAsync(() => backend.BeginApprovalAsync(typed, token), token).ConfigureAwait(false);
             if (approval?.Options is null)
             {
                 throw new PasskeyException(PasskeyErrorCategory.InvalidServerResponse, "The backend returned no request options.");
+            }
+            if (!string.Equals(approval.LinkId, linkId, StringComparison.Ordinal))
+            {
+                // The code now names another request than the one the person saw: never approve what they didn't see.
+                throw new PasskeyException(PasskeyErrorCategory.InvalidOptions, "The approval is for another request than the one previewed.", null, HttpPasskeyBackend.BackendCodes.DeviceLinkCodeInvalid);
             }
             WebAuthnAssertionResponse response = await _authenticator.AssertAsync(approval.Options, token).ConfigureAwait(false)
                 ?? throw new PasskeyException(PasskeyErrorCategory.PlatformFailure, "The authenticator returned no assertion.");

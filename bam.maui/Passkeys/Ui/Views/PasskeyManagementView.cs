@@ -199,6 +199,10 @@ public sealed class PasskeyManagementView : PasskeyScreenLayout
         PasskeyViewParts.ShowWhen(recovery, nameof(PasskeyManagementViewModel.ShowsRecovery));
         screen.Children.Add(recovery);
 
+        if (viewModel.OffersDeviceLinking)
+        {
+            screen.Children.Add(PasskeyViewParts.Link(text.LinkDeviceEntry, nameof(PasskeyManagementViewModel.ApproveDeviceCommand)));
+        }
         screen.Children.Add(PasskeyViewParts.Link(text.Refresh, nameof(PasskeyManagementViewModel.RefreshCommand)));
         screen.Children.Add(PasskeyViewParts.Secondary(text.SignOut, nameof(PasskeyManagementViewModel.SignOutCommand)));
         PasskeyViewParts.ShowWhen(screen, nameof(PasskeyFlowViewModel.IsReady));

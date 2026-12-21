@@ -51,6 +51,10 @@ public sealed class PasskeySignInView : PasskeyScreenLayout
         {
             form.Children.Add(PasskeyViewParts.Link(viewModel.AlternativeLabel, nameof(PasskeyFlowViewModel.UseAnotherWayCommand)));
         }
+        if (viewModel.OffersDeviceLinking)
+        {
+            form.Children.Add(PasskeyViewParts.Link(text.SignInWithAnotherDevice, nameof(PasskeySignInViewModel.LinkDeviceCommand)));
+        }
         if (viewModel.OffersRegistration)
         {
             form.Children.Add(PasskeyViewParts.Link(text.CreateAccountPrompt, nameof(PasskeyFlowViewModel.GoToRegistrationCommand)));
