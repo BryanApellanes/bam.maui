@@ -559,6 +559,19 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
             case BackendCodes.SignUpClosed:
             case BackendCodes.PasskeyNotAdded:
                 return PasskeyErrorCategory.ServerVerificationFailed;
+            case BackendCodes.DeviceLinkCodeInvalid:
+            case BackendCodes.DeviceLinkDenied:
+            case BackendCodes.DeviceLinkLocked:
+            case BackendCodes.DeviceLinkUsed:
+            case BackendCodes.DeviceLinkPending:
+                // The link isn't in the state the request assumed; the screen reads the code to say which.
+                return PasskeyErrorCategory.InvalidOptions;
+            case BackendCodes.DeviceLinkExpired:
+                return PasskeyErrorCategory.ExpiredChallenge;
+            case BackendCodes.DeviceLinkApprovalRefused:
+                return PasskeyErrorCategory.ServerVerificationFailed;
+            case BackendCodes.DeviceLinkDisabled:
+                return PasskeyErrorCategory.FeatureDisabled;
             case BackendCodes.ProfileNotSaved:
                 // The server couldn't store it: nothing the person sent was wrong, and nothing failed verification.
                 return PasskeyErrorCategory.Unknown;
@@ -619,7 +632,22 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
         return true;
     }
 
-    private async Task<JsonElement> SendAsync(HttpMethod method, string path, string route, byte[]? body, CancellationToken cancellationToken)
+    /// <summary>
+    /// Sends one request to the account endpoints and returns the JSON object it answered with (default for an empty
+    /// body).  Every call shares this backend's client, session cookie, timeout and response cap; <see cref="HttpDeviceLinkBackend"/>
+    /// sends through it so it can't drift from these checks.
+    /// </summary>
+    /// <param name="method">The HTTP method.</param>
+    /// <param name="path">The path under the account endpoint.</param>
+    /// <param name="route">The route's name, for diagnostics.</param>
+    /// <param name="body">The JSON body, or null.</param>
+    /// <param name="cancellationToken">Cancels the exchange.</param>
+    /// <param name="missingRouteCode">
+    /// The backend code to report when the route answers 404 with no code of its own: the route isn't mapped, which for an
+    /// optional feature means it is off.  Null reports such a 404 like any other refusal.
+    /// </param>
+    /// <returns>The answer.</returns>
+    internal async Task<JsonElement> SendAsync(HttpMethod method, string path, string route, byte[]? body, CancellationToken cancellationToken, string? missingRouteCode = null)
     {
         using HttpRequestMessage request = new HttpRequestMessage(method, new Uri(_accountEndpoint, path));
         request.Headers.TryAddWithoutValidation(RequestHeaderName, RequestHeaderValue);
@@ -668,6 +696,10 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
         if (!response.IsSuccessStatusCode)
         {
             string? backendCode = BackendCodeOf(payload);
+            if (backendCode is null && missingRouteCode is not null && response.StatusCode == HttpStatusCode.NotFound)
+            {
+                backendCode = missingRouteCode;
+            }
             PasskeyErrorCategory category = CategoryFor(response.StatusCode, backendCode);
             DateTime? eligibleUtc = backendCode == BackendCodes.HeirTooNew ? EligibleOf(payload) : null;
             throw new PasskeyException(category, $"The account endpoint {route} refused the request: HTTP {(int)response.StatusCode}, code {backendCode ?? "none"}.", null, backendCode, eligibleUtc);
@@ -778,7 +810,7 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
         }
     }
 
-    private static PasskeySignIn ReadSignIn(JsonElement root, string route)
+    internal static PasskeySignIn ReadSignIn(JsonElement root, string route)
     {
         return new PasskeySignIn
         {
@@ -826,7 +858,7 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
         };
     }
 
-    private static string RequiredObject(JsonElement root, string name, string route)
+    internal static string RequiredObject(JsonElement root, string name, string route)
     {
         if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty(name, out JsonElement value) || value.ValueKind != JsonValueKind.Object)
         {
@@ -835,7 +867,7 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
         return value.GetRawText();
     }
 
-    private static string RequiredString(JsonElement root, string name, string route, int maxLength)
+    internal static string RequiredString(JsonElement root, string name, string route, int maxLength)
     {
         if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty(name, out JsonElement value) || value.ValueKind != JsonValueKind.String)
         {
@@ -849,7 +881,7 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
         return text;
     }
 
-    private static string? OptionalString(JsonElement root, string name, string route)
+    internal static string? OptionalString(JsonElement root, string name, string route)
     {
         if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty(name, out JsonElement value) || value.ValueKind == JsonValueKind.Null)
         {
@@ -875,12 +907,12 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
         return date.Kind == DateTimeKind.Local ? date.ToUniversalTime() : DateTime.SpecifyKind(date, DateTimeKind.Utc);
     }
 
-    private static DateTime RequiredDate(JsonElement root, string name, string route)
+    internal static DateTime RequiredDate(JsonElement root, string name, string route)
     {
         return OptionalDate(root, name, route) ?? throw Invalid(route, "has no " + name);
     }
 
-    private static PasskeyException Invalid(string route, string what)
+    internal static PasskeyException Invalid(string route, string what)
     {
         return new PasskeyException(PasskeyErrorCategory.InvalidServerResponse, $"The account endpoint {route} response {what}.");
     }
@@ -906,7 +938,7 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
         }
     }
 
-    private static byte[] Body(Action<Utf8JsonWriter> members)
+    internal static byte[] Body(Action<Utf8JsonWriter> members)
     {
         ArrayBufferWriter<byte> buffer = new ArrayBufferWriter<byte>();
         using (Utf8JsonWriter writer = new Utf8JsonWriter(buffer))
@@ -932,7 +964,7 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
         }
     }
 
-    private static void WriteCredential(Utf8JsonWriter writer, string responseJson)
+    internal static void WriteCredential(Utf8JsonWriter writer, string responseJson)
     {
         try
         {
@@ -1001,5 +1033,15 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
         internal const string HeirTooNew = "HeirTooNew";
         internal const string RecoveryPending = "RecoveryPending";
         internal const string NoKeySet = "NoKeySet";
+        internal const string DeviceLinkCodeInvalid = "DeviceLinkCodeInvalid";
+        internal const string DeviceLinkExpired = "DeviceLinkExpired";
+        internal const string DeviceLinkDenied = "DeviceLinkDenied";
+        internal const string DeviceLinkLocked = "DeviceLinkLocked";
+        internal const string DeviceLinkUsed = "DeviceLinkUsed";
+        internal const string DeviceLinkPending = "DeviceLinkPending";
+        internal const string DeviceLinkApprovalRefused = "DeviceLinkApprovalRefused";
+
+        /// <summary>Not on the wire: the client's code for a link route the server doesn't map (linking is off there).</summary>
+        internal const string DeviceLinkDisabled = "DeviceLinkDisabled";
     }
 }

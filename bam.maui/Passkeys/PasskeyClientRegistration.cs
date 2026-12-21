@@ -13,7 +13,10 @@ public static class PasskeyClientRegistration
 {
     /// <summary>
     /// Validates the configuration and binds it, the <see cref="PasskeyErrorNormalizer"/> and
-    /// <see cref="IPasskeyClient"/> (<see cref="PasskeyClient"/>).
+    /// <see cref="IPasskeyClient"/> (<see cref="PasskeyClient"/>), and <see cref="IDeviceLinkClient"/>
+    /// (<see cref="DeviceLinkClient"/>) over the bound <see cref="IDeviceLinkBackend"/>, or else an
+    /// <see cref="HttpDeviceLinkBackend"/> over the bound passkey backend when it is an <see cref="HttpPasskeyBackend"/>;
+    /// with neither, every link call reports <c>DeviceLinkDisabled</c>.
     /// <para>
     /// <see cref="IPasskeyAuthenticator"/> is bound to the platform's own authenticator
     /// (<see cref="PasskeyPlatform.CreateAuthenticator"/>) only when the host has not bound one,
@@ -40,6 +43,7 @@ public static class PasskeyClientRegistration
             registry.For<IPasskeyAuthenticator>().UseSingleton<IPasskeyAuthenticator>(PasskeyPlatform.CreateAuthenticator(configuration));
         }
         registry.For<IPasskeyClient>().Use<IPasskeyClient>(resolver => CreateClient(resolver, configuration, normalizer));
+        registry.For<IDeviceLinkClient>().Use<IDeviceLinkClient>(resolver => CreateLinkClient(resolver, configuration, normalizer));
         return registry;
     }
 
@@ -62,6 +66,7 @@ public static class PasskeyClientRegistration
         services.AddSingleton(configuration);
         services.AddSingleton(configuration.Branding);
         services.AddTransient<IPasskeyClient>(_ => registry.Get<IPasskeyClient>());
+        services.AddTransient<IDeviceLinkClient>(_ => registry.Get<IDeviceLinkClient>());
         return services;
     }
 
@@ -73,5 +78,27 @@ public static class PasskeyClientRegistration
         }
         ILogger? logger = registry.Contains<ILogger>() ? registry.Get<ILogger>() : null;
         return new PasskeyClient(registry.Get<IPasskeyBackend>(), registry.Get<IPasskeyAuthenticator>(), configuration, normalizer, logger);
+    }
+
+    private static IDeviceLinkClient CreateLinkClient(ServiceRegistry registry, PasskeyConfiguration configuration, PasskeyErrorNormalizer normalizer)
+    {
+        IDeviceLinkBackend? backend = LinkBackendFor(registry);
+        ILogger? logger = registry.Contains<ILogger>() ? registry.Get<ILogger>() : null;
+        return new DeviceLinkClient(backend, registry.Get<IPasskeyAuthenticator>(), configuration, normalizer, logger);
+    }
+
+    private static IDeviceLinkBackend? LinkBackendFor(ServiceRegistry registry)
+    {
+        if (registry.Contains<IDeviceLinkBackend>())
+        {
+            return registry.Get<IDeviceLinkBackend>();
+        }
+        // Composed when the client is resolved, over the passkey backend bound then, so a host that rebinds
+        // IPasskeyBackend never leaves linking on an orphaned session (bam.maui#42 review).
+        if (registry.Contains<IPasskeyBackend>() && registry.Get<IPasskeyBackend>() is HttpPasskeyBackend passkeys)
+        {
+            return new HttpDeviceLinkBackend(passkeys);
+        }
+        return null;
     }
 }

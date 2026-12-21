@@ -9,7 +9,9 @@ public static class HttpPasskeyBackendRegistration
 {
     /// <summary>
     /// Binds a <see cref="HttpPasskeyBackend"/> built by <see cref="HttpPasskeyBackend.Create(PasskeyConfiguration, PasskeyHttpBackendOptions?)"/>
-    /// as the singleton <see cref="IPasskeyBackend"/>, unless the host already bound one.  Call it
+    /// as the singleton <see cref="IPasskeyBackend"/>, unless the host already bound one.  Device linking
+    /// (<see cref="IDeviceLinkClient"/>) runs over whichever <see cref="HttpPasskeyBackend"/> is bound when the client is
+    /// resolved, so the two share one session.  Call it
     /// before resolving <see cref="IPasskeyClient"/>; it works before or after
     /// <see cref="PasskeyClientRegistration.AddPasskeyClient"/>.
     /// </summary>

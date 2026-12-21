@@ -1,0 +1,84 @@
+namespace Bam.Maui.Passkeys;
+
+/// <summary>What a new device says about itself when it asks to be linked; shown to the person approving.</summary>
+public sealed record DeviceLinkRequest
+{
+    /// <summary>A name the person will recognize, such as "Pixel 8".</summary>
+    public required string DeviceName { get; init; }
+
+    /// <summary>A coarse platform label, such as "Android phone".</summary>
+    public required string Platform { get; init; }
+}
+
+/// <summary>
+/// An open link request, held by the new device only.  <see cref="UserCode"/> is the code the person types on a signed-in
+/// device; <see cref="LinkSecret"/> proves this device opened the request and never leaves it except in the claim and
+/// finish calls.
+/// </summary>
+public sealed record DeviceLinkTicket
+{
+    /// <summary>The request's id.</summary>
+    public required string LinkId { get; init; }
+
+    /// <summary>The secret only this device has; the server keeps its hash.</summary>
+    public required string LinkSecret { get; init; }
+
+    /// <summary>The code to show, such as <c>ABCD-EFGH</c>.</summary>
+    public required string UserCode { get; init; }
+
+    /// <summary>Where the person approves, when the backend said.</summary>
+    public string? VerificationUri { get; init; }
+
+    /// <summary>When the request expires, by this device's clock.</summary>
+    public required DateTimeOffset ExpiresUtc { get; init; }
+
+    /// <summary>How long to wait between claims.</summary>
+    public required TimeSpan Interval { get; init; }
+
+    /// <summary>Names the type only, so the secret and the code never land in a log through string formatting.</summary>
+    /// <returns>The type name.</returns>
+    public override string ToString() => nameof(DeviceLinkTicket);
+}
+
+/// <summary>A claim's answer: not approved yet, or approved with the options to create this device's passkey.</summary>
+public sealed record DeviceLinkClaim
+{
+    /// <summary>True once a signed-in device approved the request.</summary>
+    public required bool Approved { get; init; }
+
+    /// <summary>The creation options for this device's passkey, when <see cref="Approved"/>.</summary>
+    public WebAuthnCreationOptions? Options { get; init; }
+}
+
+/// <summary>What the approving device sees before it approves: which device is asking, and a warning.</summary>
+public sealed record DeviceLinkPreview
+{
+    /// <summary>The request's id, for <see cref="IDeviceLinkClient.DenyAsync"/>.</summary>
+    public required string LinkId { get; init; }
+
+    /// <summary>The name the new device gave.</summary>
+    public required string DeviceName { get; init; }
+
+    /// <summary>The platform label the new device gave.</summary>
+    public required string Platform { get; init; }
+
+    /// <summary>When the new device asked.</summary>
+    public required DateTime RequestedUtc { get; init; }
+
+    /// <summary>The site's warning to show before approving (only approve a device you are holding), or null.</summary>
+    public string? Warning { get; init; }
+}
+
+/// <summary>What the backend returns when an approval begins: assertion options for the signed-in account.</summary>
+public sealed record DeviceLinkApproval
+{
+    /// <summary>The request's id.</summary>
+    public required string LinkId { get; init; }
+
+    /// <summary>The request options to hand to the authenticator; user verification is required.</summary>
+    public required WebAuthnRequestOptions Options { get; init; }
+
+    /// <summary>Names the type only.</summary>
+    /// <returns>The type name.</returns>
+    public override string ToString() => nameof(DeviceLinkApproval);
+}
