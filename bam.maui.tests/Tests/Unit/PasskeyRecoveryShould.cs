@@ -231,8 +231,8 @@ public class PasskeyRecoveryShould : UnitTestMenuContainer
                 outcome.ClosedUntyped == outcome.Closed);
             because.ItsTrue("an invite the app can't ask for says the app can't take one: " + outcome.InviteNoField,
                 outcome.InviteNoField == $"loud|{text.InviteRequiredTitle}|{text.InviteRequiredMessage}|-|SignInInstead,Back");
-            because.ItsTrue("an invite the app asked for says it wasn't accepted, and Back returns to the form: " + outcome.InviteAsked,
-                outcome.InviteAsked == $"loud|{text.InviteRequiredTitle}|{text.InviteNotAcceptedMessage}|-|SignInInstead,Back");
+            because.ItsTrue("an invite the app asks for says a valid code is needed, true whether it was left blank or wrong: " + outcome.InviteAsked,
+                outcome.InviteAsked == $"loud|{text.InviteRequiredTitle}|{text.InviteCodeNeededMessage}|-|SignInInstead,Back");
             because.ItsTrue("without passkey sign-in only Back is left: " + outcome.ClosedNoAuthentication,
                 outcome.ClosedNoAuthentication == $"loud|{text.SignUpClosedTitle}|{text.SignUpClosedMessage}|-|Back");
             because.ItsTrue("the codes are read only for a sign-up: " + outcome.SignInFlow,

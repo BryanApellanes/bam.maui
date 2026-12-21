@@ -95,8 +95,11 @@ public sealed class PasskeyText
     /// <summary>The heading of an error screen when sign-up needs an invite code (bam.maui#38).</summary>
     public string InviteRequiredTitle { get; set; } = "Invite code needed";
 
-    /// <summary>The message when the invite code typed on the form wasn't accepted.</summary>
-    public string InviteNotAcceptedMessage { get; set; } = "That invite code wasn't accepted. Check it and try again.";
+    /// <summary>
+    /// The message when sign-up needs an invite code and the form asks for one.  The backend refuses a missing code and a
+    /// wrong one alike, so the text must be true for both.
+    /// </summary>
+    public string InviteCodeNeededMessage { get; set; } = "Sign-up here needs a valid invite code. Go back to enter or check it.";
 
     /// <summary>The message when sign-up needs an invite code and this app doesn't ask for one.</summary>
     public string InviteRequiredMessage { get; set; } = "Sign-up here needs an invite code, and this app can't take one.";

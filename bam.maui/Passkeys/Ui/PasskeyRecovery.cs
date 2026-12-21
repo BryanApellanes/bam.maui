@@ -137,7 +137,7 @@ public static class PasskeyRecovery
                     break;
                 case HttpPasskeyBackend.BackendCodes.InviteRequired:
                     title = text.InviteRequiredTitle;
-                    message = configuration.Experience.AskForInviteCode ? text.InviteNotAcceptedMessage : text.InviteRequiredMessage;
+                    message = configuration.Experience.AskForInviteCode ? text.InviteCodeNeededMessage : text.InviteRequiredMessage;
                     actions.Remove(PasskeyRecoveryAction.TryAgain);
                     break;
             }

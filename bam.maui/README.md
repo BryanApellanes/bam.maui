@@ -278,7 +278,7 @@ builder.Services.AddBamPasskeyUi(registry, new MyNavigator());   // after AddBam
 | `NetworkFailure` | Offline | Try again |
 | `CredentialAlreadyRegistered` | Couldn't create the passkey | Sign in instead |
 | A sign-up refused as `SignUpClosed` | Sign-up is closed: the service isn't taking new accounts, so sign in if you have one | Sign in instead |
-| A sign-up refused as `InviteRequired` | Invite code needed: "wasn't accepted" when the app asks for one (`AskForInviteCode`), "this app can't take one" when it doesn't | Sign in instead |
+| A sign-up refused as `InviteRequired` | Invite code needed: "needs a valid invite code, go back to enter or check it" when the app asks for one (`AskForInviteCode`; the backend refuses a missing and a wrong code alike), "this app can't take one" when it doesn't | Sign in instead |
 | `NoCredentials` when signing in | Couldn't sign in | Try again, create an account |
 | Anything else | Couldn't sign in / create the passkey | Try again |
 
