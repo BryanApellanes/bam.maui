@@ -91,6 +91,18 @@ public sealed class LinkThisDeviceViewModel : PasskeyFlowViewModel
     /// <summary>Makes this device's passkey and finishes the link.</summary>
     public PasskeyCommand CreatePasskeyCommand { get; }
 
+    /// <summary>
+    /// Stops waiting for the approval when the screen goes away, so a left page doesn't keep claiming until the code
+    /// expires.  Only the wait: a passkey prompt that is up is the person's to finish or cancel.
+    /// </summary>
+    public void StopWaiting()
+    {
+        if (ShowsCode && CancelCommand.CanExecute(null))
+        {
+            CancelCommand.Execute(null);
+        }
+    }
+
     /// <inheritdoc />
     protected override void RaiseCommands()
     {

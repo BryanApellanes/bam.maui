@@ -45,7 +45,11 @@ public sealed class SignedInPage : ContentPage
         _link.SetDynamicResource(Button.TextColorProperty, PasskeyResourceKeys.OnPrimary);
         _link.Clicked += async (_, _) => await WhileWindowOpenAsync(LinkDeviceAsync);
 
-        Content = new VerticalStackLayout { Padding = 24, Spacing = 16, Children = { who, _manage, _link, _signOut } };
+        Button help = new Button { Text = SampleHelp.MovePasskeysLabel, BackgroundColor = Colors.Transparent };
+        help.SetDynamicResource(Button.TextColorProperty, PasskeyResourceKeys.Primary);
+        help.Clicked += async (_, _) => await OpenGuidanceAsync();
+
+        Content = new VerticalStackLayout { Padding = 24, Spacing = 16, Children = { who, _manage, _link, _signOut, help } };
     }
 
     /// <summary>The line naming the account: the display name when the backend sent one, and the handle.</summary>
@@ -102,11 +106,20 @@ public sealed class SignedInPage : ContentPage
         }
     }
 
-    /// <summary>
-    /// Signs out and returns to sign-in, whatever the server answered: the client forgets the session either way, so a
-    /// failed sign-out leaves this device signed out too, as the library's management screen treats it.
-    /// </summary>
-    /// <returns>A task that completes when the sign-in screen is shown.</returns>
+    /// <summary>Opens the platform's passkey guidance in the browser; a device with no browser leaves the page as it is.</summary>
+    /// <returns>A task that completes when the browser has been asked.</returns>
+    public static async Task OpenGuidanceAsync()
+    {
+        try
+        {
+            await Launcher.Default.OpenAsync(SampleHelp.PasskeyGuidance(DeviceInfo.Current.Platform));
+        }
+        catch (FeatureNotSupportedException)
+        {
+            // Nothing can open a link here; the sample has nothing else to offer.
+        }
+    }
+
     /// <summary>Opens the screen that approves another device (bam.maui#40).</summary>
     /// <returns>A task that completes when the screen is shown.</returns>
     public async Task LinkDeviceAsync()
@@ -126,6 +139,11 @@ public sealed class SignedInPage : ContentPage
         }
     }
 
+    /// <summary>
+    /// Signs out and returns to sign-in, whatever the server answered: the client forgets the session either way, so a
+    /// failed sign-out leaves this device signed out too, as the library's management screen treats it.
+    /// </summary>
+    /// <returns>A task that completes when the sign-in screen is shown.</returns>
     public async Task SignOutAsync()
     {
         _signOut.IsEnabled = false;

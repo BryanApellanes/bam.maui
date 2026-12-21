@@ -9,7 +9,8 @@ Added
 - **`ApproveDeviceViewModel` / `ApproveDeviceView` / `ApproveDevicePage`:** the signed-in device's side. Type the code, see which device asks and the site's warning, then Approve with a passkey or Deny. Approve is offered only once a preview is on screen, and editing the code clears it.
 - **Entry points:** "Sign in with another device" on sign-in and "Link a device" on management, behind the new `PasskeyExperience.OfferDeviceLinking` (default true). New `IPasskeyNavigator` members `DeviceLinkRequestedAsync` and `DeviceApprovalRequestedAsync`, with defaults so older navigators still compile. `PasskeyFlow` gains `LinkDevice` and `ApproveDevice`.
 - **Wording:** `PasskeyRecovery` words each link refusal for the side that sees it, and offers no Try again for a request that has ended. New `PasskeyText` members for both screens.
-- **Sample:** a "Link a device" button on the signed-in page, and "Sign in with another device" on sign-in.
+- **Hiding:** `IDeviceLinkClient.IsAvailable` (default true) is false with no link backend, and for the rest of the process once any link call ends in `DeviceLinkDisabled`. The entry points bind to it, so they hide (story #40). `PasskeySignInViewModel` and `PasskeyManagementViewModel` take an optional `IDeviceLinkClient` for it; `AddPasskeyUi` passes it.
+- **Sample:** a "Link a device" button on the signed-in page, "Sign in with another device" on sign-in, and a "Move passkeys between password managers" link to the platform's passkey guidance (Apple, Google or Microsoft).
 
 Changed (breaking)
 - **`IDeviceLinkClient.ApproveAsync(code, linkId)`:** takes the previewed request's id, and fails before the passkey prompt (`DeviceLinkCodeInvalid`) when the server's approval is for another request (bam.maui#42 security review). Part 2a has not shipped in a release, so no app calls the old shape.

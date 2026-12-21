@@ -298,6 +298,104 @@ public class DeviceLinkScreensShould : UnitTestMenuContainer
         .UnlessItFailed();
     }
 
+    [UnitTest]
+    public void HideTheEntryPointsWhenTheServerDoesNotLinkDevices()
+    {
+        After.Setup(reg => reg.Set(new DeviceLinkFixture()))
+        .When<DeviceLinkFixture>("shows both entry points, then a link call finds linking off, then an app with no link backend", (fixture, reg) =>
+        {
+            FakePasskeyNavigator navigator = new FakePasskeyNavigator();
+            ScriptedPasskeyClient passkeys = new ScriptedPasskeyClient();
+            PasskeySignInViewModel signIn = new PasskeySignInViewModel(passkeys, fixture.Configuration, navigator, null, fixture.Client());
+            PasskeyManagementViewModel manage = new PasskeyManagementViewModel(passkeys, fixture.Configuration, navigator, null, fixture.Client());
+            bool before = signIn.OffersDeviceLinking && manage.OffersDeviceLinking;
+            List<string> raised = new List<string>();
+            signIn.PropertyChanged += (_, args) => raised.Add(args.PropertyName ?? string.Empty);
+
+            fixture.Backend.Failures["link.request"] = new PasskeyException(PasskeyErrorCategory.FeatureDisabled, null, null, "DeviceLinkDisabled");
+            LinkThisDeviceViewModel link = new LinkThisDeviceViewModel(passkeys, fixture.Client(), fixture.Configuration, navigator);
+            link.DeviceName = "Pixel 9";
+            Wait(link.StartCommand.ExecuteAsync());
+            string message = link.ErrorMessage;
+            Wait(signIn.LoadAsync());
+            bool signInAfter = signIn.OffersDeviceLinking;
+            bool runsAfter = signIn.LinkDeviceCommand.CanExecute(null);
+            bool manageAfter = new PasskeyManagementViewModel(passkeys, fixture.Configuration, navigator, null, fixture.Client()).OffersDeviceLinking;
+
+            PasskeySignInViewModel noBackend = new PasskeySignInViewModel(passkeys, fixture.Configuration, navigator, null, new DeviceLinkFixture().Client(withBackend: false));
+            return new HiddenOutcome(before, message, signInAfter, runsAfter, raised.Contains(nameof(PasskeySignInViewModel.OffersDeviceLinking)), manageAfter, noBackend.OffersDeviceLinking);
+        })
+        .TheTest
+        .ShouldPass<HiddenOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("both entry points show while linking is unknown", outcome.Before);
+            because.ItsTrue("the link screen says linking isn't available: " + outcome.Message, outcome.Message == new PasskeyText().LinkUnavailableMessage);
+            because.ItsTrue("sign-in stops offering it and can't run it", !outcome.SignInAfter && !outcome.RunsAfter);
+            because.ItsTrue("the bound view hears about it", outcome.Raised);
+            because.ItsTrue("management stops offering it too", !outcome.ManageAfter);
+            because.ItsTrue("an app with no link backend never offers it", !outcome.NoBackend);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void SendAnApprovalForAnotherRequestBackToTheCode()
+    {
+        After.Setup(reg => reg.Set(new DeviceLinkFixture()))
+        .When<DeviceLinkFixture>("previews, then approves after the code came to name another request", (fixture, reg) =>
+        {
+            ApproveDeviceViewModel screen = new ApproveDeviceViewModel(new ScriptedPasskeyClient(), fixture.Client(), fixture.Configuration, new FakePasskeyNavigator());
+            screen.Code = "abcd-efgh";
+            Wait(screen.CheckCodeCommand.ExecuteAsync());
+            fixture.Backend.Failures["link.approveBegin"] = new PasskeyException(PasskeyErrorCategory.InvalidOptions, null, null, "DeviceLinkCodeInvalid");
+            Wait(screen.ApproveCommand.ExecuteAsync());
+            bool tryAgain = screen.OffersTryAgain;
+            Wait(screen.BackCommand.ExecuteAsync());
+            return new StaleOutcome(tryAgain, screen.ShowsPreview, screen.ApproveCommand.CanExecute(null), screen.ShowsForm);
+        })
+        .TheTest
+        .ShouldPass<StaleOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("no Try again that can only fail the same way", !outcome.TryAgain);
+            because.ItsTrue("Back drops the stale preview and Approve", !outcome.Preview && !outcome.Approve && outcome.Form);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void StopWaitingWhenThePageGoesAway()
+    {
+        After.Setup(reg => reg.Set(new DeviceLinkFixture()))
+        .When<DeviceLinkFixture>("leaves the page while the code shows, and before asking for one", (fixture, reg) =>
+        {
+            LinkThisDeviceViewModel screen = new LinkThisDeviceViewModel(new ScriptedPasskeyClient(), fixture.Client(), fixture.Configuration, new FakePasskeyNavigator());
+            screen.StopWaiting();
+            PasskeyViewState idle = screen.State;
+            screen.DeviceName = "Pixel 9";
+            fixture.Backend.BeforeCall = call =>
+            {
+                if (call == "link.claim")
+                {
+                    screen.StopWaiting();
+                }
+            };
+            Wait(screen.StartCommand.ExecuteAsync());
+            int claims = fixture.Log.Calls.Count(call => call == "link.claim");
+            return new LeftOutcome(idle, claims, screen.State, screen.ShowsCode);
+        })
+        .TheTest
+        .ShouldPass<LeftOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("leaving before a code does nothing", outcome.Idle == PasskeyViewState.Ready);
+            because.ItsTrue("leaving while waiting stops the claims: " + outcome.Claims, outcome.Claims == 1);
+            because.ItsTrue("and the wait ends quietly: " + outcome.State, outcome.State == PasskeyViewState.Ready && !outcome.ShowsCode);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
     private static void Wait(Task task)
     {
         task.GetAwaiter().GetResult();
@@ -319,6 +417,12 @@ public class DeviceLinkScreensShould : UnitTestMenuContainer
     private sealed record MismatchOutcome(bool OtherSucceeded, string? OtherCode, bool BlankSucceeded, string Log);
 
     private sealed record DeniedOutcome(string DeniedTitle, string? DeniedId, string ExpiredMessage, bool ExpiredTryAgain, bool PreviewAfterBack, bool FormAfterBack);
+
+    private sealed record HiddenOutcome(bool Before, string Message, bool SignInAfter, bool RunsAfter, bool Raised, bool ManageAfter, bool NoBackend);
+
+    private sealed record StaleOutcome(bool TryAgain, bool Preview, bool Approve, bool Form);
+
+    private sealed record LeftOutcome(PasskeyViewState Idle, int Claims, PasskeyViewState State, bool ShowsCode);
 
     private sealed record WordingOutcome(List<string> Plans, string SignInMessage);
 

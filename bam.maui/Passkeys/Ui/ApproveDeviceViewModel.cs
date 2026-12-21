@@ -72,9 +72,10 @@ public sealed class ApproveDeviceViewModel : PasskeyFlowViewModel
     /// <summary>The preview's platform and when it asked.</summary>
     public string PreviewDetail => _preview is null
         ? string.Empty
+        // The time goes in first: the platform is the new device's own text, so nothing is substituted into it.
         : Text.ApproveDeviceDetail
-            .Replace("{0}", _preview.Platform, StringComparison.Ordinal)
-            .Replace("{1}", new DateTimeOffset(DateTime.SpecifyKind(_preview.RequestedUtc, DateTimeKind.Utc)).ToLocalTime().ToString("t", CultureInfo.CurrentCulture), StringComparison.Ordinal);
+            .Replace("{1}", new DateTimeOffset(DateTime.SpecifyKind(_preview.RequestedUtc, DateTimeKind.Utc)).ToLocalTime().ToString("t", CultureInfo.CurrentCulture), StringComparison.Ordinal)
+            .Replace("{0}", _preview.Platform, StringComparison.Ordinal);
 
     /// <summary>The site's warning, or the app's own when the site sent none.</summary>
     public string PreviewWarning => string.IsNullOrWhiteSpace(_preview?.Warning) ? Text.ApproveDeviceWarning : _preview!.Warning!;
@@ -139,7 +140,9 @@ public sealed class ApproveDeviceViewModel : PasskeyFlowViewModel
         {
             PasskeyResult approved = await _links.ApproveAsync(code, preview.LinkId, token);
             return approved.Succeeded ? PasskeyResult<bool>.Success(true) : PasskeyResult<bool>.Failure(approved.Error!);
-        }, _ => Decided(PasskeyText.WithName(Text.DeviceApprovedTitle, preview.DeviceName)));
+        }, _ => Decided(PasskeyText.WithName(Text.DeviceApprovedTitle, preview.DeviceName)), typedInput: true);
+        // typedInput: an approval refused for its code (a request the code no longer names) fails the same way again,
+        // so the plan offers Back to a fresh code rather than Try again.
     }
 
     private Task DenyAsync()
@@ -180,8 +183,9 @@ public sealed class ApproveDeviceViewModel : PasskeyFlowViewModel
     /// <inheritdoc />
     protected override Task AfterBackAsync()
     {
-        // A request that ended can't be approved or denied any more: Back returns to the code field.
-        if (PasskeyRecovery.EndsDeviceLink(LastError?.BackendCode, Flow))
+        // A request that ended, or one the code no longer names, can't be approved or denied any more: Back returns
+        // to the code field.
+        if (PasskeyRecovery.EndsDeviceLink(LastError?.BackendCode, Flow) || LastError?.BackendCode == HttpPasskeyBackend.BackendCodes.DeviceLinkCodeInvalid)
         {
             _preview = null;
             _previewedCode = null;

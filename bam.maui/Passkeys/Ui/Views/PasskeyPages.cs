@@ -103,6 +103,13 @@ public sealed class LinkThisDevicePage : ContentPage
     public LinkThisDeviceView View { get; }
 
     /// <inheritdoc />
+    protected override void OnDisappearing()
+    {
+        base.OnDisappearing();
+        View.ViewModel.StopWaiting();
+    }
+
+    /// <inheritdoc />
     protected override void OnAppearing()
     {
         base.OnAppearing();

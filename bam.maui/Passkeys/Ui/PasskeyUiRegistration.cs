@@ -28,13 +28,13 @@ public static class PasskeyUiRegistration
         ILogger? logger = registry.Contains<ILogger>() ? registry.Get<ILogger>() : null;
         registry.For<IPasskeyNavigator>().UseSingleton(navigator);
         registry.For<PasskeyTheme>().UseSingleton(new PasskeyTheme(configuration.Branding));
-        registry.For<PasskeySignInViewModel>().Use<PasskeySignInViewModel>(r => new PasskeySignInViewModel(r.Get<IPasskeyClient>(), configuration, r.Get<IPasskeyNavigator>(), logger));
+        registry.For<PasskeySignInViewModel>().Use<PasskeySignInViewModel>(r => new PasskeySignInViewModel(r.Get<IPasskeyClient>(), configuration, r.Get<IPasskeyNavigator>(), logger, r.Get<IDeviceLinkClient>()));
         registry.For<PasskeyRegistrationViewModel>().Use<PasskeyRegistrationViewModel>(r => new PasskeyRegistrationViewModel(r.Get<IPasskeyClient>(), configuration, r.Get<IPasskeyNavigator>(), logger));
         registry.For<PasskeySignInView>().Use<PasskeySignInView>(r => new PasskeySignInView(r.Get<PasskeySignInViewModel>(), r.Get<PasskeyTheme>()));
         registry.For<PasskeyRegistrationView>().Use<PasskeyRegistrationView>(r => new PasskeyRegistrationView(r.Get<PasskeyRegistrationViewModel>(), r.Get<PasskeyTheme>()));
         registry.For<PasskeySignInPage>().Use<PasskeySignInPage>(r => new PasskeySignInPage(r.Get<PasskeySignInView>()));
         registry.For<PasskeyRegistrationPage>().Use<PasskeyRegistrationPage>(r => new PasskeyRegistrationPage(r.Get<PasskeyRegistrationView>()));
-        registry.For<PasskeyManagementViewModel>().Use<PasskeyManagementViewModel>(r => new PasskeyManagementViewModel(r.Get<IPasskeyClient>(), configuration, r.Get<IPasskeyNavigator>(), logger));
+        registry.For<PasskeyManagementViewModel>().Use<PasskeyManagementViewModel>(r => new PasskeyManagementViewModel(r.Get<IPasskeyClient>(), configuration, r.Get<IPasskeyNavigator>(), logger, r.Get<IDeviceLinkClient>()));
         registry.For<PasskeyManagementView>().Use<PasskeyManagementView>(r => new PasskeyManagementView(r.Get<PasskeyManagementViewModel>(), r.Get<PasskeyTheme>()));
         registry.For<PasskeyManagementPage>().Use<PasskeyManagementPage>(r => new PasskeyManagementPage(r.Get<PasskeyManagementView>()));
         registry.For<LinkThisDeviceViewModel>().Use<LinkThisDeviceViewModel>(r => new LinkThisDeviceViewModel(r.Get<IPasskeyClient>(), r.Get<IDeviceLinkClient>(), configuration, r.Get<IPasskeyNavigator>(), logger));

@@ -25,6 +25,7 @@ public sealed class DeviceLinkClient : IDeviceLinkClient
     private readonly PasskeyOperationRunner _runner;
     private readonly TimeProvider _time;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
+    private readonly DeviceLinkAvailability _availability;
 
     /// <summary>Creates a client.</summary>
     /// <param name="backend">The server's link routes, or null when the app has none (every call is then <c>DeviceLinkDisabled</c>).</param>
@@ -33,12 +34,18 @@ public sealed class DeviceLinkClient : IDeviceLinkClient
     /// <param name="normalizer">Turns exceptions into errors.</param>
     /// <param name="logger">Where failures are recorded, or null.</param>
     public DeviceLinkClient(IDeviceLinkBackend? backend, IPasskeyAuthenticator authenticator, PasskeyConfiguration configuration, PasskeyErrorNormalizer normalizer, ILogger? logger = null)
-        : this(backend, authenticator, configuration, normalizer, logger, TimeProvider.System, null)
+        : this(backend, authenticator, configuration, normalizer, logger, TimeProvider.System, null, null)
+    {
+    }
+
+    /// <summary>Creates a client that shares what it learns about the server's linking with the registry's other clients.</summary>
+    internal DeviceLinkClient(IDeviceLinkBackend? backend, IPasskeyAuthenticator authenticator, PasskeyConfiguration configuration, PasskeyErrorNormalizer normalizer, ILogger? logger, DeviceLinkAvailability availability)
+        : this(backend, authenticator, configuration, normalizer, logger, TimeProvider.System, null, availability)
     {
     }
 
     /// <summary>Creates a client on a given clock and delay; the seam tests use.</summary>
-    internal DeviceLinkClient(IDeviceLinkBackend? backend, IPasskeyAuthenticator authenticator, PasskeyConfiguration configuration, PasskeyErrorNormalizer normalizer, ILogger? logger, TimeProvider time, Func<TimeSpan, CancellationToken, Task>? delay)
+    internal DeviceLinkClient(IDeviceLinkBackend? backend, IPasskeyAuthenticator authenticator, PasskeyConfiguration configuration, PasskeyErrorNormalizer normalizer, ILogger? logger, TimeProvider time, Func<TimeSpan, CancellationToken, Task>? delay, DeviceLinkAvailability? availability = null)
     {
         ArgumentNullException.ThrowIfNull(authenticator);
         ArgumentNullException.ThrowIfNull(configuration);
@@ -51,7 +58,11 @@ public sealed class DeviceLinkClient : IDeviceLinkClient
         _runner = new PasskeyOperationRunner(normalizer, logger);
         _time = time;
         _delay = delay ?? ((wait, token) => Task.Delay(wait, time, token));
+        _availability = availability ?? new DeviceLinkAvailability();
     }
+
+    /// <inheritdoc />
+    public bool IsAvailable => _backend is not null && _availability.IsAvailable;
 
     /// <inheritdoc />
     public Task<PasskeyResult<DeviceLinkTicket>> RequestLinkAsync(DeviceLinkRequest request, CancellationToken cancellationToken = default)
@@ -194,7 +205,18 @@ public sealed class DeviceLinkClient : IDeviceLinkClient
         return RunCoreAsync(operation, enabled, true, work, cancellationToken);
     }
 
-    private Task<PasskeyResult<TValue>> RunCoreAsync<TValue>(string operation, bool enabled, bool needsAuthenticator, Func<IDeviceLinkBackend, CancellationToken, Task<TValue>> work, CancellationToken cancellationToken)
+    private async Task<PasskeyResult<TValue>> RunCoreAsync<TValue>(string operation, bool enabled, bool needsAuthenticator, Func<IDeviceLinkBackend, CancellationToken, Task<TValue>> work, CancellationToken cancellationToken)
+    {
+        PasskeyResult<TValue> result = await RunOnceAsync(operation, enabled, needsAuthenticator, work, cancellationToken).ConfigureAwait(false);
+        if (result.Error?.BackendCode == HttpPasskeyBackend.BackendCodes.DeviceLinkDisabled)
+        {
+            // The server doesn't link devices: every client the registry resolves stops offering it.
+            _availability.MarkDisabled();
+        }
+        return result;
+    }
+
+    private Task<PasskeyResult<TValue>> RunOnceAsync<TValue>(string operation, bool enabled, bool needsAuthenticator, Func<IDeviceLinkBackend, CancellationToken, Task<TValue>> work, CancellationToken cancellationToken)
     {
         if (!enabled)
         {

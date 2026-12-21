@@ -15,6 +15,13 @@ namespace Bam.Maui.Passkeys;
 /// </summary>
 public interface IDeviceLinkClient
 {
+    /// <summary>
+    /// False when this app can't link devices: no link backend is bound, or a link call has ended in
+    /// <c>DeviceLinkDisabled</c> (the server doesn't link devices).  The screens hide their entry points then.  The
+    /// default is true, so an implementation written before it still compiles.
+    /// </summary>
+    bool IsAvailable => true;
+
     /// <summary>New device: asks to be linked.</summary>
     /// <param name="request">What this device says about itself.</param>
     /// <param name="cancellationToken">Cancels the call.</param>

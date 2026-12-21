@@ -49,9 +49,6 @@ public sealed class SampleNavigator : IPasskeyNavigator
     /// <inheritdoc />
     public Task SignedOutAsync(PasskeySignOut signOut) => SignInRequestedAsync();
 
-    /// <summary>Shows passkey management on top of the current page.</summary>
-    /// <param name="from">The page the user is on.</param>
-    /// <returns>A task that completes when the page is shown.</returns>
     /// <summary>Shows the new-device side of device linking.</summary>
     /// <returns>A task that completes when the screen is shown.</returns>
     public Task DeviceLinkRequestedAsync() => ShowRootAsync(new NavigationPage(_registry.Get<LinkThisDevicePage>()));
@@ -66,6 +63,9 @@ public sealed class SampleNavigator : IPasskeyNavigator
         return navigation.PushAsync(_registry.Get<ApproveDevicePage>());
     }
 
+    /// <summary>Shows passkey management on top of the current page.</summary>
+    /// <param name="from">The page the user is on.</param>
+    /// <returns>A task that completes when the page is shown.</returns>
     public Task ManagePasskeysAsync(Page from)
     {
         ArgumentNullException.ThrowIfNull(from);

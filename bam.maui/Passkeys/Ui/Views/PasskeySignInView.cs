@@ -51,9 +51,12 @@ public sealed class PasskeySignInView : PasskeyScreenLayout
         {
             form.Children.Add(PasskeyViewParts.Link(viewModel.AlternativeLabel, nameof(PasskeyFlowViewModel.UseAnotherWayCommand)));
         }
-        if (viewModel.OffersDeviceLinking)
+        if (viewModel.Configuration.Experience.OfferDeviceLinking)
         {
-            form.Children.Add(PasskeyViewParts.Link(text.SignInWithAnotherDevice, nameof(PasskeySignInViewModel.LinkDeviceCommand)));
+            // Bound, not fixed: it hides once a link call finds the server doesn't link devices.
+            Button linkDevice = PasskeyViewParts.Link(text.SignInWithAnotherDevice, nameof(PasskeySignInViewModel.LinkDeviceCommand));
+            PasskeyViewParts.ShowWhen(linkDevice, nameof(PasskeySignInViewModel.OffersDeviceLinking));
+            form.Children.Add(linkDevice);
         }
         if (viewModel.OffersRegistration)
         {
