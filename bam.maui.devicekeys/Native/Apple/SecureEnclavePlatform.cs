@@ -1,0 +1,197 @@
+using System.Globalization;
+using Bam.Encryption.DeviceKeys;
+using Foundation;
+using LocalAuthentication;
+using Security;
+
+namespace Bam.Maui.DeviceKeys;
+
+/// <summary>
+/// The Apple Secure Enclave under <see cref="NativeDeviceKeyStore"/> (iOS and Mac Catalyst): P-256 keys made with
+/// <c>kSecAttrTokenIDSecureEnclave</c>, access through <c>SecAccessControl</c> flags, signatures through
+/// <c>ecdsaSignatureMessageX962SHA256</c> (DER).  The Secure Enclave doesn't attest keys.  The access policy and creation
+/// time ride in the key item's label, since the keychain keeps neither in a form it can read back.
+/// </summary>
+internal sealed class SecureEnclavePlatform : INativeKeyPlatform
+{
+    private const string LabelPrefix = "bam.devicekey;";
+
+    public NativeKeyPlatformCapabilities Probe()
+    {
+        // The simulator has no Secure Enclave.
+        bool hardware = Microsoft.Maui.Devices.DeviceInfo.Current.DeviceType != Microsoft.Maui.Devices.DeviceType.Virtual;
+        return new NativeKeyPlatformCapabilities(hardware, false, false, NativeAccessPolicy.Supported, hardware ? null : "The simulator has no Secure Enclave.");
+    }
+
+    public NativeKeyMaterial Generate(string name, NativeAccessPolicy policy, bool strongBox, byte[]? attestationChallenge, DateTimeOffset createdUtc)
+    {
+        if (strongBox)
+        {
+            throw new NativeKeyException(NativeKeyFailure.NotAvailable, "Apple devices have no StrongBox.");
+        }
+        if (attestationChallenge is not null)
+        {
+            throw new NativeKeyException(NativeKeyFailure.NotAvailable, "The Secure Enclave doesn't attest keys.");
+        }
+        SecAccessControl access = new SecAccessControl(SecAccessible.WhenPasscodeSetThisDeviceOnly, Flags(policy));
+        SecKeyGenerationParameters parameters = new SecKeyGenerationParameters
+        {
+            KeyType = SecKeyType.ECSecPrimeRandom,
+            KeySizeInBits = 256,
+            TokenID = SecTokenID.SecureEnclave,
+            PrivateKeyAttrs = new SecKeyParameters
+            {
+                IsPermanent = true,
+                ApplicationTag = NSData.FromString(name, NSStringEncoding.UTF8),
+                Label = LabelPrefix + (int)policy.Access + ";" + createdUtc.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture),
+                AccessControl = access
+            }
+        };
+        SecKey key = SecKey.CreateRandomKey(parameters, out NSError? error)
+            ?? throw new NativeKeyException(FailureOf(error), "The Secure Enclave refused the key: " + error?.Code);
+        return new NativeKeyMaterial(PublicPoint(key), NativePublicKeyFormat.UncompressedPoint, DeviceKeyProtection.Hardware, policy.Access, createdUtc);
+    }
+
+    public NativeKeyMaterial? Find(string name)
+    {
+        SecRecord? record = SecKeyChain.QueryAsRecord(Query(name, null), out SecStatusCode status);
+        if (status == SecStatusCode.ItemNotFound || record is null)
+        {
+            return null;
+        }
+        Check(status);
+        SecKey key = SecKeyChain.QueryAsConcreteType(Query(name, null), out status) as SecKey
+            ?? throw new NativeKeyException(NativeKeyErrors.FromOSStatus((int)status), "The key can't be read: " + status);
+        (DeviceKeyAccess access, DateTimeOffset created) = ParseLabel(record.Label);
+        return new NativeKeyMaterial(PublicPoint(key), NativePublicKeyFormat.UncompressedPoint, DeviceKeyProtection.Hardware, access, created);
+    }
+
+    public IReadOnlyList<string> Names(string prefix)
+    {
+        SecRecord query = new SecRecord(SecKind.Key) { KeyClass = SecKeyClass.Private, TokenID = SecTokenID.SecureEnclave };
+        SecRecord[]? records = SecKeyChain.QueryAsRecord(query, int.MaxValue, out SecStatusCode status);
+        if (status == SecStatusCode.ItemNotFound || records is null)
+        {
+            return Array.Empty<string>();
+        }
+        Check(status);
+        return records
+            .Select(record => record.ApplicationTag?.ToString(NSStringEncoding.UTF8)?.ToString())
+            .Where(tag => tag is not null && tag.StartsWith(prefix, StringComparison.Ordinal))
+            .Select(tag => tag!)
+            .ToList();
+    }
+
+    public Task<byte[]> SignAsync(string name, byte[] data, string? promptReason, CancellationToken cancellationToken)
+    {
+        using LAContext context = new LAContext();
+        if (!string.IsNullOrWhiteSpace(promptReason))
+        {
+            context.LocalizedReason = promptReason;
+        }
+        using CancellationTokenRegistration registration = cancellationToken.Register(() => context.Invalidate());
+        SecKey key = SecKeyChain.QueryAsConcreteType(Query(name, context), out SecStatusCode status) as SecKey
+            ?? throw new NativeKeyException(status == SecStatusCode.ItemNotFound ? NativeKeyFailure.KeyNotFound : NativeKeyErrors.FromOSStatus((int)status), "No key under that name: " + status);
+        // The system prompt runs inside CreateSignature, on this thread; keep it off the UI thread.
+        return Task.Run(() =>
+        {
+            using NSData message = NSData.FromArray(data);
+            using NSData? signature = key.CreateSignature(SecKeyAlgorithm.EcdsaSignatureMessageX962Sha256, message, out NSError? error);
+            if (signature is null)
+            {
+                throw new NativeKeyException(cancellationToken.IsCancellationRequested ? NativeKeyFailure.Cancelled : FailureOf(error), "The Secure Enclave couldn't sign: " + error?.Code);
+            }
+            return signature.ToArray();
+        }, CancellationToken.None);
+    }
+
+    public bool Delete(string name)
+    {
+        SecStatusCode status = SecKeyChain.Remove(Query(name, null));
+        if (status == SecStatusCode.ItemNotFound)
+        {
+            return false;
+        }
+        Check(status);
+        return true;
+    }
+
+    private static SecRecord Query(string name, LAContext? context)
+    {
+        SecRecord record = new SecRecord(SecKind.Key)
+        {
+            KeyClass = SecKeyClass.Private,
+            ApplicationTag = NSData.FromString(name, NSStringEncoding.UTF8),
+            TokenID = SecTokenID.SecureEnclave
+        };
+        if (context is not null)
+        {
+            record.AuthenticationContext = context;
+        }
+        return record;
+    }
+
+    private static SecAccessControlCreateFlags Flags(NativeAccessPolicy policy)
+    {
+        SecAccessControlCreateFlags flags = SecAccessControlCreateFlags.PrivateKeyUsage;
+        return policy.Access switch
+        {
+            DeviceKeyAccess.UserPresence => flags | SecAccessControlCreateFlags.UserPresence,
+            DeviceKeyAccess.Biometry => flags | SecAccessControlCreateFlags.BiometryAny,
+            DeviceKeyAccess.BiometryOrDevicePasscode => flags | SecAccessControlCreateFlags.BiometryAny | SecAccessControlCreateFlags.Or | SecAccessControlCreateFlags.DevicePasscode,
+            DeviceKeyAccess.BiometryCurrentSet => flags | SecAccessControlCreateFlags.BiometryCurrentSet,
+            DeviceKeyAccess.DevicePasscode => flags | SecAccessControlCreateFlags.DevicePasscode,
+            _ => flags
+        };
+    }
+
+    private static byte[] PublicPoint(SecKey key)
+    {
+        using SecKey publicKey = key.GetPublicKey() ?? throw new NativeKeyException(NativeKeyFailure.Other, "The key has no public half.");
+        using NSData point = publicKey.GetExternalRepresentation(out NSError? error)
+            ?? throw new NativeKeyException(NativeKeyFailure.Other, "The public key can't be exported: " + error?.Code);
+        return point.ToArray();
+    }
+
+    private static (DeviceKeyAccess Access, DateTimeOffset Created) ParseLabel(string? label)
+    {
+        string[] parts = label is not null && label.StartsWith(LabelPrefix, StringComparison.Ordinal)
+            ? label.Substring(LabelPrefix.Length).Split(';')
+            : Array.Empty<string>();
+        DeviceKeyAccess access = parts.Length > 0 && int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int value) && Enum.IsDefined(typeof(DeviceKeyAccess), value)
+            ? (DeviceKeyAccess)value
+            : DeviceKeyAccess.None;
+        DateTimeOffset created = parts.Length > 1 && long.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out long ms)
+            ? DateTimeOffset.FromUnixTimeMilliseconds(ms)
+            : DateTimeOffset.MinValue;
+        return (access, created);
+    }
+
+    private static NativeKeyFailure FailureOf(NSError? error)
+    {
+        if (error is null)
+        {
+            return NativeKeyFailure.Other;
+        }
+        // LocalAuthentication's own codes when the prompt failed; otherwise an OSStatus.
+        if (error.Domain == "com.apple.LocalAuthentication")
+        {
+            return error.Code switch
+            {
+                -2 or -4 or -9 => NativeKeyFailure.Cancelled,       // user, system, app cancel
+                -1 or -8 => NativeKeyFailure.AuthenticationFailed,   // failed, biometry lockout
+                -5 or -6 or -7 => NativeKeyFailure.NotAvailable,     // no passcode, no biometry, none enrolled
+                _ => NativeKeyFailure.Other
+            };
+        }
+        return NativeKeyErrors.FromOSStatus((int)error.Code);
+    }
+
+    private static void Check(SecStatusCode status)
+    {
+        if (status != SecStatusCode.Success)
+        {
+            throw new NativeKeyException(NativeKeyErrors.FromOSStatus((int)status), "Keychain status " + status);
+        }
+    }
+}

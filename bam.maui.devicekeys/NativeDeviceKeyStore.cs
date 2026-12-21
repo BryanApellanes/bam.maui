@@ -26,7 +26,7 @@ public sealed class NativeDeviceKeyStore : IDeviceKeyStore
     public static NativeDeviceKeyStore? ForThisDevice()
     {
 #if ANDROID
-        return new NativeDeviceKeyStore(new AndroidKeystorePlatform(), TimeProvider.System);
+        return OperatingSystem.IsAndroidVersionAtLeast(23) ? new NativeDeviceKeyStore(new AndroidKeystorePlatform(), TimeProvider.System) : null;
 #elif IOS || MACCATALYST
         return new NativeDeviceKeyStore(new SecureEnclavePlatform(), TimeProvider.System);
 #else

@@ -13,6 +13,8 @@ public sealed class SignedInPage : ContentPage
     private readonly Button _manage;
     private readonly Button _signOut;
     private readonly Button _link;
+    private readonly Button _deviceKey;
+    private readonly PasskeyTheme _theme;
 
     /// <summary>Creates the page.</summary>
     /// <param name="signIn">The signed-in account, as the backend reported it.</param>
@@ -22,7 +24,7 @@ public sealed class SignedInPage : ContentPage
     public SignedInPage(PasskeySignIn signIn, IPasskeyClient client, SampleNavigator navigator, PasskeyTheme theme)
     {
         ArgumentNullException.ThrowIfNull(signIn);
-        ArgumentNullException.ThrowIfNull(theme);
+        _theme = theme ?? throw new ArgumentNullException(nameof(theme));
         _client = client ?? throw new ArgumentNullException(nameof(client));
         _navigator = navigator ?? throw new ArgumentNullException(nameof(navigator));
         Resources.MergedDictionaries.Add(theme.Resources);
@@ -49,7 +51,12 @@ public sealed class SignedInPage : ContentPage
         help.SetDynamicResource(Button.TextColorProperty, PasskeyResourceKeys.Primary);
         help.Clicked += async (_, _) => await OpenGuidanceAsync();
 
-        Content = new VerticalStackLayout { Padding = 24, Spacing = 16, Children = { who, _manage, _link, _signOut, help } };
+        _deviceKey = new Button { Text = "Device key" };
+        _deviceKey.SetDynamicResource(BackgroundColorProperty, PasskeyResourceKeys.Primary);
+        _deviceKey.SetDynamicResource(Button.TextColorProperty, PasskeyResourceKeys.OnPrimary);
+        _deviceKey.Clicked += async (_, _) => await ShowDeviceKeyAsync();
+
+        Content = new VerticalStackLayout { Padding = 24, Spacing = 16, Children = { who, _manage, _link, _deviceKey, _signOut, help } };
     }
 
     /// <summary>The line naming the account: the display name when the backend sent one, and the handle.</summary>
@@ -127,6 +134,25 @@ public sealed class SignedInPage : ContentPage
             // Nothing can open a link here (FeatureNotSupportedException, or Android's ActivityNotFoundException when no
             // app handles https). The click handler is async void, so nothing may escape it; the sample has nothing
             // else to offer.
+        }
+    }
+
+    /// <summary>Opens the device-key demo (bam.maui#27).  The button is off while the page is pushed.</summary>
+    /// <returns>A task that completes when the page is shown.</returns>
+    public async Task ShowDeviceKeyAsync()
+    {
+        if (!_deviceKey.IsEnabled)
+        {
+            return;
+        }
+        _deviceKey.IsEnabled = false;
+        try
+        {
+            await Navigation.PushAsync(new DeviceKeyPage(new DeviceKeyDemo(DeviceKeyDemo.ForThisDevice()), _theme));
+        }
+        finally
+        {
+            _deviceKey.IsEnabled = true;
         }
     }
 

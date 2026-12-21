@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Device keys in the phone's hardware (bam.maui#27)
+
+Added
+- **New package `Bam.Maui.DeviceKeys` (`bam.maui.devicekeys`):** `NativeDeviceKeyStore`, an `IDeviceKeyStore` (bam.encryption) over the Android Keystore and the Apple Secure Enclave. `NativeDeviceKeyStore.ForThisDevice()` gives the device's store, or null where there is none (Windows has `WindowsTpmDeviceKeyStore`). `Bam.Maui.Passkeys` is unchanged.
+- **Android:** P-256 keys in StrongBox first, then the TEE, never below the request's `MinimumProtection`; a key the platform reports weaker than asked is deleted, not handed out. Per-use authentication through `setUserAuthenticationParameters` and BiometricPrompt (Android 11+; older devices support `DeviceKeyAccess.None` only). `Biometry` survives a new fingerprint and `BiometryCurrentSet` doesn't. Key attestation (`android-key`) over the caller's challenge.
+- **Apple:** P-256 keys in the Secure Enclave with `SecAccessControl` flags for each access policy. The Secure Enclave doesn't attest, so a request with an attestation challenge is refused as `NotSupported`. The simulator reports no hardware.
+- **Both:** aliases scoped by `DeviceKeyId.Scope`; idempotent delete; a key the OS removed is `KeyInvalidated`; every signature is checked to be DER P-256 before it's returned; fingerprints come from bam.encryption's `CanonicalSpki`. There is no export path.
+- **Sample:** a "Device key" page (make a key, see its fingerprint and where it lives, sign a tagged challenge and check it against the public key, delete it).
+
 ### Device linking: the screens (bam.maui#40, part 2b)
 
 Added
