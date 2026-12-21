@@ -30,7 +30,7 @@ public sealed class PasskeyClient : IPasskeyClient
     private readonly IPasskeyAuthenticator _authenticator;
     private readonly PasskeyConfiguration _configuration;
     private readonly PasskeyErrorNormalizer _normalizer;
-    private readonly ILogger? _logger;
+    private readonly PasskeyOperationRunner _runner;
 
     /// <summary>Creates the client.</summary>
     /// <param name="backend">The relying-party server.</param>
@@ -48,7 +48,7 @@ public sealed class PasskeyClient : IPasskeyClient
         _authenticator = authenticator;
         _configuration = configuration;
         _normalizer = normalizer;
-        _logger = logger;
+        _runner = new PasskeyOperationRunner(normalizer, logger);
     }
 
     /// <inheritdoc />
@@ -59,29 +59,9 @@ public sealed class PasskeyClient : IPasskeyClient
     }
 
     /// <inheritdoc />
-    public async Task<PasskeyCapabilities> GetCapabilitiesAsync(CancellationToken cancellationToken = default)
+    public Task<PasskeyCapabilities> GetCapabilitiesAsync(CancellationToken cancellationToken = default)
     {
-        try
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            PasskeyCapabilities? capabilities = await _authenticator.GetCapabilitiesAsync(cancellationToken).ConfigureAwait(false);
-            return capabilities ?? PasskeyCapabilities.Unsupported();
-        }
-        catch (Exception exception) when (cancellationToken.IsCancellationRequested)
-        {
-            // A cancelled probe says nothing about the device; reporting "not supported" here would hide passkeys on a
-            // device that has them.  The token decides, not the exception: platform APIs signal cancellation in their
-            // own ways, and whatever the authenticator threw after the caller cancelled is still a cancelled probe.
-            throw new OperationCanceledException("The capability probe was cancelled.", exception, cancellationToken);
-        }
-        catch (Exception exception)
-        {
-            // A probe that fails is reported as not supported; claiming support here would send the user into a ceremony that cannot run.
-            // Nobody cancelled, so a cancellation thrown here is a failed probe and is logged as one.
-            PasskeyErrorCategory category = PasskeyErrorNormalizer.Categorize(exception);
-            LogFailure("capability probe", category == PasskeyErrorCategory.UserCancelled ? PasskeyErrorCategory.PlatformFailure : category, exception);
-            return PasskeyCapabilities.Unsupported();
-        }
+        return _runner.ProbeAsync(_authenticator, cancellationToken);
     }
 
     /// <inheritdoc />
@@ -326,45 +306,26 @@ public sealed class PasskeyClient : IPasskeyClient
         return await PasskeySendBoundary.SendAsync(async sent => RequireSignIn(await _backend.CompleteAuthenticationAsync(challenge, response, sent).ConfigureAwait(false)), cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<PasskeyResult<TValue>> RunAsync<TValue>(string operation, bool enabled, bool needsAuthenticator, Func<CancellationToken, Task<TValue>> work, CancellationToken cancellationToken)
+    private Task<PasskeyResult<TValue>> RunAsync<TValue>(string operation, bool enabled, bool needsAuthenticator, Func<CancellationToken, Task<TValue>> work, CancellationToken cancellationToken)
     {
         if (!enabled)
         {
-            return PasskeyResult<TValue>.Failure(_normalizer.FromCategory(PasskeyErrorCategory.FeatureDisabled));
+            return Task.FromResult(PasskeyResult<TValue>.Failure(_normalizer.FromCategory(PasskeyErrorCategory.FeatureDisabled)));
         }
-        try
+        return _runner.RunAsync(operation, async token =>
         {
-            cancellationToken.ThrowIfCancellationRequested();
             if (needsAuthenticator)
             {
-                // Throws when the caller cancels during the probe, which lands in the catch below as UserCancelled.
-                PasskeyCapabilities capabilities = await GetCapabilitiesAsync(cancellationToken).ConfigureAwait(false);
+                // Throws when the caller cancels during the probe, which the runner reports as UserCancelled.
+                PasskeyCapabilities capabilities = await GetCapabilitiesAsync(token).ConfigureAwait(false);
                 if (!capabilities.IsSupported)
                 {
                     return PasskeyResult<TValue>.Failure(_normalizer.FromCategory(capabilities.ToErrorCategory()));
                 }
             }
-            TValue value = await work(cancellationToken).ConfigureAwait(false);
+            TValue value = await work(token).ConfigureAwait(false);
             return PasskeyResult<TValue>.Success(value);
-        }
-        catch (Exception sentFailure) when (PasskeySendBoundary.IsSent(sentFailure, out Exception? sent))
-        {
-            // The request reached the server, so the caller's cancellation no longer decides the outcome: report the
-            // failure itself, which is what the server did (or what the transport could tell us about it).
-            Exception failure = sent;
-            PasskeyError error = _normalizer.Normalize(failure);
-            LogFailure(operation, error.Category, failure);
-            return PasskeyResult<TValue>.Failure(error);
-        }
-        catch (Exception exception)
-        {
-            // The caller's cancellation wins over whatever shape the failure took on the way out.
-            PasskeyError error = cancellationToken.IsCancellationRequested
-                ? _normalizer.FromCategory(PasskeyErrorCategory.UserCancelled)
-                : _normalizer.Normalize(exception);
-            LogFailure(operation, error.Category, exception);
-            return PasskeyResult<TValue>.Failure(error);
-        }
+        }, cancellationToken);
     }
 
     private static async Task<bool> Completed(Task task)
@@ -422,35 +383,5 @@ public sealed class PasskeyClient : IPasskeyClient
     private static PasskeyResult WithoutValue(PasskeyResult<bool> result)
     {
         return result.Error is null ? PasskeyResult.Success() : PasskeyResult.Failure(result.Error);
-    }
-
-    private static string CauseOf(Exception exception)
-    {
-        return exception.InnerException is null ? "none" : exception.InnerException.GetType().Name;
-    }
-
-    private void LogFailure(string operation, PasskeyErrorCategory category, Exception exception)
-    {
-        if (_logger is null)
-        {
-            return;
-        }
-        try
-        {
-            // Type names only: exception messages can carry server text or payload fragments.
-            if (category == PasskeyErrorCategory.UserCancelled)
-            {
-                // The caller's cancellation can win a race against a real failure; the type names keep that failure findable.
-                _logger.Info("Passkey {0} cancelled: exception {1}, cause {2}.", operation, exception.GetType().Name, CauseOf(exception));
-            }
-            else
-            {
-                _logger.Warning("Passkey {0} failed: category {1}, exception {2}, cause {3}.", operation, category.ToString(), exception.GetType().Name, CauseOf(exception));
-            }
-        }
-        catch (Exception)
-        {
-            // A logger that throws must not turn a reported failure into an unhandled one.
-        }
     }
 }

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Device linking: the client (bam.maui#40, part 2a)
+
+Added
+- **`IDeviceLinkClient` / `DeviceLinkClient`:** link a new device to an account with a passkey approval from one that's signed in. On the new device: `RequestLinkAsync` (shows a code), `WaitForApprovalAsync` (claims on the server's interval until approved or refused, with a final claim at the expiry; a dropped connection, a 502–504 or a rate limit doesn't end the wait), and `FinishLinkAsync` (makes this device's own passkey and signs in). On the signed-in device: `PreviewAsync`, `ApproveAsync` (with a passkey) and `DenyAsync`. Finish, approve and deny follow the send rule from bam.maui#35: once sent, the result is what the server did.
+- **`IDeviceLinkBackend` / `HttpDeviceLinkBackend`:** the `/account/devices/link/…` routes from bam.useraccounts#70. It sends through the app's `HttpPasskeyBackend`, so both share one client and session cookie. A bare 404 on a link route means the server doesn't link devices and is reported as `DeviceLinkDisabled` (`FeatureDisabled`); refusals carry their code (`DeviceLinkCodeInvalid`, `DeviceLinkExpired`, `DeviceLinkDenied`, `DeviceLinkLocked`, `DeviceLinkUsed`, `DeviceLinkApprovalRefused`).
+- **Registration:** `AddPasskeyClient` / `AddBamPasskeys` bind `IDeviceLinkClient`. When it is resolved, it uses a bound `IDeviceLinkBackend`, or else an `HttpDeviceLinkBackend` over the bound `HttpPasskeyBackend`. With neither, every link call reports `DeviceLinkDisabled`.
+
+Changed
+- **`PasskeyClient`:** its run-and-report wrapper and capability probe moved to an internal `PasskeyOperationRunner` that both clients use, so the order "report a sent failure before reading a cancel" lives in one place. No behaviour change.
+
 ### A closed sign-up says so (bam.maui#38)
 
 Changed
