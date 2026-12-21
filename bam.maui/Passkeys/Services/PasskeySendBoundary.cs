@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+
 namespace Bam.Maui.Passkeys;
 
 /// <summary>
@@ -60,7 +62,7 @@ internal static class PasskeySendBoundary
     /// <param name="exception">What the work threw.</param>
     /// <param name="failure">The sent request's own failure, when it is one.</param>
     /// <returns>True when the request had been sent, so the caller's cancellation doesn't decide the outcome.</returns>
-    internal static bool IsSent(Exception exception, out Exception? failure)
+    internal static bool IsSent(Exception exception, [NotNullWhen(true)] out Exception? failure)
     {
         if (exception is SentRequestFailedException sent)
         {

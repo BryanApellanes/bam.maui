@@ -87,6 +87,32 @@ public class PasskeySendBoundaryShould : UnitTestMenuContainer
     }
 
     [UnitTest]
+    public void ReportTheTransportGivingUpEvenWhenTheCallerCancelledMeanwhile()
+    {
+        After.Setup(reg => reg.Set(new CancellationTokenSource()))
+        .When<CancellationTokenSource>("cancels the caller's token while a sent call is in flight, then the transport gives up", (caller, reg) => Run(async () =>
+        {
+            Exception? thrown = await Caught(() => PasskeySendBoundary.SendAsync<int>(token =>
+            {
+                caller.Cancel();
+                throw new OperationCanceledException();
+            }, caller.Token));
+            bool sent = PasskeySendBoundary.IsSent(thrown!, out Exception? failure);
+            return new InFlightOutcome(sent, failure is PasskeyException { Category: PasskeyErrorCategory.NetworkFailure }, failure?.GetType().Name ?? "none");
+        }))
+        .TheTest
+        .ShouldPass<InFlightOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("the failure is still a sent request's", outcome.Sent);
+            // Judged against the call's own token, never the caller's: a cancel after sending must not make the
+            // transport's failure read as the person cancelling (bam.maui#41 review).
+            because.ItsTrue("it is a network failure, not the caller's cancel: " + outcome.FailureType, outcome.IsNetworkFailure);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
     public void TellTheCallersCancelFromTheTransportGivingUp()
     {
         After.Setup(reg => reg.Set(new CancellationTokenSource()))
@@ -134,6 +160,8 @@ public class PasskeySendBoundaryShould : UnitTestMenuContainer
     private sealed record SendOutcome(bool EarlyCalled, bool EarlyCancelled, bool GivenCanBeCancelled, int Value);
 
     private sealed record UnwrapOutcome(bool Asynchronous, bool Synchronous, bool Transport, bool NotSent, bool Wrapped);
+
+    private sealed record InFlightOutcome(bool Sent, bool IsNetworkFailure, string FailureType);
 
     private sealed record FromBackendOutcome(bool UnaskedIsNetwork, bool AskedIsCancel, int Value);
 }

@@ -351,7 +351,7 @@ public sealed class PasskeyClient : IPasskeyClient
         {
             // The request reached the server, so the caller's cancellation no longer decides the outcome: report the
             // failure itself, which is what the server did (or what the transport could tell us about it).
-            Exception failure = sent!;
+            Exception failure = sent;
             PasskeyError error = _normalizer.Normalize(failure);
             LogFailure(operation, error.Category, failure);
             return PasskeyResult<TValue>.Failure(error);
