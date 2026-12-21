@@ -46,6 +46,38 @@ public class PasskeyClientRegistrationShould : UnitTestMenuContainer
     }
 
     [UnitTest]
+    public void BindDeviceLinkingOverTheHttpBackend()
+    {
+        After.Setup(reg => reg.Set(new CallLog()))
+        .When<CallLog>("adds the http backend and the client, then a host with its own passkey backend", (log, reg) =>
+        {
+            ServiceRegistry http = new ServiceRegistry();
+            PasskeyConfiguration configuration = PasskeyClientFixture.ValidConfiguration();
+            http.AddHttpPasskeyBackend(configuration);
+            http.AddPasskeyClient(configuration);
+            bool linkBackendBound = http.Get<IDeviceLinkBackend>() is HttpDeviceLinkBackend;
+            bool linkClientBound = http.Get<IDeviceLinkClient>() is DeviceLinkClient;
+
+            ServiceRegistry custom = new ServiceRegistry();
+            custom.For<IPasskeyBackend>().Use(new FakePasskeyBackend(log));
+            custom.AddHttpPasskeyBackend(configuration);
+            custom.AddPasskeyClient(configuration);
+            PasskeyResult<DeviceLinkPreview> preview = custom.Get<IDeviceLinkClient>().PreviewAsync("abcd").GetAwaiter().GetResult();
+            return new LinkBindingOutcome(linkBackendBound, linkClientBound, custom.Contains<IDeviceLinkBackend>(), preview.Error?.BackendCode);
+        })
+        .TheTest
+        .ShouldPass<LinkBindingOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("the http backend gets a link backend over it", outcome.LinkBackendBound);
+            because.ItsTrue("and the link client resolves", outcome.LinkClientBound);
+            because.ItsTrue("a host's own passkey backend gets no http link backend", !outcome.CustomHasLinkBackend);
+            because.ItsTrue("so its link calls say linking is off: " + outcome.CustomPreviewCode, outcome.CustomPreviewCode == "DeviceLinkDisabled");
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
     public void RespectHostBindings()
     {
         After.Setup(reg => reg.Set(new CallLog()))
@@ -211,6 +243,8 @@ public class PasskeyClientRegistrationShould : UnitTestMenuContainer
     private sealed record HostBindingOutcome(bool KeptHostAuthenticator, bool SignedInBefore, bool SignedInAfter);
 
     private sealed record InvalidSetupOutcome(bool InvalidRefused, string? MissingBackendMessage);
+
+    private sealed record LinkBindingOutcome(bool LinkBackendBound, bool LinkClientBound, bool CustomHasLinkBackend, string? CustomPreviewCode);
 
     private sealed record BridgeOutcome(bool SignedIn, bool SameConfiguration, string ApplicationName);
 }

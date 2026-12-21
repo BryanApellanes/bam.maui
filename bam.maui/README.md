@@ -178,6 +178,21 @@ Adding, renaming, removing and handing over the key set are off unless `EnableMa
 
 No ceremony or management method throws for an expected failure. Each returns a `PasskeyResult`. The three probes (`IsSupportedAsync`, `GetCapabilitiesAsync`, `GetPasskeyStatusAsync`) throw `OperationCanceledException` when the caller cancels, and nothing else: a cancelled probe says nothing about the device, so it is never reported as "not supported".
 
+### Device linking
+
+`IDeviceLinkClient` links a new device to an account. A signed-in device approves the link with a passkey, then the new device makes its own passkey. It needs a server with `AccountSiteOptions.DeviceLinking.Enabled` (bam.useraccounts#70). `AddHttpPasskeyBackend` binds it over the HTTP backend, so both share one session.
+
+| Member | Side | Does |
+|---|---|---|
+| `RequestLinkAsync(request)` | New device | Ask to be linked; the ticket holds the code to show (`UserCode`) and stays on this device |
+| `WaitForApprovalAsync(ticket)` | New device | Claim on the server's interval until approved (returns the creation options), denied, locked, used or expired. A dropped connection or a rate limit doesn't end the wait |
+| `FinishLinkAsync(ticket, options, name?)` | New device | Make this device's passkey and finish; returns the sign-in |
+| `PreviewAsync(code)` | Signed-in device | Which device a code belongs to, and the site's warning |
+| `ApproveAsync(code)` | Signed-in device | Approve with a passkey of the signed-in account |
+| `DenyAsync(linkId)` | Signed-in device | Refuse the request |
+
+The new device's calls need `EnableAuthentication`; the signed-in device's need `EnableManagement`. A refusal's `BackendCode` names it: `DeviceLinkCodeInvalid`, `DeviceLinkExpired`, `DeviceLinkDenied`, `DeviceLinkLocked`, `DeviceLinkUsed`, or `DeviceLinkApprovalRefused`. `DeviceLinkDisabled` means the server answered a link route with a bare 404, or no link backend is bound: hide the entry point. As with the passkey calls, the caller's token cancels finish, approve and deny only until the request is sent.
+
 ### Errors
 
 `PasskeyErrorCategory` is the one vocabulary on every platform: `UserCancelled`, `NoCredentials`, `UnsupportedOperatingSystem`, `MissingCredentialProvider`, `DeviceSecurityNotConfigured`, `NetworkFailure`, `InvalidServerResponse`, `InvalidOptions`, `ExpiredChallenge`, `ServerVerificationFailed`, `PlatformFailure`, `FeatureDisabled`, `CredentialAlreadyRegistered`, `NotSignedIn`, `RateLimited`, `Unknown`. `PasskeyError.BackendCode` carries the backend's own refusal code when it sent one; it is a code to branch on, not text to show.
