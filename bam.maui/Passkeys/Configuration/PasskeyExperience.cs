@@ -51,6 +51,14 @@ public sealed class PasskeyExperience
     /// <summary>Whether the registration screen asks for an invite code. Default false.</summary>
     public bool AskForInviteCode { get; set; }
 
+    /// <summary>
+    /// Whether the sign-in screen offers "Sign in with another device" and the management screen "Link a device"
+    /// (bam.maui#40). Default true.  Turning it on needs the app's <see cref="IPasskeyNavigator"/> to implement
+    /// <see cref="IPasskeyNavigator.DeviceLinkRequestedAsync"/> and <see cref="IPasskeyNavigator.DeviceApprovalRequestedAsync"/>,
+    /// and a server with device linking on; one without it answers every link call <c>DeviceLinkDisabled</c>.
+    /// </summary>
+    public bool OfferDeviceLinking { get; set; } = true;
+
     /// <summary>The mode the sign-in screen actually uses with these switches.</summary>
     /// <param name="features">The app's feature switches.</param>
     /// <returns><see cref="SignInMode"/>, or <see cref="PasskeySignInMode.UsernameFirst"/> when it needs username-less sign-in and that is off.</returns>

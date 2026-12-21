@@ -118,6 +118,9 @@ public sealed class DeviceLinkFixture
     public ManualTime Time { get; }
     public List<TimeSpan> Waits { get; } = new List<TimeSpan>();
 
+    /// <summary>Shared by every client this fixture makes, as the registry shares it.</summary>
+    internal DeviceLinkAvailability Availability { get; } = new DeviceLinkAvailability();
+
     public DeviceLinkClient Client(bool withBackend = true)
     {
         return new DeviceLinkClient(withBackend ? Backend : null, Authenticator, Configuration, new PasskeyErrorNormalizer(Configuration.Messages), null, Time, (wait, token) =>
@@ -126,6 +129,6 @@ public sealed class DeviceLinkFixture
             Waits.Add(wait);
             Time.Now = Time.Now.Add(wait);
             return Task.CompletedTask;
-        });
+        }, Availability);
     }
 }

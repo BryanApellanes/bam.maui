@@ -199,6 +199,13 @@ public sealed class PasskeyManagementView : PasskeyScreenLayout
         PasskeyViewParts.ShowWhen(recovery, nameof(PasskeyManagementViewModel.ShowsRecovery));
         screen.Children.Add(recovery);
 
+        if (viewModel.Configuration.Experience.OfferDeviceLinking)
+        {
+            // Bound, not fixed: it hides once a link call finds the server doesn't link devices.
+            Button linkDevice = PasskeyViewParts.Link(text.LinkDeviceEntry, nameof(PasskeyManagementViewModel.ApproveDeviceCommand));
+            PasskeyViewParts.ShowWhen(linkDevice, nameof(PasskeyManagementViewModel.OffersDeviceLinking));
+            screen.Children.Add(linkDevice);
+        }
         screen.Children.Add(PasskeyViewParts.Link(text.Refresh, nameof(PasskeyManagementViewModel.RefreshCommand)));
         screen.Children.Add(PasskeyViewParts.Secondary(text.SignOut, nameof(PasskeyManagementViewModel.SignOutCommand)));
         PasskeyViewParts.ShowWhen(screen, nameof(PasskeyFlowViewModel.IsReady));

@@ -315,6 +315,123 @@ public sealed class PasskeyText
     /// <summary>Shown under <see cref="SignedOutTitle"/>.</summary>
     public string SigningOut { get; set; } = "Closing your account.";
 
+    /// <summary>The sign-in screen's link to the new-device side of device linking.</summary>
+    public string SignInWithAnotherDevice { get; set; } = "Sign in with another device";
+
+    /// <summary>The management screen's link to approving another device.</summary>
+    public string LinkDeviceEntry { get; set; } = "Link a device";
+
+    /// <summary>The new-device screen's heading.</summary>
+    public string LinkDeviceTitle { get; set; } = "Sign in with another device";
+
+    /// <summary>Under <see cref="LinkDeviceTitle"/>.  <c>{0}</c> is the app's name.</summary>
+    public string LinkDeviceIntro { get; set; } = "Use a device where you're signed in to {0} to let this one in. Then you'll make a passkey for this device.";
+
+    /// <summary>The label of the new device's name field.</summary>
+    public string DeviceNameLabel { get; set; } = "This device's name";
+
+    /// <summary>The placeholder of the new device's name field.</summary>
+    public string DeviceNamePlaceholder { get; set; } = "For example, Pixel 9";
+
+    /// <summary>The button that asks for a link code.</summary>
+    public string GetLinkCode { get; set; } = "Get a code";
+
+    /// <summary>Shown while the code is requested.</summary>
+    public string LinkRequesting { get; set; } = "Getting a code.";
+
+    /// <summary>The heading over the code the person types on the other device.</summary>
+    public string LinkCodeTitle { get; set; } = "Enter this code on your other device";
+
+    /// <summary>Under the code.</summary>
+    public string LinkCodeInstructions { get; set; } = "On a device where you're signed in, open your passkeys, choose Link a device, and enter this code.";
+
+    /// <summary>Under the code when the server named where to approve.  <c>{0}</c> is the address.</summary>
+    public string LinkCodeAddress { get; set; } = "Or go to {0}";
+
+    /// <summary>Under the code.  <c>{0}</c> is when it expires, in local time.</summary>
+    public string LinkCodeExpires { get; set; } = "The code works until {0}.";
+
+    /// <summary>Shown while waiting for the approval.</summary>
+    public string LinkWaiting { get; set; } = "Waiting for your other device.";
+
+    /// <summary>The heading once the other device approved.</summary>
+    public string LinkApprovedTitle { get; set; } = "Approved";
+
+    /// <summary>Under <see cref="LinkApprovedTitle"/>.</summary>
+    public string LinkApprovedMessage { get; set; } = "Now make a passkey for this device.";
+
+    /// <summary>The heading of an error screen on the new-device side.</summary>
+    public string LinkDeviceFailedTitle { get; set; } = "Couldn't link this device";
+
+    /// <summary>The approving screen's heading.</summary>
+    public string ApproveDeviceTitle { get; set; } = "Link a device";
+
+    /// <summary>Under <see cref="ApproveDeviceTitle"/>.</summary>
+    public string ApproveDeviceIntro { get; set; } = "Enter the code shown on the device you want to sign in.";
+
+    /// <summary>The label of the code field.</summary>
+    public string LinkCodeLabel { get; set; } = "Code";
+
+    /// <summary>The placeholder of the code field.</summary>
+    public string LinkCodePlaceholder { get; set; } = "ABCD-EFGH";
+
+    /// <summary>The button that looks up the code.</summary>
+    public string CheckLinkCode { get; set; } = "Check the code";
+
+    /// <summary>The heading of the preview.  <c>{0}</c> is the device's name.</summary>
+    public string ApproveDeviceQuestion { get; set; } = "Let {0} sign in to your account?";
+
+    /// <summary>Under the preview's heading.  <c>{0}</c> is the platform, <c>{1}</c> when it asked, in local time.</summary>
+    public string ApproveDeviceDetail { get; set; } = "{0}, asked at {1}";
+
+    /// <summary>The preview's warning when the server sent none.</summary>
+    public string ApproveDeviceWarning { get; set; } = "Only approve a device you're holding. Anyone you approve can sign in to your account.";
+
+    /// <summary>The button that approves with a passkey.</summary>
+    public string ApproveDevice { get; set; } = "Approve with a passkey";
+
+    /// <summary>The button that refuses the request.</summary>
+    public string DenyDevice { get; set; } = "Deny";
+
+    /// <summary>The heading after approving.  <c>{0}</c> is the device's name.</summary>
+    public string DeviceApprovedTitle { get; set; } = "{0} can finish signing in";
+
+    /// <summary>The heading after denying.</summary>
+    public string DeviceDeniedTitle { get; set; } = "Request denied";
+
+    /// <summary>The button that resets the approving screen.</summary>
+    public string LinkAnotherDevice { get; set; } = "Link another device";
+
+    /// <summary>The heading of an error screen on the approving side.</summary>
+    public string ApproveDeviceFailedTitle { get; set; } = "Couldn't link the device";
+
+    /// <summary>The heading when the server doesn't link devices.</summary>
+    public string LinkUnavailableTitle { get; set; } = "Linking isn't available";
+
+    /// <summary>Shown when the server doesn't link devices.</summary>
+    public string LinkUnavailableMessage { get; set; } = "This service doesn't link devices yet.";
+
+    /// <summary>Approving side: the code matches no waiting request.</summary>
+    public string LinkCodeWrongMessage { get; set; } = "That code isn't right, or it expired. Check the code on the other device.";
+
+    /// <summary>New-device side: the request is no longer on the server.</summary>
+    public string LinkRequestGoneMessage { get; set; } = "This request is no longer valid. Start again.";
+
+    /// <summary>The request expired.</summary>
+    public string LinkExpiredMessage { get; set; } = "The code expired. Start again for a new one.";
+
+    /// <summary>New-device side: the other device denied the request.</summary>
+    public string LinkDeniedMessage { get; set; } = "Your other device denied the request.";
+
+    /// <summary>Too many wrong codes were tried.</summary>
+    public string LinkLockedMessage { get; set; } = "Too many wrong codes were tried, so this request is locked. Start again on the new device.";
+
+    /// <summary>The request was already used.</summary>
+    public string LinkUsedMessage { get; set; } = "This request was already used.";
+
+    /// <summary>The passkey couldn't approve.</summary>
+    public string LinkApprovalRefusedMessage { get; set; } = "That passkey couldn't approve it. Use a passkey for this account.";
+
     /// <summary>Puts the app name into a member that takes it.</summary>
     /// <param name="template">The member's text.</param>
     /// <param name="applicationName">The brand's app name.</param>

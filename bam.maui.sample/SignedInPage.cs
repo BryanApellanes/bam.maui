@@ -12,6 +12,7 @@ public sealed class SignedInPage : ContentPage
     private readonly SampleNavigator _navigator;
     private readonly Button _manage;
     private readonly Button _signOut;
+    private readonly Button _link;
 
     /// <summary>Creates the page.</summary>
     /// <param name="signIn">The signed-in account, as the backend reported it.</param>
@@ -39,7 +40,16 @@ public sealed class SignedInPage : ContentPage
         _signOut.SetDynamicResource(Button.TextColorProperty, PasskeyResourceKeys.OnPrimary);
         _signOut.Clicked += async (_, _) => await WhileWindowOpenAsync(SignOutAsync);
 
-        Content = new VerticalStackLayout { Padding = 24, Spacing = 16, Children = { who, _manage, _signOut } };
+        _link = new Button { Text = "Link a device" };
+        _link.SetDynamicResource(Button.BackgroundColorProperty, PasskeyResourceKeys.Secondary);
+        _link.SetDynamicResource(Button.TextColorProperty, PasskeyResourceKeys.OnPrimary);
+        _link.Clicked += async (_, _) => await WhileWindowOpenAsync(LinkDeviceAsync);
+
+        Button help = new Button { Text = SampleHelp.MovePasskeysLabel, BackgroundColor = Colors.Transparent };
+        help.SetDynamicResource(Button.TextColorProperty, PasskeyResourceKeys.Primary);
+        help.Clicked += async (_, _) => await OpenGuidanceAsync();
+
+        Content = new VerticalStackLayout { Padding = 24, Spacing = 16, Children = { who, _manage, _link, _signOut, help } };
     }
 
     /// <summary>The line naming the account: the display name when the backend sent one, and the handle.</summary>
@@ -93,6 +103,49 @@ public sealed class SignedInPage : ContentPage
         finally
         {
             _manage.IsEnabled = true;
+        }
+    }
+
+    /// <inheritdoc />
+    protected override void OnAppearing()
+    {
+        base.OnAppearing();
+        // Follows the library's entry points: hidden once the server is known not to link devices.
+        _link.IsVisible = _navigator.LinkingAvailable;
+    }
+
+    /// <summary>Opens the platform's passkey guidance in the browser; a device with no browser leaves the page as it is.</summary>
+    /// <returns>A task that completes when the browser has been asked.</returns>
+    public static async Task OpenGuidanceAsync()
+    {
+        try
+        {
+            await Launcher.Default.OpenAsync(SampleHelp.PasskeyGuidance(DeviceInfo.Current.Platform));
+        }
+        catch (Exception)
+        {
+            // Nothing can open a link here (FeatureNotSupportedException, or Android's ActivityNotFoundException when no
+            // app handles https). The click handler is async void, so nothing may escape it; the sample has nothing
+            // else to offer.
+        }
+    }
+
+    /// <summary>Opens the screen that approves another device (bam.maui#40).</summary>
+    /// <returns>A task that completes when the screen is shown.</returns>
+    public async Task LinkDeviceAsync()
+    {
+        if (!_link.IsEnabled)
+        {
+            return;
+        }
+        _link.IsEnabled = false;
+        try
+        {
+            await _navigator.DeviceApprovalRequestedAsync();
+        }
+        finally
+        {
+            _link.IsEnabled = true;
         }
     }
 

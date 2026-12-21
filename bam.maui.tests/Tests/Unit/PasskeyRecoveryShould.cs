@@ -272,10 +272,12 @@ public class PasskeyRecoveryShould : UnitTestMenuContainer
             PasskeyFlow.SignIn => text.SignInFailedTitle,
             PasskeyFlow.Management => text.ManagementFailedTitle,
             PasskeyFlow.Profile => text.ProfileFailedTitle,
+            PasskeyFlow.LinkDevice => text.LinkDeviceFailedTitle,
+            PasskeyFlow.ApproveDevice => text.ApproveDeviceFailedTitle,
             _ => text.RegistrationFailedTitle
         };
         string signInInstead = flow == PasskeyFlow.Registration ? ",SignInInstead" : string.Empty;
-        bool signedIn = flow == PasskeyFlow.Management || flow == PasskeyFlow.Profile;
+        bool signedIn = flow == PasskeyFlow.Management || flow == PasskeyFlow.Profile || flow == PasskeyFlow.ApproveDevice;
         string message = "said " + category;
         return category switch
         {

@@ -245,6 +245,39 @@ public class PasskeyClientRegistrationShould : UnitTestMenuContainer
         .UnlessItFailed();
     }
 
+    [UnitTest]
+    public void HideLinkingThroughTheRegistry()
+    {
+        After.Setup(reg => reg.Set(new DeviceLinkFixture()))
+        .When<DeviceLinkFixture>("a link call finds linking off, on screens the registry resolved", (fixture, reg) =>
+        {
+            CallLog log = new CallLog();
+            ServiceRegistry registry = new ServiceRegistry();
+            registry.For<IPasskeyBackend>().Use(new FakePasskeyBackend(log));
+            registry.For<IPasskeyAuthenticator>().Use(new FakePasskeyAuthenticator(log));
+            registry.For<IDeviceLinkBackend>().Use(fixture.Backend);
+            registry.AddPasskeyClient(PasskeyClientFixture.ValidConfiguration());
+            registry.AddPasskeyUi(new FakePasskeyNavigator());
+            PasskeySignInViewModel signIn = registry.Get<PasskeySignInViewModel>();
+            PasskeyManagementViewModel manage = registry.Get<PasskeyManagementViewModel>();
+            bool before = signIn.OffersDeviceLinking && manage.OffersDeviceLinking;
+            fixture.Backend.Failures["link.request"] = new PasskeyException(PasskeyErrorCategory.FeatureDisabled, null, null, "DeviceLinkDisabled");
+            registry.Get<IDeviceLinkClient>().RequestLinkAsync(new DeviceLinkRequest { DeviceName = "Pixel 9", Platform = "Android phone" }).GetAwaiter().GetResult();
+            return new RegistryHidingOutcome(before, signIn.OffersDeviceLinking, manage.OffersDeviceLinking);
+        })
+        .TheTest
+        .ShouldPass<RegistryHidingOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("both show before", outcome.Before);
+            because.ItsTrue("sign-in hides", !outcome.SignIn);
+            because.ItsTrue("management hides", !outcome.Manage);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    private sealed record RegistryHidingOutcome(bool Before, bool SignIn, bool Manage);
+
     private sealed record ScreensOutcome(string? WithoutClient, bool NullNavigatorRefused, bool SharedTheme, bool FreshViewModels, bool SignInConfiguration, bool RegistrationConfiguration,
         string NavigatorCalls, bool SameNavigator);
 

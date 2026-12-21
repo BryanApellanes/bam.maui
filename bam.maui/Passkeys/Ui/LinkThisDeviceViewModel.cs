@@ -1,0 +1,207 @@
+using System.Globalization;
+using Bam.Logging;
+
+namespace Bam.Maui.Passkeys;
+
+/// <summary>
+/// The new device's side of device linking (bam.maui#40): name this device, get a code, wait while a signed-in device
+/// approves it, then make this device's own passkey and sign in.  The passkey is made only when the person presses
+/// <see cref="CreatePasskeyCommand"/>, so the system prompt always follows their own tap.
+/// </summary>
+public sealed class LinkThisDeviceViewModel : PasskeyFlowViewModel
+{
+    private readonly IDeviceLinkClient _links;
+    private string _deviceName = string.Empty;
+    private string _platform = string.Empty;
+    private DeviceLinkTicket? _ticket;
+    private WebAuthnCreationOptions? _approved;
+    private bool _stopped;
+
+    /// <summary>Creates the view model.</summary>
+    /// <param name="client">The passkey client (capabilities).</param>
+    /// <param name="links">The device-link client.</param>
+    /// <param name="configuration">The app's passkey configuration.</param>
+    /// <param name="navigator">Where the app goes once this device is signed in.</param>
+    /// <param name="logger">Where navigation failures are recorded, or null.</param>
+    public LinkThisDeviceViewModel(IPasskeyClient client, IDeviceLinkClient links, PasskeyConfiguration configuration, IPasskeyNavigator navigator, ILogger? logger = null)
+        : base(client, configuration, navigator, logger)
+    {
+        _links = links ?? throw new ArgumentNullException(nameof(links));
+        StartCommand = new PasskeyCommand(StartAsync, () => IsReady && !IsApproved && !string.IsNullOrWhiteSpace(DeviceName));
+        CreatePasskeyCommand = new PasskeyCommand(CreatePasskeyAsync, () => IsReady && IsApproved);
+    }
+
+    /// <inheritdoc />
+    public override PasskeyFlow Flow => PasskeyFlow.LinkDevice;
+
+    /// <summary>The heading.</summary>
+    public string Title => Text.LinkDeviceTitle;
+
+    /// <summary>Under the heading.</summary>
+    public string Intro => PasskeyText.WithName(Text.LinkDeviceIntro, ApplicationName);
+
+    /// <summary>The name the approving device sees; the page fills in the device's own name.</summary>
+    public string DeviceName
+    {
+        get => _deviceName;
+        set
+        {
+            if (Set(ref _deviceName, value ?? string.Empty))
+            {
+                StartCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    /// <summary>A coarse platform label the approving device sees, such as "Android phone"; the page fills it in.</summary>
+    public string Platform
+    {
+        get => _platform;
+        set => Set(ref _platform, value ?? string.Empty);
+    }
+
+    /// <summary>The code to type on the signed-in device, while waiting.</summary>
+    public string Code => _ticket?.UserCode ?? string.Empty;
+
+    /// <summary>True while the code is shown: requested, not yet approved, and still waiting.</summary>
+    public bool ShowsCode => _ticket is not null && _approved is null && IsWorking;
+
+    /// <summary>When the code stops working, in local time.</summary>
+    public string ExpiresText => _ticket is null
+        ? string.Empty
+        : PasskeyText.WithName(Text.LinkCodeExpires, _ticket.ExpiresUtc.ToLocalTime().ToString("t", CultureInfo.CurrentCulture));
+
+    /// <summary>Where else to approve, when the server named its own https address; empty otherwise.</summary>
+    public string AddressText => _ticket?.VerificationUri is { } address ? PasskeyText.WithName(Text.LinkCodeAddress, address) : string.Empty;
+
+    /// <summary>True when <see cref="AddressText"/> has something to show.</summary>
+    public bool HasAddress => ShowsCode && _ticket?.VerificationUri is not null;
+
+    /// <summary>True once the signed-in device approved and this device can make its passkey.</summary>
+    public bool IsApproved => _approved is not null;
+
+    /// <summary>True while the screen offers <see cref="CreatePasskeyCommand"/>.</summary>
+    public bool ShowsCreatePasskey => IsApproved && IsReady;
+
+    /// <summary>True while the screen offers the name field and <see cref="StartCommand"/>.</summary>
+    public bool ShowsForm => !IsApproved && IsReady;
+
+    /// <summary>Asks for a code, then waits for the approval.</summary>
+    public PasskeyCommand StartCommand { get; }
+
+    /// <summary>Makes this device's passkey and finishes the link.</summary>
+    public PasskeyCommand CreatePasskeyCommand { get; }
+
+    /// <summary>
+    /// Stops waiting for the approval when the screen goes away, so a left page doesn't keep claiming until the code
+    /// expires: while the code is requested or shown.  Only that: once approved, a passkey prompt that is up is the
+    /// person's to finish or cancel.
+    /// </summary>
+    public void StopWaiting()
+    {
+        if (IsWorking && !IsApproved)
+        {
+            // Sticky until the next Start: a code request the server answers despite the cancel must not start a wait.
+            _stopped = true;
+        }
+        if (IsWorking && !IsApproved && CancelCommand.CanExecute(null))
+        {
+            CancelCommand.Execute(null);
+        }
+    }
+
+    /// <inheritdoc />
+    protected override void RaiseCommands()
+    {
+        base.RaiseCommands();
+        StartCommand?.RaiseCanExecuteChanged();
+        CreatePasskeyCommand?.RaiseCanExecuteChanged();
+    }
+
+    /// <inheritdoc />
+    protected override void OnStateChanged()
+    {
+        base.OnStateChanged();
+        RaiseLink();
+    }
+
+    private Task StartAsync()
+    {
+        DeviceLinkRequest request = new DeviceLinkRequest { DeviceName = DeviceName.Trim(), Platform = Platform.Trim() };
+        _approved = null;
+        _stopped = false;
+        return RunAsync(token => _links.RequestLinkAsync(request, token), ticket =>
+        {
+            _ticket = ticket;
+            if (_stopped)
+            {
+                // The screen went away while the code was requested: no one is there to read it.
+                _ticket = null;
+                Reset();
+                RaiseLink();
+                return Task.CompletedTask;
+            }
+            return WaitAsync(ticket);
+        }, typedInput: true, workingText: Text.LinkRequesting);
+    }
+
+    // Try again after a wait that failed waits on the same request; a request that ended offers only Back (start again).
+    private Task WaitAsync(DeviceLinkTicket ticket)
+    {
+        return RunAsync(token => _links.WaitForApprovalAsync(ticket, token), options =>
+        {
+            _approved = options;
+            Reset();
+            RaiseLink();
+            return Task.CompletedTask;
+        }, workingText: Text.LinkWaiting);
+    }
+
+    private Task CreatePasskeyAsync()
+    {
+        DeviceLinkTicket? ticket = _ticket;
+        WebAuthnCreationOptions? options = _approved;
+        if (ticket is null || options is null)
+        {
+            return Task.CompletedTask;
+        }
+        string name = DeviceName.Trim();
+        return RunAsync(token => _links.FinishLinkAsync(ticket, options, name, token), SignedInAsync);
+    }
+
+    private async Task SignedInAsync(PasskeySignIn signIn)
+    {
+        await Navigator.SignedInAsync(signIn, PasskeyFlow.LinkDevice);
+        _ticket = null;
+        _approved = null;
+        Reset();
+        RaiseLink();
+    }
+
+    /// <inheritdoc />
+    protected override Task AfterBackAsync()
+    {
+        // Back from a failure starts over when nothing is left to finish: before the approval (a new code is one tap
+        // away), or once the request has ended.  After an approval a cancelled or failed passkey prompt keeps it.
+        if (!IsApproved || PasskeyRecovery.EndsDeviceLink(LastError?.BackendCode, Flow))
+        {
+            _ticket = null;
+            _approved = null;
+        }
+        RaiseLink();
+        return Task.CompletedTask;
+    }
+
+    private void RaiseLink()
+    {
+        OnPropertyChanged(nameof(Code));
+        OnPropertyChanged(nameof(ShowsCode));
+        OnPropertyChanged(nameof(ExpiresText));
+        OnPropertyChanged(nameof(AddressText));
+        OnPropertyChanged(nameof(HasAddress));
+        OnPropertyChanged(nameof(IsApproved));
+        OnPropertyChanged(nameof(ShowsCreatePasskey));
+        OnPropertyChanged(nameof(ShowsForm));
+        RaiseCommands();
+    }
+}

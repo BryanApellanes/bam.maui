@@ -323,6 +323,26 @@ public class SampleAppShould : UnitTestMenuContainer
         }
     }
 
+    [UnitTest]
+    public void PointEachPlatformAtItsOwnPasskeyGuidance()
+    {
+        After.Setup(reg => reg.Set(new List<DevicePlatform> { DevicePlatform.Android, DevicePlatform.iOS, DevicePlatform.MacCatalyst, DevicePlatform.WinUI, DevicePlatform.Unknown }))
+        .When<List<DevicePlatform>>("picks the guidance for each platform", (platforms, reg) =>
+        {
+            return new GuidanceOutcome(string.Join(",", platforms.Select(platform => SampleHelp.PasskeyGuidance(platform).Host)), SampleHelp.PasskeyGuidance(DevicePlatform.Android).Scheme);
+        })
+        .TheTest
+        .ShouldPass<GuidanceOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("each platform gets its own vendor's page: " + outcome.Hosts, outcome.Hosts == "support.google.com,support.apple.com,support.apple.com,support.microsoft.com,support.google.com");
+            because.ItsTrue("over https", outcome.Scheme == "https");
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    private sealed record GuidanceOutcome(string Hosts, string Scheme);
+
     private sealed record LevelOutcome(string Prod, string Test, string Dev, bool AskForEmail, bool AskForInviteCode);
 
     private sealed record BrandOutcome(string RelyingPartyId, string ApplicationName, string PrimaryColor, string? Endpoint, bool AskForEmail, bool AskForInviteCode);

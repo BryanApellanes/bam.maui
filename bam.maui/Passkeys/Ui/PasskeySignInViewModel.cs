@@ -16,6 +16,8 @@ namespace Bam.Maui.Passkeys;
 /// </summary>
 public sealed class PasskeySignInViewModel : PasskeyFlowViewModel
 {
+    private readonly IDeviceLinkClient? _links;
+
     private string _handle = string.Empty;
     private bool _passkeysAvailable = true;
     private PasskeySignIn? _held;
@@ -26,14 +28,20 @@ public sealed class PasskeySignInViewModel : PasskeyFlowViewModel
     /// <param name="configuration">The app's configuration.</param>
     /// <param name="navigator">The app's navigation.</param>
     /// <param name="logger">Where a failure in the app's navigation is logged, or null.</param>
-    public PasskeySignInViewModel(IPasskeyClient client, PasskeyConfiguration configuration, IPasskeyNavigator navigator, ILogger? logger = null)
+    /// <param name="links">
+    /// The device-link client, whose <see cref="IDeviceLinkClient.IsAvailable"/> hides the device-linking entry point
+    /// when the server doesn't link devices; null to go by <see cref="PasskeyExperience.OfferDeviceLinking"/> alone.
+    /// </param>
+    public PasskeySignInViewModel(IPasskeyClient client, PasskeyConfiguration configuration, IPasskeyNavigator navigator, ILogger? logger = null, IDeviceLinkClient? links = null)
         : base(client, configuration, navigator, logger)
     {
+        _links = links;
         Mode = configuration.Experience.SignInModeFor(configuration.Features);
         SignInCommand = new PasskeyCommand(SignInAsync, () => ShowsPasskeyButton && CanStart);
         ContinueCommand = new PasskeyCommand(ContinueAsync, () => ShowsUsername && CanStart && !string.IsNullOrWhiteSpace(Handle));
         CancelRecoveryCommand = new PasskeyCommand(CancelRecoveryAsync, () => ShowsPendingRecovery && OffersCancelRecovery);
         ContinueSignedInCommand = new PasskeyCommand(ContinueSignedInAsync, () => ShowsPendingRecovery);
+        LinkDeviceCommand = new PasskeyCommand(() => NavigateAsync(() => Navigator.DeviceLinkRequestedAsync()), () => OffersDeviceLinking && State != PasskeyViewState.Working && _held is null);
     }
 
     /// <inheritdoc />
@@ -102,6 +110,12 @@ public sealed class PasskeySignInViewModel : PasskeyFlowViewModel
     /// <summary>Signs in with whatever passkey the operating system offers for the relying party.</summary>
     public PasskeyCommand SignInCommand { get; }
 
+    /// <summary>True when the screen offers "Sign in with another device" (<see cref="PasskeyExperience.OfferDeviceLinking"/>).</summary>
+    public bool OffersDeviceLinking => Configuration.Experience.OfferDeviceLinking && Configuration.Features.EnableAuthentication && (_links?.IsAvailable ?? true);
+
+    /// <summary>Asks the app to show <see cref="LinkThisDevicePage"/> (<see cref="IPasskeyNavigator.DeviceLinkRequestedAsync"/>).</summary>
+    public PasskeyCommand LinkDeviceCommand { get; }
+
     /// <summary>Signs in the account named in <see cref="Handle"/>.</summary>
     public PasskeyCommand ContinueCommand { get; }
 
@@ -158,6 +172,9 @@ public sealed class PasskeySignInViewModel : PasskeyFlowViewModel
         ContinueCommand?.RaiseCanExecuteChanged();
         CancelRecoveryCommand?.RaiseCanExecuteChanged();
         ContinueSignedInCommand?.RaiseCanExecuteChanged();
+        LinkDeviceCommand?.RaiseCanExecuteChanged();
+        // A link call elsewhere may have found the server doesn't link devices since this screen was built.
+        OnPropertyChanged(nameof(OffersDeviceLinking));
     }
 
     /// <inheritdoc />

@@ -43,7 +43,8 @@ public static class PasskeyClientRegistration
             registry.For<IPasskeyAuthenticator>().UseSingleton<IPasskeyAuthenticator>(PasskeyPlatform.CreateAuthenticator(configuration));
         }
         registry.For<IPasskeyClient>().Use<IPasskeyClient>(resolver => CreateClient(resolver, configuration, normalizer));
-        registry.For<IDeviceLinkClient>().Use<IDeviceLinkClient>(resolver => CreateLinkClient(resolver, configuration, normalizer));
+        DeviceLinkAvailability availability = new DeviceLinkAvailability();
+        registry.For<IDeviceLinkClient>().Use<IDeviceLinkClient>(resolver => CreateLinkClient(resolver, configuration, normalizer, availability));
         return registry;
     }
 
@@ -80,11 +81,11 @@ public static class PasskeyClientRegistration
         return new PasskeyClient(registry.Get<IPasskeyBackend>(), registry.Get<IPasskeyAuthenticator>(), configuration, normalizer, logger);
     }
 
-    private static IDeviceLinkClient CreateLinkClient(ServiceRegistry registry, PasskeyConfiguration configuration, PasskeyErrorNormalizer normalizer)
+    private static IDeviceLinkClient CreateLinkClient(ServiceRegistry registry, PasskeyConfiguration configuration, PasskeyErrorNormalizer normalizer, DeviceLinkAvailability availability)
     {
         IDeviceLinkBackend? backend = LinkBackendFor(registry);
         ILogger? logger = registry.Contains<ILogger>() ? registry.Get<ILogger>() : null;
-        return new DeviceLinkClient(backend, registry.Get<IPasskeyAuthenticator>(), configuration, normalizer, logger);
+        return new DeviceLinkClient(backend, registry.Get<IPasskeyAuthenticator>(), configuration, normalizer, logger, availability);
     }
 
     private static IDeviceLinkBackend? LinkBackendFor(ServiceRegistry registry)

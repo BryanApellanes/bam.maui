@@ -1,0 +1,213 @@
+using System.Globalization;
+using Bam.Logging;
+
+namespace Bam.Maui.Passkeys;
+
+/// <summary>
+/// The signed-in device's side of device linking (bam.maui#40): type the code another device shows, see which device
+/// is asking, then approve with a passkey or deny.  Approving is possible only after a preview is on screen, and it
+/// approves only the request that preview showed (bam.maui#42 security review): changing the code clears the preview.
+/// </summary>
+public sealed class ApproveDeviceViewModel : PasskeyFlowViewModel
+{
+    private readonly IDeviceLinkClient _links;
+    private string _code = string.Empty;
+    private string? _previewedCode;
+    private DeviceLinkPreview? _preview;
+    private string? _outcomeTitle;
+
+    /// <summary>Creates the view model.</summary>
+    /// <param name="client">The passkey client.</param>
+    /// <param name="links">The device-link client.</param>
+    /// <param name="configuration">The app's passkey configuration.</param>
+    /// <param name="navigator">Where the app goes when the session is gone.</param>
+    /// <param name="logger">Where navigation failures are recorded, or null.</param>
+    public ApproveDeviceViewModel(IPasskeyClient client, IDeviceLinkClient links, PasskeyConfiguration configuration, IPasskeyNavigator navigator, ILogger? logger = null)
+        : base(client, configuration, navigator, logger)
+    {
+        _links = links ?? throw new ArgumentNullException(nameof(links));
+        CheckCodeCommand = new PasskeyCommand(CheckCodeAsync, () => IsReady && !HasOutcome && !string.IsNullOrWhiteSpace(Code));
+        ApproveCommand = new PasskeyCommand(ApproveAsync, () => IsReady && ShowsPreview);
+        DenyCommand = new PasskeyCommand(DenyAsync, () => IsReady && ShowsPreview);
+        LinkAnotherCommand = new PasskeyCommand(LinkAnotherAsync, () => HasOutcome);
+    }
+
+    /// <inheritdoc />
+    public override PasskeyFlow Flow => PasskeyFlow.ApproveDevice;
+
+    /// <summary>The heading.</summary>
+    public string Title => Text.ApproveDeviceTitle;
+
+    /// <summary>Under the heading.</summary>
+    public string Intro => Text.ApproveDeviceIntro;
+
+    /// <summary>The code the person typed.  Changing it clears the preview, so a preview always matches the code.</summary>
+    public string Code
+    {
+        get => _code;
+        set
+        {
+            if (Set(ref _code, value ?? string.Empty))
+            {
+                if (_preview is not null && !string.Equals(Normalize(_code), _previewedCode, StringComparison.Ordinal))
+                {
+                    _preview = null;
+                    _previewedCode = null;
+                    RaisePreview();
+                }
+                RaiseCommands();
+            }
+        }
+    }
+
+    /// <summary>True while a preview is on screen and nothing has been decided.</summary>
+    public bool ShowsPreview => _preview is not null && !HasOutcome;
+
+    /// <summary>True while the code field is on screen.</summary>
+    public bool ShowsForm => IsReady && !HasOutcome;
+
+    /// <summary>The preview's heading, naming the device.</summary>
+    public string PreviewTitle => _preview is null ? string.Empty : PasskeyText.WithName(Text.ApproveDeviceQuestion, _preview.DeviceName);
+
+    /// <summary>The preview's platform and when it asked.</summary>
+    public string PreviewDetail => _preview is null
+        ? string.Empty
+        // The time goes in first: the platform is the new device's own text, so nothing is substituted into it.
+        : Text.ApproveDeviceDetail
+            .Replace("{1}", new DateTimeOffset(DateTime.SpecifyKind(_preview.RequestedUtc, DateTimeKind.Utc)).ToLocalTime().ToString("t", CultureInfo.CurrentCulture), StringComparison.Ordinal)
+            .Replace("{0}", _preview.Platform, StringComparison.Ordinal);
+
+    /// <summary>The site's warning, or the app's own when the site sent none.</summary>
+    public string PreviewWarning => string.IsNullOrWhiteSpace(_preview?.Warning) ? Text.ApproveDeviceWarning : _preview!.Warning!;
+
+    /// <summary>True once the request was approved or denied.</summary>
+    public bool HasOutcome => _outcomeTitle is not null;
+
+    /// <summary>What happened: approved (naming the device) or denied.</summary>
+    public string OutcomeTitle => _outcomeTitle ?? string.Empty;
+
+    /// <summary>Looks the code up and shows which device is asking.</summary>
+    public PasskeyCommand CheckCodeCommand { get; }
+
+    /// <summary>Approves the previewed request with a passkey.</summary>
+    public PasskeyCommand ApproveCommand { get; }
+
+    /// <summary>Refuses the previewed request.</summary>
+    public PasskeyCommand DenyCommand { get; }
+
+    /// <summary>Clears the screen for another code.</summary>
+    public PasskeyCommand LinkAnotherCommand { get; }
+
+    /// <inheritdoc />
+    protected override void RaiseCommands()
+    {
+        base.RaiseCommands();
+        CheckCodeCommand?.RaiseCanExecuteChanged();
+        ApproveCommand?.RaiseCanExecuteChanged();
+        DenyCommand?.RaiseCanExecuteChanged();
+        LinkAnotherCommand?.RaiseCanExecuteChanged();
+    }
+
+    /// <inheritdoc />
+    protected override void OnStateChanged()
+    {
+        base.OnStateChanged();
+        RaisePreview();
+    }
+
+    private Task CheckCodeAsync()
+    {
+        string code = Normalize(Code);
+        return RunAsync(token => _links.PreviewAsync(code, token), preview =>
+        {
+            _preview = preview;
+            _previewedCode = code;
+            Reset();
+            RaisePreview();
+            return Task.CompletedTask;
+        }, typedInput: true, workingText: Text.Updating);
+    }
+
+    private Task ApproveAsync()
+    {
+        DeviceLinkPreview? preview = _preview;
+        string? code = _previewedCode;
+        if (preview is null || code is null)
+        {
+            return Task.CompletedTask;
+        }
+        return RunAsync(async token =>
+        {
+            PasskeyResult approved = await _links.ApproveAsync(code, preview.LinkId, token);
+            return approved.Succeeded ? PasskeyResult<bool>.Success(true) : PasskeyResult<bool>.Failure(approved.Error!);
+        }, _ => Decided(PasskeyText.WithName(Text.DeviceApprovedTitle, preview.DeviceName)), typedInput: true);
+        // typedInput: an approval refused for its code (a request the code no longer names) fails the same way again,
+        // so the plan offers Back to a fresh code rather than Try again.
+    }
+
+    private Task DenyAsync()
+    {
+        DeviceLinkPreview? preview = _preview;
+        if (preview is null)
+        {
+            return Task.CompletedTask;
+        }
+        return RunAsync(async token =>
+        {
+            PasskeyResult denied = await _links.DenyAsync(preview.LinkId, token);
+            return denied.Succeeded ? PasskeyResult<bool>.Success(true) : PasskeyResult<bool>.Failure(denied.Error!);
+        }, _ => Decided(Text.DeviceDeniedTitle), typedInput: true, workingText: Text.Updating);
+    }
+
+    private Task Decided(string title)
+    {
+        _outcomeTitle = title;
+        _preview = null;
+        _previewedCode = null;
+        RaisePreview();
+        return Task.CompletedTask;
+    }
+
+    private Task LinkAnotherAsync()
+    {
+        _outcomeTitle = null;
+        _preview = null;
+        _previewedCode = null;
+        _code = string.Empty;
+        OnPropertyChanged(nameof(Code));
+        Reset();
+        RaisePreview();
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    protected override Task AfterBackAsync()
+    {
+        // A request that ended, or one the code no longer names, can't be approved or denied any more: Back returns
+        // to the code field.
+        if (PasskeyRecovery.EndsDeviceLink(LastError?.BackendCode, Flow) || LastError?.BackendCode == HttpPasskeyBackend.BackendCodes.DeviceLinkCodeInvalid)
+        {
+            _preview = null;
+            _previewedCode = null;
+            RaisePreview();
+        }
+        return Task.CompletedTask;
+    }
+
+    private static string Normalize(string code)
+    {
+        return (code ?? string.Empty).Trim();
+    }
+
+    private void RaisePreview()
+    {
+        OnPropertyChanged(nameof(ShowsPreview));
+        OnPropertyChanged(nameof(ShowsForm));
+        OnPropertyChanged(nameof(PreviewTitle));
+        OnPropertyChanged(nameof(PreviewDetail));
+        OnPropertyChanged(nameof(PreviewWarning));
+        OnPropertyChanged(nameof(HasOutcome));
+        OnPropertyChanged(nameof(OutcomeTitle));
+        RaiseCommands();
+    }
+}

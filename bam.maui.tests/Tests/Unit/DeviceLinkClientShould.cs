@@ -51,7 +51,7 @@ public class DeviceLinkClientShould : UnitTestMenuContainer
         {
             DeviceLinkClient client = fixture.Client();
             PasskeyResult<DeviceLinkPreview> preview = Wait(client.PreviewAsync(" abcd-efgh "));
-            PasskeyResult approved = Wait(client.ApproveAsync("abcd-efgh"));
+            PasskeyResult approved = Wait(client.ApproveAsync("abcd-efgh", "link-1"));
             PasskeyResult denied = Wait(client.DenyAsync("link-1"));
             return new ApproverOutcome(preview.Value?.DeviceName, approved.Succeeded, denied.Succeeded, fixture.Backend.DeniedLinkId, fixture.Log.Joined, fixture.Authenticator.AssertedWithJson);
         })
@@ -82,7 +82,7 @@ public class DeviceLinkClientShould : UnitTestMenuContainer
             DeviceLinkFixture approve = new DeviceLinkFixture();
             using CancellationTokenSource approveSource = new CancellationTokenSource();
             approve.Backend.BeforeCall = call => CancelAt(call, "link.approveComplete", approveSource);
-            PasskeyResult approved = Wait(approve.Client().ApproveAsync("abcd", approveSource.Token));
+            PasskeyResult approved = Wait(approve.Client().ApproveAsync("abcd", "link-1", approveSource.Token));
 
             DeviceLinkFixture deny = new DeviceLinkFixture();
             using CancellationTokenSource denySource = new CancellationTokenSource();
@@ -94,7 +94,7 @@ public class DeviceLinkClientShould : UnitTestMenuContainer
             using CancellationTokenSource refusedSource = new CancellationTokenSource();
             refused.Backend.BeforeCall = call => CancelAt(call, "link.approveComplete", refusedSource);
             refused.Backend.Failures["link.approveComplete"] = new PasskeyException(PasskeyErrorCategory.ServerVerificationFailed, null, null, "DeviceLinkApprovalRefused");
-            PasskeyResult refusal = Wait(refused.Client().ApproveAsync("abcd", refusedSource.Token));
+            PasskeyResult refusal = Wait(refused.Client().ApproveAsync("abcd", "link-1", refusedSource.Token));
 
             // The transport gives up after the caller cancelled: a network failure, not the person cancelling.
             DeviceLinkFixture gaveUp = new DeviceLinkFixture();
@@ -130,7 +130,7 @@ public class DeviceLinkClientShould : UnitTestMenuContainer
             using CancellationTokenSource promptSource = new CancellationTokenSource();
             prompt.Authenticator.AssertFailure = new OperationCanceledException();
             promptSource.Cancel();
-            PasskeyResult approve = Wait(prompt.Client().ApproveAsync("abcd", promptSource.Token));
+            PasskeyResult approve = Wait(prompt.Client().ApproveAsync("abcd", "link-1", promptSource.Token));
 
             using CancellationTokenSource waitSource = new CancellationTokenSource();
             fixture.Backend.BeforeCall = call => CancelAt(call, "link.claim", waitSource);
@@ -251,7 +251,7 @@ public class DeviceLinkClientShould : UnitTestMenuContainer
 
             DeviceLinkFixture managementOff = new DeviceLinkFixture();
             managementOff.Configuration.Features.EnableManagement = false;
-            PasskeyResult approveOff = Wait(managementOff.Client().ApproveAsync("abcd"));
+            PasskeyResult approveOff = Wait(managementOff.Client().ApproveAsync("abcd", "link-1"));
 
             DeviceLinkFixture unsupported = new DeviceLinkFixture();
             unsupported.Authenticator.Capabilities = PasskeyCapabilities.Unsupported();

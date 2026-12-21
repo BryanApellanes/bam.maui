@@ -13,7 +13,13 @@ public enum PasskeyFlow
     Management,
 
     /// <summary>Saving the profile a sign-up couldn't write.</summary>
-    Profile
+    Profile,
+
+    /// <summary>The new device's side of device linking.</summary>
+    LinkDevice,
+
+    /// <summary>The signed-in device's side of device linking.</summary>
+    ApproveDevice
 }
 
 /// <summary>A way out of a failed ceremony that an error screen offers.</summary>
@@ -82,6 +88,8 @@ public static class PasskeyRecovery
             PasskeyFlow.SignIn => text.SignInFailedTitle,
             PasskeyFlow.Management => text.ManagementFailedTitle,
             PasskeyFlow.Profile => text.ProfileFailedTitle,
+            PasskeyFlow.LinkDevice => text.LinkDeviceFailedTitle,
+            PasskeyFlow.ApproveDevice => text.ApproveDeviceFailedTitle,
             _ => text.RegistrationFailedTitle
         };
         List<PasskeyRecoveryAction> actions = new List<PasskeyRecoveryAction>();
@@ -143,6 +151,17 @@ public static class PasskeyRecovery
             }
         }
 
+        if ((flow is PasskeyFlow.LinkDevice or PasskeyFlow.ApproveDevice) && LinkWording(error.BackendCode, flow, text) is { } link)
+        {
+            title = link.Title ?? title;
+            message = link.Message;
+            if (link.Ends)
+            {
+                // The request is over: the same call fails the same way, so Back (start again) is the way forward.
+                actions.Remove(PasskeyRecoveryAction.TryAgain);
+            }
+        }
+
         if (flow == PasskeyFlow.SignIn && error.Category == PasskeyErrorCategory.NoCredentials && OffersRegistration(configuration))
         {
             actions.Add(PasskeyRecoveryAction.CreateAccountInstead);
@@ -180,10 +199,52 @@ public static class PasskeyRecovery
             || (flow == PasskeyFlow.Registration && category == PasskeyErrorCategory.ServerVerificationFailed);
     }
 
-    // The flows that need a session: management and the profile write.
+    // The flows that need a session: management, the profile write, and approving another device.
     private static bool SignedInFlow(PasskeyFlow flow)
     {
-        return flow == PasskeyFlow.Management || flow == PasskeyFlow.Profile;
+        return flow == PasskeyFlow.Management || flow == PasskeyFlow.Profile || flow == PasskeyFlow.ApproveDevice;
+    }
+
+    private sealed record LinkRefusal(string? Title, string Message, bool Ends);
+
+    // Each link refusal in words for the side that sees it.  A code that matches nothing is a typing mistake on the
+    // approving side, but on the new device, where nobody typed it, it means the request is gone (bam.maui#42 review).
+    private static LinkRefusal? LinkWording(string? backendCode, PasskeyFlow flow, PasskeyText text)
+    {
+        bool newDevice = flow == PasskeyFlow.LinkDevice;
+        bool ends = EndsDeviceLink(backendCode, flow);
+        return backendCode switch
+        {
+            HttpPasskeyBackend.BackendCodes.DeviceLinkCodeInvalid => new LinkRefusal(null, newDevice ? text.LinkRequestGoneMessage : text.LinkCodeWrongMessage, ends),
+            HttpPasskeyBackend.BackendCodes.DeviceLinkExpired => new LinkRefusal(null, text.LinkExpiredMessage, ends),
+            HttpPasskeyBackend.BackendCodes.DeviceLinkDenied => new LinkRefusal(null, newDevice ? text.LinkDeniedMessage : text.LinkRequestGoneMessage, ends),
+            HttpPasskeyBackend.BackendCodes.DeviceLinkLocked => new LinkRefusal(null, text.LinkLockedMessage, ends),
+            HttpPasskeyBackend.BackendCodes.DeviceLinkUsed => new LinkRefusal(null, text.LinkUsedMessage, ends),
+            HttpPasskeyBackend.BackendCodes.DeviceLinkApprovalRefused => new LinkRefusal(null, text.LinkApprovalRefusedMessage, ends),
+            HttpPasskeyBackend.BackendCodes.DeviceLinkDisabled => new LinkRefusal(text.LinkUnavailableTitle, text.LinkUnavailableMessage, ends),
+            _ => null
+        };
+    }
+
+    /// <summary>
+    /// Whether a refusal ends the link request, so the screen starts over instead of repeating the call.  A code that
+    /// matches nothing ends it only on the new device; on the approving side it is a typing mistake.
+    /// </summary>
+    /// <param name="backendCode">The failure's backend code.</param>
+    /// <param name="flow">The side that saw it.</param>
+    /// <returns>True when the request is over.</returns>
+    internal static bool EndsDeviceLink(string? backendCode, PasskeyFlow flow)
+    {
+        return backendCode switch
+        {
+            HttpPasskeyBackend.BackendCodes.DeviceLinkCodeInvalid => flow == PasskeyFlow.LinkDevice,
+            HttpPasskeyBackend.BackendCodes.DeviceLinkExpired
+                or HttpPasskeyBackend.BackendCodes.DeviceLinkDenied
+                or HttpPasskeyBackend.BackendCodes.DeviceLinkLocked
+                or HttpPasskeyBackend.BackendCodes.DeviceLinkUsed
+                or HttpPasskeyBackend.BackendCodes.DeviceLinkDisabled => true,
+            _ => false
+        };
     }
 
     // A device that can't do passkeys at all can't sign in with one either.
