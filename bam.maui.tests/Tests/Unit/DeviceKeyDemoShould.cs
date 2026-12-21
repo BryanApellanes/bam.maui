@@ -42,9 +42,12 @@ public class DeviceKeyDemoShould : UnitTestMenuContainer
             string invalidated = demo.Status;
             bool keyDropped = demo.Key is null;
             platform.Failures.Remove("sign");
+            // The disabled key still held the alias; the demo cleared it, so a new key can be made.
+            Wait(demo.CreateAsync());
+            bool remade = demo.Key is not null && demo.Status.StartsWith("Key made", StringComparison.Ordinal);
 
             Wait(reopened.DeleteAsync());
-            return new DemoOutcome(before, created, access, signed, signedStatus, prompt, reopenedHasKey, wrongVerified, invalidated, keyDropped, reopened.Key is null, reopened.Status);
+            return new DemoOutcome(before, created, access, signed, signedStatus, prompt, reopenedHasKey, wrongVerified, invalidated, keyDropped && remade, reopened.Key is null, reopened.Status);
         })
         .TheTest
         .ShouldPass<DemoOutcome>((because, outcome) =>
@@ -56,7 +59,7 @@ public class DeviceKeyDemoShould : UnitTestMenuContainer
             because.ItsTrue("the system prompt says what is being signed", outcome.Prompt == "Sign the sample's challenge");
             because.ItsTrue("the key is found again on a fresh page", outcome.ReopenedHasKey);
             because.ItsTrue("a signature over something else doesn't check out", !outcome.WrongVerified);
-            because.ItsTrue("an invalidated key says to make a new one and is dropped", outcome.Invalidated.Contains("Make a new one", StringComparison.Ordinal) && outcome.KeyDropped);
+            because.ItsTrue("an invalidated key says to make a new one, is dropped, and a new one can be made", outcome.Invalidated.Contains("Make a new one", StringComparison.Ordinal) && outcome.KeyDropped);
             because.ItsTrue("delete removes it", outcome.Deleted && outcome.DeletedStatus == "Key deleted.");
         })
         .SoBeHappy()

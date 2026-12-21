@@ -68,7 +68,8 @@ public class NativeDeviceKeyStoreShould : UnitTestMenuContainer
             byte[] point = platform.Find(NativeKeyAlias.For(info.Id))!.PublicKey;
             byte[] expected = CanonicalSpki.FromUncompressedPoint(point).Value!;
             DeviceKeyResult<DeviceKeyInfo> attested = Wait(store.CreateAsync(new DeviceKeyCreateRequest { Scope = "radix", Alias = "attested", AttestationChallenge = new byte[] { 9 } }));
-            return new AppleOutcome(info.PublicKeySpki.SequenceEqual(expected), info.Protection, info.Id.Alias, attested.Error?.Category);
+            bool challengeWithheld = platform.Generated[^1].Challenge is null;
+            return new AppleOutcome(info.PublicKeySpki.SequenceEqual(expected), info.Protection, info.Id.Alias, attested.Succeeded && attested.Value!.Attestation is null && challengeWithheld);
         })
         .TheTest
         .ShouldPass<AppleOutcome>((because, outcome) =>
@@ -76,7 +77,7 @@ public class NativeDeviceKeyStoreShould : UnitTestMenuContainer
             because.ItsTrue("the point becomes the canonical SPKI", outcome.CanonicalFromPoint);
             because.ItsTrue("Secure Enclave keys are hardware keys", outcome.Protection == DeviceKeyProtection.Hardware);
             because.ItsTrue("the requested alias is kept", outcome.Alias == "profile");
-            because.ItsTrue("an attestation it can't give is refused", outcome.AttestedCategory == DeviceKeyErrorCategory.NotSupported);
+            because.ItsTrue("a challenge it can't attest is ignored: the key is made with no attestation (the contract)", outcome.ChallengeIgnored);
         })
         .SoBeHappy()
         .UnlessItFailed();
@@ -182,8 +183,9 @@ public class NativeDeviceKeyStoreShould : UnitTestMenuContainer
         .TheTest
         .ShouldPass<FailureOutcome>((because, outcome) =>
         {
+            // KeyNotFound from the platform for a key this store made means the OS removed it.
             because.ItsTrue("each failure maps to its category: " + outcome.Categories, outcome.Categories ==
-                "Other=PlatformFailure,Cancelled=Cancelled,AuthenticationFailed=UserVerificationFailed,KeyInvalidated=KeyInvalidated,KeyNotFound=KeyNotFound,AlreadyExists=AlreadyExists,NotAvailable=NotSupported");
+                "Other=PlatformFailure,Cancelled=Cancelled,AuthenticationFailed=UserVerificationFailed,KeyInvalidated=KeyInvalidated,KeyNotFound=KeyInvalidated,AlreadyExists=AlreadyExists,NotAvailable=NotSupported");
             because.ItsTrue("a signature that isn't DER P-256 is a platform failure", outcome.Malformed == DeviceKeyErrorCategory.PlatformFailure);
             because.ItsTrue("a cancelled caller is cancelled", outcome.Cancelled == DeviceKeyErrorCategory.Cancelled);
             because.ItsTrue("a missing key is not found", outcome.Missing == DeviceKeyErrorCategory.KeyNotFound);
@@ -235,6 +237,136 @@ public class NativeDeviceKeyStoreShould : UnitTestMenuContainer
         .UnlessItFailed();
     }
 
+    [UnitTest]
+    public void ReportAKeyTheOsRemovedAsInvalidatedUntilItIsDeleted()
+    {
+        After.Setup(reg => reg.Set(new FakeNativeKeyPlatform()))
+        .When<FakeNativeKeyPlatform>("makes a key, lets the OS drop it, then uses, lists, deletes and remakes it", (platform, reg) =>
+        {
+            NativeDeviceKeyStore store = Store(platform);
+            DeviceKeyId id = Wait(store.CreateAsync(new DeviceKeyCreateRequest { Scope = "radix", Alias = "phone" })).Value!.Id;
+            string name = NativeKeyAlias.For(id);
+            bool notedOnCreate = platform.Notes.Contains(name);
+            platform.Drop(name);
+            DeviceKeyErrorCategory? sign = Wait(store.SignAsync(id, new byte[] { 1 })).Error?.Category;
+            DeviceKeyErrorCategory? get = Wait(store.GetAsync(id)).Error?.Category;
+            DeviceKeyErrorCategory? never = Wait(store.SignAsync(new DeviceKeyId("radix", "never"), new byte[] { 1 })).Error?.Category;
+            DeviceKeyResult<bool> deleted = Wait(store.DeleteAsync(id));
+            bool noteCleared = !platform.Notes.Contains(name);
+            DeviceKeyErrorCategory? afterDelete = Wait(store.SignAsync(id, new byte[] { 1 })).Error?.Category;
+            bool remade = Wait(store.CreateAsync(new DeviceKeyCreateRequest { Scope = "radix", Alias = "phone" })).Succeeded && platform.Notes.Contains(name);
+
+            platform.InvalidatedOnRead.Add(name);
+            Wait(store.CreateAsync(new DeviceKeyCreateRequest { Scope = "radix", Alias = "other" }));
+            DeviceKeyResult<IReadOnlyList<DeviceKeyInfo>> listed = Wait(store.ListAsync("radix"));
+            DeviceKeyErrorCategory? readInvalidated = Wait(store.GetAsync(id)).Error?.Category;
+            return new InvalidatedOutcome(notedOnCreate, sign, get, never, deleted.Succeeded && !deleted.Value, noteCleared, afterDelete, remade,
+                listed.Succeeded ? string.Join(",", listed.Value!.Select(info => info.Id.Alias)) : "failed", readInvalidated);
+        })
+        .TheTest
+        .ShouldPass<InvalidatedOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("a made key is noted", outcome.NotedOnCreate);
+            because.ItsTrue("signing a removed key says invalidated", outcome.Sign == DeviceKeyErrorCategory.KeyInvalidated);
+            because.ItsTrue("reading it says invalidated", outcome.Get == DeviceKeyErrorCategory.KeyInvalidated);
+            because.ItsTrue("a key never made is still not found", outcome.Never == DeviceKeyErrorCategory.KeyNotFound);
+            because.ItsTrue("delete clears it quietly", outcome.DeletedQuietly && outcome.NoteCleared);
+            because.ItsTrue("after delete it is simply not found", outcome.AfterDelete == DeviceKeyErrorCategory.KeyNotFound);
+            because.ItsTrue("it can be made again, and is noted again", outcome.Remade);
+            because.ItsTrue("a list skips a key the OS disabled rather than failing: " + outcome.Listed, outcome.Listed == "other");
+            because.ItsTrue("reading the disabled key says invalidated", outcome.ReadInvalidated == DeviceKeyErrorCategory.KeyInvalidated);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void NeverReturnASignatureForACancelledRequestOrThrow()
+    {
+        After.Setup(reg => reg.Set(new FakeNativeKeyPlatform()))
+        .When<FakeNativeKeyPlatform>("cancels while the prompt is up, and meets raw platform exceptions", (platform, reg) =>
+        {
+            NativeDeviceKeyStore store = Store(platform);
+            DeviceKeyId id = Wait(store.CreateAsync(new DeviceKeyCreateRequest { Scope = "radix", Alias = "k" })).Value!.Id;
+            using CancellationTokenSource source = new CancellationTokenSource();
+            platform.DuringSign = source.Cancel;
+            DeviceKeyResult<DeviceKeySignature> midPrompt = Wait(store.SignAsync(id, new byte[] { 1 }, null, source.Token));
+            platform.DuringSign = null;
+
+            using CancellationTokenSource cancelled = new CancellationTokenSource();
+            cancelled.Cancel();
+            bool capabilitiesQuiet = Wait(store.GetCapabilitiesAsync(cancelled.Token)).IsSupported;
+            DeviceKeyErrorCategory? createCancelled = Wait(Store(new FakeNativeKeyPlatform { HasHardware = false })
+                .CreateAsync(new DeviceKeyCreateRequest { Scope = "radix" }, cancelled.Token)).Error?.Category;
+
+            List<string> raw = new List<string>();
+            foreach (string call in new[] { "find", "sign", "delete", "names" })
+            {
+                platform.RawFailures[call] = new InvalidOperationException("java says no");
+                DeviceKeyErrorCategory? category = call switch
+                {
+                    "find" => Wait(store.GetAsync(id)).Error?.Category,
+                    "sign" => Wait(store.SignAsync(id, new byte[] { 1 })).Error?.Category,
+                    "delete" => Wait(store.DeleteAsync(id)).Error?.Category,
+                    _ => Wait(store.ListAsync("radix")).Error?.Category
+                };
+                raw.Add(call + "=" + category);
+                platform.RawFailures.Remove(call);
+            }
+            platform.RawFailures["probe"] = new InvalidOperationException("java says no");
+            DeviceKeyCapabilities probe = Wait(store.GetCapabilitiesAsync());
+            DeviceKeyErrorCategory? createRaw = Wait(store.CreateAsync(new DeviceKeyCreateRequest { Scope = "radix" })).Error?.Category;
+            return new CancelOutcome(midPrompt.Error?.Category, midPrompt.Value is null, capabilitiesQuiet, createCancelled, string.Join(",", raw), probe.IsSupported, createRaw);
+        })
+        .TheTest
+        .ShouldPass<CancelOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("a signature finished after the caller cancelled is not returned", outcome.MidPrompt == DeviceKeyErrorCategory.Cancelled && outcome.NoSignature);
+            because.ItsTrue("capabilities answer a cancelled token without throwing", outcome.CapabilitiesQuiet);
+            because.ItsTrue("a cancelled create says cancelled even on a device with no hardware", outcome.CreateCancelled == DeviceKeyErrorCategory.Cancelled);
+            because.ItsTrue("raw exceptions become platform failures: " + outcome.Raw, outcome.Raw == "find=PlatformFailure,sign=PlatformFailure,delete=PlatformFailure,names=PlatformFailure");
+            because.ItsTrue("a probe that throws is unsupported, and create fails as a result", !outcome.ProbeSupported && outcome.CreateRaw == DeviceKeyErrorCategory.PlatformFailure);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void MakeOneKeyPerAliasAndLeaveNothingBehindAFailedCreate()
+    {
+        After.Setup(reg => reg.Set(new FakeNativeKeyPlatform { GenerateDelayMilliseconds = 100 }))
+        .When<FakeNativeKeyPlatform>("races two creates of one alias, fails a read-back, and asks for presence", (platform, reg) =>
+        {
+            DeviceKeyCreateRequest request = new DeviceKeyCreateRequest { Scope = "radix", Alias = "race" };
+            Task<DeviceKeyResult<DeviceKeyInfo>> first = Task.Run(() => Store(platform).CreateAsync(request));
+            Task<DeviceKeyResult<DeviceKeyInfo>> second = Task.Run(() => Store(platform).CreateAsync(request));
+            DeviceKeyResult<DeviceKeyInfo>[] both = Task.WhenAll(first, second).GetAwaiter().GetResult();
+            int successes = both.Count(result => result.Succeeded);
+            DeviceKeyErrorCategory? loser = both.FirstOrDefault(result => !result.Succeeded)?.Error?.Category;
+            string? winner = both.FirstOrDefault(result => result.Succeeded)?.Value?.Fingerprint;
+            bool winnerLive = winner == Wait(Store(platform).GetAsync(new DeviceKeyId("radix", "race"))).Value?.Fingerprint;
+
+            FakeNativeKeyPlatform broken = new FakeNativeKeyPlatform { FailAfterGenerate = new NativeKeyException(NativeKeyFailure.Other, "read-back failed") };
+            DeviceKeyErrorCategory? failed = Wait(Store(broken).CreateAsync(new DeviceKeyCreateRequest { Scope = "radix", Alias = "half" })).Error?.Category;
+            string halfName = NativeKeyAlias.For(new DeviceKeyId("radix", "half"));
+            bool leftBehind = broken.Find(halfName) is not null || broken.Notes.Contains(halfName);
+
+            DeviceKeyErrorCategory? presence = Wait(Store(new FakeNativeKeyPlatform()).CreateAsync(new DeviceKeyCreateRequest { Scope = "radix", Access = DeviceKeyAccess.UserPresence })).Error?.Category;
+            return new RaceOutcome(successes, loser, winnerLive, failed, leftBehind, presence);
+        })
+        .TheTest
+        .ShouldPass<RaceOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("two creates of one alias give one key and one AlreadyExists", outcome.Successes == 1 && outcome.Loser == DeviceKeyErrorCategory.AlreadyExists);
+            because.ItsTrue("the winner holds the live key", outcome.WinnerLive);
+            because.ItsTrue("a create that failed after making the key fails", outcome.Failed == DeviceKeyErrorCategory.PlatformFailure);
+            because.ItsTrue("and leaves no key or note behind", !outcome.LeftBehind);
+            because.ItsTrue("presence is refused, as the contract says of the mobile stores", outcome.Presence == DeviceKeyErrorCategory.NotSupported);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
     private static NativeDeviceKeyStore Store(FakeNativeKeyPlatform platform)
     {
         return new NativeDeviceKeyStore(platform, new ManualClock(Now));
@@ -260,7 +392,7 @@ public class NativeDeviceKeyStoreShould : UnitTestMenuContainer
     private sealed record LifecycleOutcome(bool Supported, DeviceKeyProtection BestProtection, bool Created, bool AliasValid, DeviceKeyProtection Protection, DeviceKeyAccess Access, DateTimeOffset CreatedUtc,
         bool FingerprintCanonical, bool NoAttestation, bool Verifies, string Algorithm, string? Prompt, bool ReadSame, int Listed, bool FirstDelete, bool SecondDeleteQuiet, DeviceKeyErrorCategory? AfterDelete, bool BoundToSet);
 
-    private sealed record AppleOutcome(bool CanonicalFromPoint, DeviceKeyProtection Protection, string Alias, DeviceKeyErrorCategory? AttestedCategory);
+    private sealed record AppleOutcome(bool CanonicalFromPoint, DeviceKeyProtection Protection, string Alias, bool ChallengeIgnored);
 
     private sealed record FallbackOutcome(DeviceKeyProtection? FellBackTo, string Attempts, DeviceKeyErrorCategory? Required, string RequiredAttempts, DeviceKeyErrorCategory? Missing, int MissingGenerated,
         DeviceKeyErrorCategory? Weak, bool WeakKept, DeviceKeyErrorCategory? Broke, int BrokeGenerated);
@@ -269,6 +401,14 @@ public class NativeDeviceKeyStoreShould : UnitTestMenuContainer
 
     private sealed record FailureOutcome(string Categories, DeviceKeyErrorCategory? Malformed, DeviceKeyErrorCategory? Cancelled, DeviceKeyErrorCategory? Missing, DeviceKeyErrorCategory? Empty,
         bool DeleteGoneQuiet, bool ProbeSupported, string? ProbeReason);
+
+    private sealed record InvalidatedOutcome(bool NotedOnCreate, DeviceKeyErrorCategory? Sign, DeviceKeyErrorCategory? Get, DeviceKeyErrorCategory? Never, bool DeletedQuietly, bool NoteCleared,
+        DeviceKeyErrorCategory? AfterDelete, bool Remade, string Listed, DeviceKeyErrorCategory? ReadInvalidated);
+
+    private sealed record CancelOutcome(DeviceKeyErrorCategory? MidPrompt, bool NoSignature, bool CapabilitiesQuiet, DeviceKeyErrorCategory? CreateCancelled, string Raw, bool ProbeSupported,
+        DeviceKeyErrorCategory? CreateRaw);
+
+    private sealed record RaceOutcome(int Successes, DeviceKeyErrorCategory? Loser, bool WinnerLive, DeviceKeyErrorCategory? Failed, bool LeftBehind, DeviceKeyErrorCategory? Presence);
 
     private sealed record ListOutcome(string Aliases, DeviceKeyErrorCategory? BadScope, DeviceKeyErrorCategory? UnsupportedAccess, DeviceKeyErrorCategory? NoHardware, string Unfiltered, bool PrefixSeparates);
 }

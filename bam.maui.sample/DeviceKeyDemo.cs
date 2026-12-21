@@ -107,6 +107,9 @@ public sealed class DeviceKeyDemo
         {
             if (signed.Error?.Category is DeviceKeyErrorCategory.KeyInvalidated or DeviceKeyErrorCategory.KeyNotFound)
             {
+                // An invalidated key can still hold the alias (Android keeps a key a new fingerprint disabled), so it is
+                // deleted here; otherwise "Make a new one" would meet AlreadyExists.
+                await _store.DeleteAsync(Id);
                 Key = null;
             }
             Status = Failed("sign", signed.Error);

@@ -54,22 +54,24 @@ public class DeviceKeyPlanningShould : UnitTestMenuContainer
         .When<IReadOnlyList<DeviceKeyAccess>>("maps every access policy to the platform's terms", (supported, reg) =>
         {
             List<string> described = new List<string>();
-            foreach (DeviceKeyAccess access in Enum.GetValues<DeviceKeyAccess>())
+            foreach (DeviceKeyAccess access in supported)
             {
                 NativeAccessPolicy policy = NativeAccessPolicy.For(access);
                 described.Add($"{access}:{Flag(policy.RequiresUserAuthentication)}{Flag(policy.AllowsBiometry)}{Flag(policy.AllowsDevicePasscode)}{Flag(policy.BoundToBiometricSet)}");
             }
-            bool unknownThrows = Throws<ArgumentOutOfRangeException>(() => NativeAccessPolicy.For((DeviceKeyAccess)99));
-            return new AccessOutcome(string.Join(" ", described), supported.Count == Enum.GetValues<DeviceKeyAccess>().Length, unknownThrows);
+            bool unknownThrows = Throws<ArgumentOutOfRangeException>(() => NativeAccessPolicy.For((DeviceKeyAccess)99))
+                && Throws<ArgumentOutOfRangeException>(() => NativeAccessPolicy.For(DeviceKeyAccess.UserPresence));
+            bool allButPresence = Enum.GetValues<DeviceKeyAccess>().All(access => supported.Contains(access) == (access != DeviceKeyAccess.UserPresence));
+            return new AccessOutcome(string.Join(" ", described), allButPresence, unknownThrows);
         })
         .TheTest
         .ShouldPass<AccessOutcome>((because, outcome) =>
         {
             // user authentication, biometry, passcode, bound to the biometric set
             because.ItsTrue("each policy asks for what it names: " + outcome.Described, outcome.Described ==
-                "None:0000 UserPresence:1110 Biometry:1100 BiometryOrDevicePasscode:1110 BiometryCurrentSet:1101 DevicePasscode:1010");
-            because.ItsTrue("both native stores enforce every policy", outcome.AllSupported);
-            because.ItsTrue("an unknown policy is refused, never mapped to none", outcome.UnknownThrows);
+                "None:0000 Biometry:1100 BiometryOrDevicePasscode:1110 BiometryCurrentSet:1101 DevicePasscode:1010");
+            because.ItsTrue("both native stores enforce every policy but presence, which the contract has them refuse", outcome.AllSupported);
+            because.ItsTrue("presence and an unknown policy are refused, never mapped to none", outcome.UnknownThrows);
         })
         .SoBeHappy()
         .UnlessItFailed();

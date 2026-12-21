@@ -16,9 +16,11 @@ DeviceKeyResult<DeviceKeySignature> signed = await store.SignAsync(created.Value
 
 - Keys are P-256; signatures are DER ECDSA over SHA-256, checked before they are returned.
 - `DeviceKeyInfo.Fingerprint` and `PublicKeySpki` come from `CanonicalSpki`, so the same key gives the same fingerprint on every platform.
-- A key the OS removed (a new fingerprint for `BiometryCurrentSet`, the lock screen turned off) signs as `KeyInvalidated`: make a new one.
-- Android: per-use authentication needs Android 11; StrongBox needs Android 9 and the hardware. Attestation (`android-key`) when the request carries a challenge.
-- Apple: the Secure Enclave doesn't attest, and the simulator has no Secure Enclave (`IsSupported` is false there).
+- A key the OS removed or disabled (a new fingerprint for `BiometryCurrentSet`, the lock screen turned off) signs and reads as `KeyInvalidated`: delete it and make a new one. The store keeps a small non-secret note that it made each key, so it can tell a removed key from one that never existed.
+- `UserPresence` is refused with `NotSupported`: neither platform has a presence-only check for a key. Ask for `BiometryOrDevicePasscode` for a prompt on every platform.
+- Android: the store needs Android 6; per-use authentication needs Android 11; StrongBox needs Android 9 and the hardware. Attestation (`android-key`) when the request carries a challenge. The library declares `USE_BIOMETRIC` itself.
+- Apple: the Secure Enclave doesn't attest, so a challenge is ignored and `Attestation` is null, as the contract says. The simulator has no Secure Enclave (`IsSupported` is false there). An iOS app must set `NSFaceIDUsageDescription` in `Info.plist` for Face ID to be offered.
+- Create a key off the UI thread: generation can take a second or more on StrongBox. Signing can be called from any thread; it shows the system prompt where the key needs one, and cancelling the token dismisses it.
 - There is no export path, by design.
 
 The platform calls sit behind `INativeKeyPlatform`; every rule lives in `NativeDeviceKeyStore` and is tested over a fake (`NativeDeviceKeyStoreShould`).

@@ -16,13 +16,12 @@ internal sealed record NativeAccessPolicy(DeviceKeyAccess Access, bool RequiresU
 {
     /// <summary>The policies both native stores enforce.</summary>
     /// <remarks>
-    /// <see cref="DeviceKeyAccess.UserPresence"/> is enforced as biometry or passcode: neither platform has a
-    /// presence-only check for a key, and asking for verification is at least as strong as asking for presence.
+    /// Not <see cref="DeviceKeyAccess.UserPresence"/>: neither platform has a presence-only check for a key, and the
+    /// contract says the mobile stores refuse it with <see cref="DeviceKeyErrorCategory.NotSupported"/>.
     /// </remarks>
     internal static IReadOnlyList<DeviceKeyAccess> Supported { get; } = Array.AsReadOnly(new[]
     {
         DeviceKeyAccess.None,
-        DeviceKeyAccess.UserPresence,
         DeviceKeyAccess.Biometry,
         DeviceKeyAccess.BiometryOrDevicePasscode,
         DeviceKeyAccess.BiometryCurrentSet,
@@ -32,13 +31,12 @@ internal sealed record NativeAccessPolicy(DeviceKeyAccess Access, bool RequiresU
     /// <summary>The platform terms for a policy.</summary>
     /// <param name="access">The policy.</param>
     /// <returns>Its terms.</returns>
-    /// <exception cref="ArgumentOutOfRangeException">The policy isn't one this library knows.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The policy isn't one the native stores enforce.</exception>
     internal static NativeAccessPolicy For(DeviceKeyAccess access)
     {
         return access switch
         {
             DeviceKeyAccess.None => new NativeAccessPolicy(access, false, false, false, false),
-            DeviceKeyAccess.UserPresence => new NativeAccessPolicy(access, true, true, true, false),
             DeviceKeyAccess.Biometry => new NativeAccessPolicy(access, true, true, false, false),
             DeviceKeyAccess.BiometryOrDevicePasscode => new NativeAccessPolicy(access, true, true, true, false),
             DeviceKeyAccess.BiometryCurrentSet => new NativeAccessPolicy(access, true, true, false, true),

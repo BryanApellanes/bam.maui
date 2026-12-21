@@ -42,6 +42,20 @@ internal interface INativeKeyPlatform
 
     /// <summary>Removes the key under <paramref name="name"/>; true when there was one.</summary>
     bool Delete(string name);
+
+    /// <summary>
+    /// Notes that this store made a key under <paramref name="name"/>.  The note holds nothing secret, and it must
+    /// outlive the key when the OS removes it (a lock screen turned off deletes Apple's passcode-bound items and
+    /// Android 14's auth-bound keys), so a key that is gone while its note stays is reported as invalidated rather than
+    /// never made.
+    /// </summary>
+    void Remember(string name);
+
+    /// <summary>Whether this store made a key under <paramref name="name"/> that <see cref="Forget"/> hasn't cleared.</summary>
+    bool Remembers(string name);
+
+    /// <summary>Clears the note for <paramref name="name"/>; done on delete.</summary>
+    void Forget(string name);
 }
 
 /// <summary>What a device's key hardware can do.</summary>

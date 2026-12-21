@@ -10,11 +10,13 @@ namespace Bam.Maui.DeviceKeys;
 /// The Apple Secure Enclave under <see cref="NativeDeviceKeyStore"/> (iOS and Mac Catalyst): P-256 keys made with
 /// <c>kSecAttrTokenIDSecureEnclave</c>, access through <c>SecAccessControl</c> flags, signatures through
 /// <c>ecdsaSignatureMessageX962SHA256</c> (DER).  The Secure Enclave doesn't attest keys.  The access policy and creation
-/// time ride in the key item's label, since the keychain keeps neither in a form it can read back.
+/// time ride in the key item's label, since the keychain keeps neither in a form it can read back.  The note that a key
+/// was made is a separate generic-password item that stays when the passcode is turned off (which deletes the key).
 /// </summary>
 internal sealed class SecureEnclavePlatform : INativeKeyPlatform
 {
     private const string LabelPrefix = "bam.devicekey;";
+    private const string NoteService = "bam.devicekeys.made";
 
     public NativeKeyPlatformCapabilities Probe()
     {
@@ -33,7 +35,9 @@ internal sealed class SecureEnclavePlatform : INativeKeyPlatform
         {
             throw new NativeKeyException(NativeKeyFailure.NotAvailable, "The Secure Enclave doesn't attest keys.");
         }
-        SecAccessControl access = new SecAccessControl(SecAccessible.WhenPasscodeSetThisDeviceOnly, Flags(policy));
+        // A key nobody has to unlock mustn't need a passcode to exist; a gated key goes when the passcode does.
+        SecAccessible accessible = policy.RequiresUserAuthentication ? SecAccessible.WhenPasscodeSetThisDeviceOnly : SecAccessible.WhenUnlockedThisDeviceOnly;
+        SecAccessControl access = new SecAccessControl(accessible, Flags(policy));
         SecKeyGenerationParameters parameters = new SecKeyGenerationParameters
         {
             KeyType = SecKeyType.ECSecPrimeRandom,
@@ -82,8 +86,10 @@ internal sealed class SecureEnclavePlatform : INativeKeyPlatform
             .ToList();
     }
 
-    public Task<byte[]> SignAsync(string name, byte[] data, string? promptReason, CancellationToken cancellationToken)
+    public async Task<byte[]> SignAsync(string name, byte[] data, string? promptReason, CancellationToken cancellationToken)
     {
+        // Async so the context and the registration live until the prompt is done: cancelling invalidates the context,
+        // which dismisses a prompt that is up.
         using LAContext context = new LAContext();
         if (!string.IsNullOrWhiteSpace(promptReason))
         {
@@ -93,7 +99,7 @@ internal sealed class SecureEnclavePlatform : INativeKeyPlatform
         SecKey key = SecKeyChain.QueryAsConcreteType(Query(name, context), out SecStatusCode status) as SecKey
             ?? throw new NativeKeyException(status == SecStatusCode.ItemNotFound ? NativeKeyFailure.KeyNotFound : NativeKeyErrors.FromOSStatus((int)status), "No key under that name: " + status);
         // The system prompt runs inside CreateSignature, on this thread; keep it off the UI thread.
-        return Task.Run(() =>
+        return await Task.Run(() =>
         {
             using NSData message = NSData.FromArray(data);
             using NSData? signature = key.CreateSignature(SecKeyAlgorithm.EcdsaSignatureMessageX962Sha256, message, out NSError? error);
@@ -102,7 +108,7 @@ internal sealed class SecureEnclavePlatform : INativeKeyPlatform
                 throw new NativeKeyException(cancellationToken.IsCancellationRequested ? NativeKeyFailure.Cancelled : FailureOf(error), "The Secure Enclave couldn't sign: " + error?.Code);
             }
             return signature.ToArray();
-        }, CancellationToken.None);
+        }, CancellationToken.None).ConfigureAwait(false);
     }
 
     public bool Delete(string name)
@@ -114,6 +120,46 @@ internal sealed class SecureEnclavePlatform : INativeKeyPlatform
         }
         Check(status);
         return true;
+    }
+
+    public void Remember(string name)
+    {
+        SecStatusCode status = SecKeyChain.Add(Note(name));
+        if (status != SecStatusCode.DuplicateItem)
+        {
+            Check(status);
+        }
+    }
+
+    public bool Remembers(string name)
+    {
+        SecKeyChain.QueryAsRecord(Note(name), out SecStatusCode status);
+        if (status == SecStatusCode.ItemNotFound)
+        {
+            return false;
+        }
+        Check(status);
+        return true;
+    }
+
+    public void Forget(string name)
+    {
+        SecStatusCode status = SecKeyChain.Remove(Note(name));
+        if (status != SecStatusCode.ItemNotFound)
+        {
+            Check(status);
+        }
+    }
+
+    // Nothing secret: only that a key was made under this name.  Not tied to the passcode, so it outlives the key.
+    private static SecRecord Note(string name)
+    {
+        return new SecRecord(SecKind.GenericPassword)
+        {
+            Service = NoteService,
+            Account = name,
+            Accessible = SecAccessible.AfterFirstUnlockThisDeviceOnly
+        };
     }
 
     private static SecRecord Query(string name, LAContext? context)

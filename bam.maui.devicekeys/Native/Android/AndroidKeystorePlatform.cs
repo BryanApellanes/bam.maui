@@ -2,6 +2,7 @@ using Android.Content;
 using Android.Content.PM;
 using Android.Hardware.Biometrics;
 using Android.OS;
+using Android.Runtime;
 using Android.Security.Keystore;
 using Bam.Encryption.DeviceKeys;
 using Java.Security;
@@ -9,13 +10,16 @@ using Java.Security.Spec;
 using Java.Util.Concurrent;
 using Signature = Java.Security.Signature;
 
+// BiometricPrompt needs it; declared here so an app that takes only this library still gets it (bam.maui#47 review).
+[assembly: Android.App.UsesPermission(Android.Manifest.Permission.UseBiometric)]
+
 namespace Bam.Maui.DeviceKeys;
 
 /// <summary>
 /// The Android Keystore under <see cref="NativeDeviceKeyStore"/>: P-256 keys in StrongBox or the TEE, user
 /// authentication through <c>setUserAuthenticationParameters</c> (Android 11+) and BiometricPrompt, key attestation
-/// through <c>setAttestationChallenge</c>.  The access policy is recorded in the app's private preferences, because the
-/// Keystore can't tell "biometry or passcode" from "user presence" afterwards.
+/// through <c>setAttestationChallenge</c>.  The access policy is read back from the key's <c>KeyInfo</c>.  Every Java
+/// exception is translated into a <see cref="NativeKeyException"/> here, so none reaches the app.
 /// Hardware-backed keys with a purpose and digest need Android 6 (API 23); <see cref="NativeDeviceKeyStore.ForThisDevice"/>
 /// gives no store below that.
 /// </summary>
@@ -24,21 +28,30 @@ internal sealed class AndroidKeystorePlatform : INativeKeyPlatform
 {
     private const string Provider = "AndroidKeyStore";
     private const string Preferences = "bam.devicekeys";
+    private const string MadeNote = "made:";
+    private const string StrongBoxNote = "strongbox:";
+
+    // KeyProperties.AUTH_DEVICE_CREDENTIAL and AUTH_BIOMETRIC_STRONG.
+    private const int AuthDeviceCredential = 1;
+    private const int AuthBiometricStrong = 2;
 
     private static readonly IReadOnlyList<DeviceKeyAccess> NoneOnly = Array.AsReadOnly(new[] { DeviceKeyAccess.None });
 
     public NativeKeyPlatformCapabilities Probe()
     {
-        bool strongBox = OperatingSystem.IsAndroidVersionAtLeast(28)
-            && Android.App.Application.Context.PackageManager?.HasSystemFeature(PackageManager.FeatureStrongboxKeystore) == true;
-        // Per-use authentication with a chosen authenticator needs Android 11's setUserAuthenticationParameters.
-        IReadOnlyList<DeviceKeyAccess> access = OperatingSystem.IsAndroidVersionAtLeast(30) ? NativeAccessPolicy.Supported : NoneOnly;
-        return new NativeKeyPlatformCapabilities(true, strongBox, OperatingSystem.IsAndroidVersionAtLeast(24), access);
+        return Guard(() =>
+        {
+            bool strongBox = OperatingSystem.IsAndroidVersionAtLeast(28)
+                && Android.App.Application.Context.PackageManager?.HasSystemFeature(PackageManager.FeatureStrongboxKeystore) == true;
+            // Per-use authentication with a chosen authenticator needs Android 11's setUserAuthenticationParameters.
+            IReadOnlyList<DeviceKeyAccess> access = OperatingSystem.IsAndroidVersionAtLeast(30) ? NativeAccessPolicy.Supported : NoneOnly;
+            return new NativeKeyPlatformCapabilities(true, strongBox, OperatingSystem.IsAndroidVersionAtLeast(24), access);
+        });
     }
 
     public NativeKeyMaterial Generate(string name, NativeAccessPolicy policy, bool strongBox, byte[]? attestationChallenge, DateTimeOffset createdUtc)
     {
-        try
+        return Guard(() =>
         {
             KeyGenParameterSpec.Builder builder = new KeyGenParameterSpec.Builder(name, KeyStorePurpose.Sign)
                 .SetAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1"))!
@@ -71,69 +84,86 @@ internal sealed class AndroidKeystorePlatform : INativeKeyPlatform
                 }
                 builder.SetAttestationChallenge(attestationChallenge);
             }
-            KeyPairGenerator generator = KeyPairGenerator.GetInstance(KeyProperties.KeyAlgorithmEc, Provider)!;
-            generator.Initialize(builder.Build());
-            generator.GenerateKeyPair();
-            Remember(name, policy.Access);
+            try
+            {
+                KeyPairGenerator generator = KeyPairGenerator.GetInstance(KeyProperties.KeyAlgorithmEc, Provider)!;
+                generator.Initialize(builder.Build());
+                generator.GenerateKeyPair();
+            }
+            catch (Java.Lang.Exception ex) when (OperatingSystem.IsAndroidVersionAtLeast(28) && ex is StrongBoxUnavailableException)
+            {
+                throw new NativeKeyException(NativeKeyFailure.NotAvailable, "StrongBox is unavailable.", ex);
+            }
+            catch (InvalidAlgorithmParameterException ex)
+            {
+                // What the Keystore throws for an authenticated key on a device with no secure lock screen or no
+                // enrolled biometric: this device can't hold that key now.
+                throw new NativeKeyException(NativeKeyFailure.NotAvailable, "The Keystore can't make that key here: " + ex.Message, ex);
+            }
+            // Android 9-11 can only say "secure hardware"; a generation that asked for StrongBox and succeeded is the
+            // evidence that the key is in StrongBox (Android throws StrongBoxUnavailableException otherwise).
+            Note(StrongBoxNote + name, strongBox);
             NativeKeyMaterial material = Find(name) ?? throw new NativeKeyException(NativeKeyFailure.Other, "The new key can't be read back.");
             return material with { AttestationCertificates = attestationChallenge is null ? null : Chain(name) };
-        }
-        catch (StrongBoxUnavailableException ex)
-        {
-            throw new NativeKeyException(NativeKeyFailure.NotAvailable, "StrongBox is unavailable.", ex);
-        }
-        catch (Java.Lang.Exception ex) when (ex is ProviderException or InvalidAlgorithmParameterException or Java.Lang.IllegalStateException)
-        {
-            // An authenticated key on a device with no lock screen fails here.
-            Forget(name);
-            throw new NativeKeyException(NativeKeyFailure.NotAvailable, "The Keystore refused the key: " + ex.GetType().Name, ex);
-        }
+        });
     }
 
     public NativeKeyMaterial? Find(string name)
     {
-        KeyStore store = Open();
-        if (!store.ContainsAlias(name))
+        return Guard(() =>
         {
-            return null;
-        }
-        byte[] spki = store.GetCertificate(name)?.PublicKey?.GetEncoded()
-            ?? throw new NativeKeyException(NativeKeyFailure.Other, "The key has no public half.");
-        DateTimeOffset created = store.GetCreationDate(name) is { } date ? DateTimeOffset.FromUnixTimeMilliseconds(date.Time) : DateTimeOffset.MinValue;
-        return new NativeKeyMaterial(spki, NativePublicKeyFormat.Spki, ProtectionOf(store, name), Recalled(name), created);
+            KeyStore store = Open();
+            if (!store.ContainsAlias(name))
+            {
+                return null;
+            }
+            byte[] spki = store.GetCertificate(name)?.PublicKey?.GetEncoded()
+                ?? throw new NativeKeyException(NativeKeyFailure.Other, "The key has no public half.");
+            DateTimeOffset created = store.GetCreationDate(name) is { } date ? DateTimeOffset.FromUnixTimeMilliseconds(date.Time) : DateTimeOffset.MinValue;
+            KeyInfo? info = InfoOf(PrivateKey(store, name));
+            return new NativeKeyMaterial(spki, NativePublicKeyFormat.Spki, ProtectionOf(info, name), AccessOf(info), created);
+        });
     }
 
     public IReadOnlyList<string> Names(string prefix)
     {
-        List<string> names = new List<string>();
-        Java.Util.IEnumeration? aliases = Open().Aliases();
-        while (aliases is not null && aliases.HasMoreElements)
+        return Guard<IReadOnlyList<string>>(() =>
         {
-            if (aliases.NextElement()?.ToString() is { } alias && alias.StartsWith(prefix, StringComparison.Ordinal))
+            List<string> names = new List<string>();
+            Java.Util.IEnumeration? aliases = Open().Aliases();
+            while (aliases is not null && aliases.HasMoreElements)
             {
-                names.Add(alias);
+                if (aliases.NextElement()?.ToString() is { } alias && alias.StartsWith(prefix, StringComparison.Ordinal))
+                {
+                    names.Add(alias);
+                }
             }
-        }
-        return names;
+            return names;
+        });
     }
 
     public async Task<byte[]> SignAsync(string name, byte[] data, string? promptReason, CancellationToken cancellationToken)
     {
-        KeyStore store = Open();
-        if (!store.ContainsAlias(name) || store.GetKey(name, null) is not IPrivateKey key)
+        (Signature signature, DeviceKeyAccess access) = Guard(() =>
         {
-            throw new NativeKeyException(NativeKeyFailure.KeyNotFound, "No key under that name.");
-        }
-        Signature signature = Signature.GetInstance("SHA256withECDSA")!;
-        try
-        {
-            signature.InitSign(key);
-        }
-        catch (KeyPermanentlyInvalidatedException ex)
-        {
-            throw new NativeKeyException(NativeKeyFailure.KeyInvalidated, "The OS invalidated the key (a new biometric enrolment, or the lock screen removed).", ex);
-        }
-        DeviceKeyAccess access = Recalled(name);
+            KeyStore store = Open();
+            if (!store.ContainsAlias(name))
+            {
+                throw new NativeKeyException(NativeKeyFailure.KeyNotFound, "No key under that name.");
+            }
+            IPrivateKey key = PrivateKey(store, name) ?? throw new NativeKeyException(NativeKeyFailure.KeyNotFound, "No private key under that name.");
+            DeviceKeyAccess keyAccess = AccessOf(InfoOf(key));
+            Signature prepared = Signature.GetInstance("SHA256withECDSA")!;
+            try
+            {
+                prepared.InitSign(key);
+            }
+            catch (KeyPermanentlyInvalidatedException ex)
+            {
+                throw new NativeKeyException(NativeKeyFailure.KeyInvalidated, "The OS invalidated the key (a new biometric enrolment, or the lock screen removed).", ex);
+            }
+            return (prepared, keyAccess);
+        });
         if (access != DeviceKeyAccess.None)
         {
             if (!OperatingSystem.IsAndroidVersionAtLeast(30))
@@ -142,31 +172,88 @@ internal sealed class AndroidKeystorePlatform : INativeKeyPlatform
             }
             signature = await AuthenticateAsync(signature, NativeAccessPolicy.For(access), promptReason, cancellationToken).ConfigureAwait(false);
         }
+        return Guard(() =>
+        {
+            try
+            {
+                signature.Update(data);
+                return signature.Sign() ?? throw new NativeKeyException(NativeKeyFailure.Other, "The Keystore returned no signature.");
+            }
+            catch (KeyPermanentlyInvalidatedException ex)
+            {
+                throw new NativeKeyException(NativeKeyFailure.KeyInvalidated, "The OS invalidated the key.", ex);
+            }
+        });
+    }
+
+    public bool Delete(string name)
+    {
+        return Guard(() =>
+        {
+            KeyStore store = Open();
+            bool held = store.ContainsAlias(name);
+            if (held)
+            {
+                store.DeleteEntry(name);
+            }
+            Note(StrongBoxNote + name, false);
+            return held;
+        });
+    }
+
+    public void Remember(string name)
+    {
+        Guard(() => Note(MadeNote + name, true));
+    }
+
+    public bool Remembers(string name)
+    {
+        return Guard(() => Prefs().GetBoolean(MadeNote + name, false));
+    }
+
+    public void Forget(string name)
+    {
+        Guard(() => Note(MadeNote + name, false));
+    }
+
+    // Every Java exception leaves this class as a NativeKeyException.
+    private static T Guard<T>(Func<T> call)
+    {
         try
         {
-            signature.Update(data);
-            return signature.Sign() ?? throw new NativeKeyException(NativeKeyFailure.Other, "The Keystore returned no signature.");
+            return call();
+        }
+        catch (NativeKeyException)
+        {
+            throw;
+        }
+        catch (UnrecoverableKeyException ex)
+        {
+            // Android 11+ reports a key the OS invalidated this way from KeyStore.getKey.
+            NativeKeyFailure failure = ex.Cause is KeyPermanentlyInvalidatedException ? NativeKeyFailure.KeyInvalidated : NativeKeyFailure.Other;
+            throw new NativeKeyException(failure, "The Keystore can't load the key: " + ex.Message, ex);
         }
         catch (KeyPermanentlyInvalidatedException ex)
         {
             throw new NativeKeyException(NativeKeyFailure.KeyInvalidated, "The OS invalidated the key.", ex);
         }
-        catch (SignatureException ex)
+        catch (Java.Lang.SecurityException ex)
         {
-            throw new NativeKeyException(NativeKeyFailure.Other, "The Keystore couldn't sign.", ex);
+            throw new NativeKeyException(NativeKeyFailure.NotAvailable, "The app lacks a permission the Keystore needs: " + ex.Message, ex);
+        }
+        catch (Java.Lang.Exception ex)
+        {
+            throw new NativeKeyException(NativeKeyFailure.Other, "The Keystore failed: " + ex.GetType().Name, ex);
         }
     }
 
-    public bool Delete(string name)
+    private static void Guard(Action call)
     {
-        KeyStore store = Open();
-        bool held = store.ContainsAlias(name);
-        if (held)
+        Guard(() =>
         {
-            store.DeleteEntry(name);
-        }
-        Forget(name);
-        return held;
+            call();
+            return true;
+        });
     }
 
     private static KeyStore Open()
@@ -176,69 +263,29 @@ internal sealed class AndroidKeystorePlatform : INativeKeyPlatform
         return store;
     }
 
-    [System.Runtime.Versioning.SupportedOSPlatform("android30.0")]
-    private static int AuthTypes(NativeAccessPolicy policy)
+    // KeyStore.getKey hands back a generic Java object: cast it on the Java side (as MAUI's SecureStorage does).
+    private static IPrivateKey? PrivateKey(KeyStore store, string name)
     {
-        int types = 0;
-        if (policy.AllowsBiometry)
-        {
-            types |= (int)KeyPropertiesAuthType.BiometricStrong;
-        }
-        if (policy.AllowsDevicePasscode)
-        {
-            types |= (int)KeyPropertiesAuthType.DeviceCredential;
-        }
-        return types;
+        IKey? key = store.GetKey(name, null);
+        return key?.JavaCast<IPrivateKey>();
     }
 
-    [System.Runtime.Versioning.SupportedOSPlatform("android30.0")]
-    private static async Task<Signature> AuthenticateAsync(Signature signature, NativeAccessPolicy policy, string? promptReason, CancellationToken cancellationToken)
+    private static KeyInfo? InfoOf(IPrivateKey? key)
     {
-        Android.App.Activity activity = Microsoft.Maui.ApplicationModel.Platform.CurrentActivity
-            ?? throw new NativeKeyException(NativeKeyFailure.NotAvailable, "No activity to show the prompt in.");
-        IExecutor executor = activity.MainExecutor!;
-        int authenticators = 0;
-        if (policy.AllowsBiometry)
+        if (key is null)
         {
-            authenticators |= (int)BiometricManagerAuthenticators.BiometricStrong;
+            return null;
         }
-        if (policy.AllowsDevicePasscode)
-        {
-            authenticators |= (int)BiometricManagerAuthenticators.DeviceCredential;
-        }
-        BiometricPrompt.Builder builder = new BiometricPrompt.Builder(activity)
-            .SetTitle(string.IsNullOrWhiteSpace(promptReason) ? "Confirm it's you" : promptReason)
-            .SetAllowedAuthenticators(authenticators);
-        TaskCompletionSource<Signature> done = new TaskCompletionSource<Signature>(TaskCreationOptions.RunContinuationsAsynchronously);
-        if (!policy.AllowsDevicePasscode)
-        {
-            // A prompt without the device credential must offer its own way out.
-            builder.SetNegativeButton("Cancel", executor, new CancelListener(done));
-        }
-        using CancellationSignal signal = new CancellationSignal();
-        using CancellationTokenRegistration registration = cancellationToken.Register(() =>
-        {
-            signal.Cancel();
-            done.TrySetException(new NativeKeyException(NativeKeyFailure.Cancelled, "The caller cancelled the prompt."));
-        });
-        builder.Build().Authenticate(new BiometricPrompt.CryptoObject(signature), signal, executor, new Callback(done));
-        return await done.Task.ConfigureAwait(false);
+        KeyFactory factory = KeyFactory.GetInstance(key.Algorithm, Provider)!;
+        return factory.GetKeySpec(key, Java.Lang.Class.FromType(typeof(KeyInfo)))?.JavaCast<KeyInfo>();
     }
 
-    private static IReadOnlyList<byte[]> Chain(string name)
+    private static DeviceKeyProtection ProtectionOf(KeyInfo? info, string name)
     {
-        Java.Security.Cert.Certificate[] chain = Open().GetCertificateChain(name) ?? Array.Empty<Java.Security.Cert.Certificate>();
-        return chain.Select(certificate => certificate.GetEncoded() ?? Array.Empty<byte>()).ToList();
-    }
-
-    private static DeviceKeyProtection ProtectionOf(KeyStore store, string name)
-    {
-        if (store.GetKey(name, null) is not IPrivateKey key)
+        if (info is null)
         {
             return DeviceKeyProtection.Software;
         }
-        KeyFactory factory = KeyFactory.GetInstance(key.Algorithm, Provider)!;
-        KeyInfo info = (KeyInfo)factory.GetKeySpec(key, Java.Lang.Class.FromType(typeof(KeyInfo)))!;
         if (OperatingSystem.IsAndroidVersionAtLeast(31))
         {
             return info.SecurityLevel switch
@@ -250,8 +297,96 @@ internal sealed class AndroidKeystorePlatform : INativeKeyPlatform
             };
         }
 #pragma warning disable CA1422 // IsInsideSecureHardware is the only answer before Android 12.
-        return info.IsInsideSecureHardware ? DeviceKeyProtection.Hardware : DeviceKeyProtection.Software;
+        if (!info.IsInsideSecureHardware)
+        {
+            return DeviceKeyProtection.Software;
+        }
 #pragma warning restore CA1422
+        return Prefs().GetBoolean(StrongBoxNote + name, false) ? DeviceKeyProtection.StrongBox : DeviceKeyProtection.Hardware;
+    }
+
+    // The policy as the key itself records it; every policy this store makes is told apart by these three answers.
+    private static DeviceKeyAccess AccessOf(KeyInfo? info)
+    {
+        if (info is null || !info.IsUserAuthenticationRequired)
+        {
+            return DeviceKeyAccess.None;
+        }
+        if (!OperatingSystem.IsAndroidVersionAtLeast(30))
+        {
+            // This store makes no authenticated key below Android 11; one made elsewhere asks for whatever unlocks it.
+            return DeviceKeyAccess.BiometryOrDevicePasscode;
+        }
+        int types = info.UserAuthenticationType;
+        bool biometric = (types & AuthBiometricStrong) != 0;
+        bool credential = (types & AuthDeviceCredential) != 0;
+        if (biometric && credential)
+        {
+            return DeviceKeyAccess.BiometryOrDevicePasscode;
+        }
+        if (biometric)
+        {
+            return info.IsInvalidatedByBiometricEnrollment ? DeviceKeyAccess.BiometryCurrentSet : DeviceKeyAccess.Biometry;
+        }
+        return DeviceKeyAccess.DevicePasscode;
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("android30.0")]
+    private static int AuthTypes(NativeAccessPolicy policy)
+    {
+        int types = 0;
+        if (policy.AllowsBiometry)
+        {
+            types |= AuthBiometricStrong;
+        }
+        if (policy.AllowsDevicePasscode)
+        {
+            types |= AuthDeviceCredential;
+        }
+        return types;
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("android30.0")]
+    private static async Task<Signature> AuthenticateAsync(Signature signature, NativeAccessPolicy policy, string? promptReason, CancellationToken cancellationToken)
+    {
+        Android.App.Activity activity = Microsoft.Maui.ApplicationModel.Platform.CurrentActivity
+            ?? throw new NativeKeyException(NativeKeyFailure.NotAvailable, "No activity to show the prompt in.");
+        TaskCompletionSource<Signature> done = new TaskCompletionSource<Signature>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using CancellationSignal signal = new CancellationSignal();
+        using CancellationTokenRegistration registration = cancellationToken.Register(() =>
+        {
+            signal.Cancel();
+            done.TrySetException(new NativeKeyException(NativeKeyFailure.Cancelled, "The caller cancelled the prompt."));
+        });
+        Guard(() =>
+        {
+            IExecutor executor = activity.MainExecutor!;
+            int authenticators = 0;
+            if (policy.AllowsBiometry)
+            {
+                authenticators |= (int)BiometricManagerAuthenticators.BiometricStrong;
+            }
+            if (policy.AllowsDevicePasscode)
+            {
+                authenticators |= (int)BiometricManagerAuthenticators.DeviceCredential;
+            }
+            BiometricPrompt.Builder builder = new BiometricPrompt.Builder(activity)
+                .SetTitle(string.IsNullOrWhiteSpace(promptReason) ? "Confirm it's you" : promptReason)!
+                .SetAllowedAuthenticators(authenticators)!;
+            if (!policy.AllowsDevicePasscode)
+            {
+                // A prompt without the device credential must offer its own way out.
+                builder.SetNegativeButton("Cancel", executor, new CancelListener(done));
+            }
+            builder.Build().Authenticate(new BiometricPrompt.CryptoObject(signature), signal, executor, new Callback(done));
+        });
+        return await done.Task.ConfigureAwait(false);
+    }
+
+    private static IReadOnlyList<byte[]> Chain(string name)
+    {
+        Java.Security.Cert.Certificate[] chain = Open().GetCertificateChain(name) ?? Array.Empty<Java.Security.Cert.Certificate>();
+        return chain.Select(certificate => certificate.GetEncoded() ?? Array.Empty<byte>()).ToList();
     }
 
     private static ISharedPreferences Prefs()
@@ -259,20 +394,18 @@ internal sealed class AndroidKeystorePlatform : INativeKeyPlatform
         return Android.App.Application.Context.GetSharedPreferences(Preferences, FileCreationMode.Private)!;
     }
 
-    private static void Remember(string name, DeviceKeyAccess access)
+    private static void Note(string key, bool value)
     {
-        Prefs().Edit()!.PutInt(name, (int)access)!.Commit();
-    }
-
-    private static void Forget(string name)
-    {
-        Prefs().Edit()!.Remove(name)!.Commit();
-    }
-
-    private static DeviceKeyAccess Recalled(string name)
-    {
-        int stored = Prefs().GetInt(name, (int)DeviceKeyAccess.None);
-        return Enum.IsDefined(typeof(DeviceKeyAccess), stored) ? (DeviceKeyAccess)stored : DeviceKeyAccess.None;
+        ISharedPreferencesEditor editor = Prefs().Edit()!;
+        if (value)
+        {
+            editor.PutBoolean(key, true);
+        }
+        else
+        {
+            editor.Remove(key);
+        }
+        editor.Commit();
     }
 
     [System.Runtime.Versioning.SupportedOSPlatform("android28.0")]
