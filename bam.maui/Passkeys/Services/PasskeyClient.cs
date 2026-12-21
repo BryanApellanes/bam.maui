@@ -80,7 +80,7 @@ public sealed class PasskeyClient : IPasskeyClient
             }
             WebAuthnRegistrationResponse response = Require(await _authenticator.CreateAsync(challenge.Options, token).ConfigureAwait(false));
             PasskeyRegistrationRequest completion = string.IsNullOrWhiteSpace(challenge.Handle) ? request : request with { Handle = challenge.Handle };
-            return await PasskeySendBoundary.SendAsync(async sent => RequireSignIn(await _backend.CompleteRegistrationAsync(completion, response, sent).ConfigureAwait(false)), token).ConfigureAwait(false);
+            return await PasskeySendBoundary.SendAsync(async sent => RequireSignIn(await _backend.CompleteRegistrationAsync(challenge, completion, response, sent).ConfigureAwait(false)), token).ConfigureAwait(false);
         }, cancellationToken);
     }
 
@@ -90,13 +90,14 @@ public sealed class PasskeyClient : IPasskeyClient
         string? passkeyName = string.IsNullOrWhiteSpace(name) ? null : name.Trim();
         return RunAsync<string>("additional registration", _configuration.Features.EnableManagement, true, async token =>
         {
-            WebAuthnCreationOptions options = await PasskeySendBoundary.FromBackendAsync(() => _backend.BeginAdditionalRegistrationAsync(token), token).ConfigureAwait(false);
+            PasskeyAdditionalRegistrationChallenge challenge = await PasskeySendBoundary.FromBackendAsync(() => _backend.BeginAdditionalRegistrationChallengeAsync(token), token).ConfigureAwait(false);
+            WebAuthnCreationOptions? options = challenge?.Options;
             if (options is null)
             {
                 throw new PasskeyException(PasskeyErrorCategory.InvalidServerResponse, "The backend returned no creation options.");
             }
             WebAuthnRegistrationResponse response = Require(await _authenticator.CreateAsync(options, token).ConfigureAwait(false));
-            return await PasskeySendBoundary.SendAsync(async sent => RequireNewCredentialId(await _backend.CompleteAdditionalRegistrationAsync(response, passkeyName, sent).ConfigureAwait(false)), token).ConfigureAwait(false);
+            return await PasskeySendBoundary.SendAsync(async sent => RequireNewCredentialId(await _backend.CompleteAdditionalRegistrationAsync(challenge!, response, passkeyName, sent).ConfigureAwait(false)), token).ConfigureAwait(false);
         }, cancellationToken);
     }
 

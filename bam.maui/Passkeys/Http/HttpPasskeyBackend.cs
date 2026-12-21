@@ -127,16 +127,33 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
         ArgumentNullException.ThrowIfNull(request);
         byte[] body = Body(writer => WriteSignUpForm(writer, request));
         JsonElement root = await SendAsync(HttpMethod.Post, Routes.RegistrationBegin, Routes.RegistrationBegin, body, cancellationToken).ConfigureAwait(false);
-        return new PasskeyRegistrationChallenge { Options = new WebAuthnCreationOptions(RequiredObject(root, "options", Routes.RegistrationBegin)) };
+        return new PasskeyRegistrationChallenge
+        {
+            Options = new WebAuthnCreationOptions(RequiredObject(root, "options", Routes.RegistrationBegin)),
+            CeremonyId = OptionalCeremonyId(root, Routes.RegistrationBegin)
+        };
     }
 
     /// <inheritdoc />
-    public async Task<PasskeySignIn> CompleteRegistrationAsync(PasskeyRegistrationRequest request, WebAuthnRegistrationResponse response, CancellationToken cancellationToken = default)
+    public Task<PasskeySignIn> CompleteRegistrationAsync(PasskeyRegistrationRequest request, WebAuthnRegistrationResponse response, CancellationToken cancellationToken = default)
+    {
+        return CompleteRegistrationCoreAsync(null, request, response, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public Task<PasskeySignIn> CompleteRegistrationAsync(PasskeyRegistrationChallenge challenge, PasskeyRegistrationRequest request, WebAuthnRegistrationResponse response, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(challenge);
+        return CompleteRegistrationCoreAsync(challenge.CeremonyId, request, response, cancellationToken);
+    }
+
+    private async Task<PasskeySignIn> CompleteRegistrationCoreAsync(string? ceremonyId, PasskeyRegistrationRequest request, WebAuthnRegistrationResponse response, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(response);
         byte[] body = Body(writer =>
         {
+            WriteCeremonyId(writer, ceremonyId);
             WriteSignUpForm(writer, request);
             WriteCredential(writer, response.Json);
         });
@@ -147,17 +164,41 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
     /// <inheritdoc />
     public async Task<WebAuthnCreationOptions> BeginAdditionalRegistrationAsync(CancellationToken cancellationToken = default)
     {
-        byte[] body = Body(_ => { });
-        JsonElement root = await SendAsync(HttpMethod.Post, Routes.AdditionalBegin, Routes.AdditionalBegin, body, cancellationToken).ConfigureAwait(false);
-        return new WebAuthnCreationOptions(RequiredObject(root, "options", Routes.AdditionalBegin));
+        PasskeyAdditionalRegistrationChallenge challenge = await BeginAdditionalRegistrationChallengeAsync(cancellationToken).ConfigureAwait(false);
+        return challenge.Options;
     }
 
     /// <inheritdoc />
-    public async Task<string> CompleteAdditionalRegistrationAsync(WebAuthnRegistrationResponse response, string? name = null, CancellationToken cancellationToken = default)
+    public async Task<PasskeyAdditionalRegistrationChallenge> BeginAdditionalRegistrationChallengeAsync(CancellationToken cancellationToken = default)
+    {
+        byte[] body = Body(_ => { });
+        JsonElement root = await SendAsync(HttpMethod.Post, Routes.AdditionalBegin, Routes.AdditionalBegin, body, cancellationToken).ConfigureAwait(false);
+        return new PasskeyAdditionalRegistrationChallenge
+        {
+            Options = new WebAuthnCreationOptions(RequiredObject(root, "options", Routes.AdditionalBegin)),
+            CeremonyId = OptionalCeremonyId(root, Routes.AdditionalBegin)
+        };
+    }
+
+    /// <inheritdoc />
+    public Task<string> CompleteAdditionalRegistrationAsync(WebAuthnRegistrationResponse response, string? name = null, CancellationToken cancellationToken = default)
+    {
+        return CompleteAdditionalRegistrationCoreAsync(null, response, name, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public Task<string> CompleteAdditionalRegistrationAsync(PasskeyAdditionalRegistrationChallenge challenge, WebAuthnRegistrationResponse response, string? name = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(challenge);
+        return CompleteAdditionalRegistrationCoreAsync(challenge.CeremonyId, response, name, cancellationToken);
+    }
+
+    private async Task<string> CompleteAdditionalRegistrationCoreAsync(string? ceremonyId, WebAuthnRegistrationResponse response, string? name, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(response);
         byte[] body = Body(writer =>
         {
+            WriteCeremonyId(writer, ceremonyId);
             WriteCredential(writer, response.Json);
             if (!string.IsNullOrWhiteSpace(name))
             {
@@ -874,6 +915,27 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
     internal static PasskeyException Invalid(string route, string what)
     {
         return new PasskeyException(PasskeyErrorCategory.InvalidServerResponse, $"The account endpoint {route} response {what}.");
+    }
+
+    /// <summary>
+    /// A registration begin's ceremony id, or null when the server issued none.  Servers before bam.useraccounts#23
+    /// issue none, so it is optional; one that is there must be a usable string, bounded like assertion's.
+    /// </summary>
+    private static string? OptionalCeremonyId(JsonElement root, string route)
+    {
+        if (!root.TryGetProperty("ceremonyId", out JsonElement value) || value.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+        return RequiredString(root, "ceremonyId", route, MaxCeremonyIdLength);
+    }
+
+    private static void WriteCeremonyId(Utf8JsonWriter writer, string? ceremonyId)
+    {
+        if (!string.IsNullOrEmpty(ceremonyId))
+        {
+            writer.WriteString("ceremonyId", ceremonyId);
+        }
     }
 
     internal static byte[] Body(Action<Utf8JsonWriter> members)
