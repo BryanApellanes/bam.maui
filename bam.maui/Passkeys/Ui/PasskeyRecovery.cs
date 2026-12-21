@@ -124,6 +124,25 @@ public static class PasskeyRecovery
                 break;
         }
 
+        // A sign-up the backend won't take at all says so, rather than blaming the passkey (bam.maui#38).
+        string message = error.Message;
+        if (flow == PasskeyFlow.Registration)
+        {
+            switch (error.BackendCode)
+            {
+                case HttpPasskeyBackend.BackendCodes.SignUpClosed:
+                    title = text.SignUpClosedTitle;
+                    message = text.SignUpClosedMessage;
+                    actions.Remove(PasskeyRecoveryAction.TryAgain);
+                    break;
+                case HttpPasskeyBackend.BackendCodes.InviteRequired:
+                    title = text.InviteRequiredTitle;
+                    message = configuration.Experience.AskForInviteCode ? text.InviteCodeNeededMessage : text.InviteRequiredMessage;
+                    actions.Remove(PasskeyRecoveryAction.TryAgain);
+                    break;
+            }
+        }
+
         if (flow == PasskeyFlow.SignIn && error.Category == PasskeyErrorCategory.NoCredentials && OffersRegistration(configuration))
         {
             actions.Add(PasskeyRecoveryAction.CreateAccountInstead);
@@ -140,7 +159,7 @@ public static class PasskeyRecovery
         {
             actions.Add(PasskeyRecoveryAction.Back);
         }
-        return new PasskeyRecoveryPlan(title, error.Message, hint, actions, false);
+        return new PasskeyRecoveryPlan(title, message, hint, actions, false);
     }
 
     /// <summary>Whether the sign-in screen offers to create an account.</summary>

@@ -201,6 +201,48 @@ public class PasskeyRecoveryShould : UnitTestMenuContainer
     }
 
     [UnitTest]
+    public void SayWhenSignUpIsClosedOrNeedsAnInviteRatherThanBlameThePasskey()
+    {
+        After.Setup(reg => reg.Set(PasskeyClientFixture.ValidConfiguration()))
+        .When<PasskeyConfiguration>("plans the backend's SignUpClosed and InviteRequired refusals of a sign-up (bam.maui#38)", (configuration, reg) =>
+        {
+            PasskeyError closed = new PasskeyError(PasskeyErrorCategory.ServerVerificationFailed, "verify", "SignUpClosed");
+            PasskeyError invite = new PasskeyError(PasskeyErrorCategory.InvalidOptions, "options", "InviteRequired");
+            PasskeyConfiguration asking = PasskeyClientFixture.ValidConfiguration();
+            asking.Experience.AskForInviteCode = true;
+            PasskeyConfiguration noAuthentication = PasskeyClientFixture.ValidConfiguration();
+            noAuthentication.Features = new PasskeyFeatures { EnableAuthentication = false, EnableUsernameLessAuthentication = false };
+            return new SignUpRefusedOutcome(
+                Describe(PasskeyRecovery.For(closed, PasskeyFlow.Registration, configuration, true)),
+                Describe(PasskeyRecovery.For(closed, PasskeyFlow.Registration, configuration, false)),
+                Describe(PasskeyRecovery.For(invite, PasskeyFlow.Registration, configuration, true)),
+                Describe(PasskeyRecovery.For(invite, PasskeyFlow.Registration, asking, true)),
+                Describe(PasskeyRecovery.For(closed, PasskeyFlow.Registration, noAuthentication, true)),
+                Describe(PasskeyRecovery.For(closed, PasskeyFlow.SignIn, configuration, true)),
+                configuration.Text);
+        })
+        .TheTest
+        .ShouldPass<SignUpRefusedOutcome>((because, outcome) =>
+        {
+            PasskeyText text = outcome.Text;
+            because.ItsTrue("closed sign-up says so and offers sign-in, not try again: " + outcome.Closed,
+                outcome.Closed == $"loud|{text.SignUpClosedTitle}|{text.SignUpClosedMessage}|-|SignInInstead,Back");
+            because.ItsTrue("closed sign-up never offers try again, typed input or not: " + outcome.ClosedUntyped,
+                outcome.ClosedUntyped == outcome.Closed);
+            because.ItsTrue("an invite the app can't ask for says the app can't take one: " + outcome.InviteNoField,
+                outcome.InviteNoField == $"loud|{text.InviteRequiredTitle}|{text.InviteRequiredMessage}|-|SignInInstead,Back");
+            because.ItsTrue("an invite the app asks for says a valid code is needed, true whether it was left blank or wrong: " + outcome.InviteAsked,
+                outcome.InviteAsked == $"loud|{text.InviteRequiredTitle}|{text.InviteCodeNeededMessage}|-|SignInInstead,Back");
+            because.ItsTrue("without passkey sign-in only Back is left: " + outcome.ClosedNoAuthentication,
+                outcome.ClosedNoAuthentication == $"loud|{text.SignUpClosedTitle}|{text.SignUpClosedMessage}|-|Back");
+            because.ItsTrue("the codes are read only for a sign-up: " + outcome.SignInFlow,
+                outcome.SignInFlow == $"loud|{text.SignInFailedTitle}|verify|-|TryAgain,Back");
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
     public void RefuseMissingArguments()
     {
         After.Setup(reg => reg.Set(PasskeyClientFixture.ValidConfiguration()))
@@ -284,6 +326,8 @@ public class PasskeyRecoveryShould : UnitTestMenuContainer
 
     private sealed record TypedInputOutcome(string RegistrationRefusedField, string RegistrationRefused, string SignInVerification, string TypedNoCredentials, string TypedRefused,
         string TypedNetwork, string UntypedRefused);
+
+    private sealed record SignUpRefusedOutcome(string Closed, string ClosedUntyped, string InviteNoField, string InviteAsked, string ClosedNoAuthentication, string SignInFlow, PasskeyText Text);
 
     private sealed record NullOutcome(bool NullError, bool NullConfiguration, bool NullOffers);
 

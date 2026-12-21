@@ -38,6 +38,9 @@ public sealed class SampleSettings
     /// <summary>Whether sign-up asks for an email address.</summary>
     public bool AskForEmail { get; set; }
 
+    /// <summary>Whether sign-up asks for an invite code, for a level whose sign-up is by invite (bam.maui#38).</summary>
+    public bool AskForInviteCode { get; set; }
+
     /// <summary>Reads settings from JSON.</summary>
     /// <param name="json">The settings document.</param>
     /// <returns>The settings.</returns>
@@ -79,7 +82,7 @@ public sealed class SampleSettings
         {
             RelyingPartyId = RelyingPartyId,
             Branding = Branding,
-            Experience = new PasskeyExperience { AskForEmail = AskForEmail },
+            Experience = new PasskeyExperience { AskForEmail = AskForEmail, AskForInviteCode = AskForInviteCode },
         };
         configuration.Validate();
         return configuration;

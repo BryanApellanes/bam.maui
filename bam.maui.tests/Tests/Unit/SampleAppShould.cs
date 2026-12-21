@@ -20,7 +20,7 @@ public class SampleAppShould : UnitTestMenuContainer
         {
             SampleSettings test = Bundled("samplesettings.test.json");
             SampleSettings dev = Bundled("samplesettings.dev.json");
-            return new LevelOutcome(Describe(prod), Describe(test), Describe(dev), prod.ToConfiguration().Experience.AskForEmail);
+            return new LevelOutcome(Describe(prod), Describe(test), Describe(dev), prod.ToConfiguration().Experience.AskForEmail, prod.ToConfiguration().Experience.AskForInviteCode);
         })
         .TheTest
         .ShouldPass<LevelOutcome>((because, outcome) =>
@@ -29,6 +29,7 @@ public class SampleAppShould : UnitTestMenuContainer
             because.ItsTrue("test is its own relying party: " + outcome.Test, outcome.Test == "test.whoiam.is|https://test.whoiam.is/account/|Passkey Sample (test)");
             because.ItsTrue("dev is its own relying party: " + outcome.Dev, outcome.Dev == "dev.whoiam.is|https://dev.whoiam.is/account/|Passkey Sample (dev)");
             because.ItsTrue("sign-up doesn't ask for email unless the settings say so", !outcome.AskForEmail);
+            because.ItsTrue("sign-up doesn't ask for an invite code unless the settings say so", !outcome.AskForInviteCode);
         })
         .SoBeHappy()
         .UnlessItFailed();
@@ -37,12 +38,12 @@ public class SampleAppShould : UnitTestMenuContainer
     [UnitTest]
     public void WearABrandOnItsOwnDomain()
     {
-        After.Setup(reg => reg.Set(Read("{\"relyingPartyId\":\"acme.example\",\"accountEndpoint\":\"https://id.acme.example/account/\",\"askForEmail\":true,\"branding\":{\"applicationName\":\"Acme\",\"primaryColor\":\"#AA0000\"}}")))
+        After.Setup(reg => reg.Set(Read("{\"relyingPartyId\":\"acme.example\",\"accountEndpoint\":\"https://id.acme.example/account/\",\"askForEmail\":true,\"askForInviteCode\":true,\"branding\":{\"applicationName\":\"Acme\",\"primaryColor\":\"#AA0000\"}}")))
         .When<SampleSettings>("builds the configuration for a brand's own domain", (settings, reg) =>
         {
             PasskeyConfiguration configuration = settings.ToConfiguration();
             PasskeyHttpBackendOptions options = settings.ToBackendOptions();
-            return new BrandOutcome(configuration.RelyingPartyId, configuration.Branding.ApplicationName, configuration.Branding.PrimaryColor, options.AccountEndpoint?.AbsoluteUri, configuration.Experience.AskForEmail);
+            return new BrandOutcome(configuration.RelyingPartyId, configuration.Branding.ApplicationName, configuration.Branding.PrimaryColor, options.AccountEndpoint?.AbsoluteUri, configuration.Experience.AskForEmail, configuration.Experience.AskForInviteCode);
         })
         .TheTest
         .ShouldPass<BrandOutcome>((because, outcome) =>
@@ -52,6 +53,7 @@ public class SampleAppShould : UnitTestMenuContainer
             because.ItsTrue("the colour is the brand's: " + outcome.PrimaryColor, outcome.PrimaryColor == "#AA0000");
             because.ItsTrue("the endpoint is the brand's: " + outcome.Endpoint, outcome.Endpoint == "https://id.acme.example/account/");
             because.ItsTrue("email is asked for when the settings say so", outcome.AskForEmail);
+            because.ItsTrue("an invite code is asked for when the settings say so (bam.maui#38)", outcome.AskForInviteCode);
         })
         .SoBeHappy()
         .UnlessItFailed();
@@ -321,9 +323,9 @@ public class SampleAppShould : UnitTestMenuContainer
         }
     }
 
-    private sealed record LevelOutcome(string Prod, string Test, string Dev, bool AskForEmail);
+    private sealed record LevelOutcome(string Prod, string Test, string Dev, bool AskForEmail, bool AskForInviteCode);
 
-    private sealed record BrandOutcome(string RelyingPartyId, string ApplicationName, string PrimaryColor, string? Endpoint, bool AskForEmail);
+    private sealed record BrandOutcome(string RelyingPartyId, string ApplicationName, string PrimaryColor, string? Endpoint, bool AskForEmail, bool AskForInviteCode);
 
     private sealed record RefusalOutcome(bool UnknownMember, bool Truncated, bool Empty, bool SchemeInRelyingParty, bool BlankRelyingParty, bool EndpointNotUri, bool EndpointOffSite, bool EndpointNotHttps, bool DuplicateKey, bool NumericThemeMode, bool UndefinedThemeMode, bool NamedThemeMode);
 
