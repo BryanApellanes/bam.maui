@@ -165,6 +165,7 @@ public class DeviceLinkClientShould : UnitTestMenuContainer
             DeviceLinkFixture denied = new DeviceLinkFixture();
             denied.Backend.Claims.Enqueue(() => throw new PasskeyException(PasskeyErrorCategory.NetworkFailure));
             denied.Backend.Claims.Enqueue(() => throw new PasskeyException(PasskeyErrorCategory.RateLimited, null, null, "RateLimited"));
+            denied.Backend.Claims.Enqueue(() => new DeviceLinkClaim { Approved = false });
             denied.Backend.Claims.Enqueue(() => throw new PasskeyException(PasskeyErrorCategory.InvalidOptions, null, null, "DeviceLinkDenied"));
             PasskeyResult<WebAuthnCreationOptions> deniedWait = Wait(denied.Client().WaitForApprovalAsync(denied.Backend.Ticket));
 
@@ -178,9 +179,63 @@ public class DeviceLinkClientShould : UnitTestMenuContainer
         .ShouldPass<WaitOutcome>((because, outcome) =>
         {
             because.ItsTrue("a denial ends the wait with its code", outcome.DeniedCode == "DeviceLinkDenied");
-            because.ItsTrue("a dropped connection keeps the pace and a rate limit doubles it: " + outcome.DeniedWaits, outcome.DeniedWaits == "5,10");
+            because.ItsTrue("a dropped connection keeps the pace, a rate limit doubles it, and a pending answer restores it: " + outcome.DeniedWaits, outcome.DeniedWaits == "5,10,5");
             because.ItsTrue("the expiry ends a wait nobody approves: " + outcome.ExpiredCategory, outcome.ExpiredCategory == PasskeyErrorCategory.ExpiredChallenge && outcome.ExpiredCode == "DeviceLinkExpired");
-            because.ItsTrue("ten minutes at five seconds is 120 claims: " + outcome.ExpiredClaims, outcome.ExpiredClaims == 120);
+            because.ItsTrue("ten minutes at five seconds is 121 claims, the last at the expiry: " + outcome.ExpiredClaims, outcome.ExpiredClaims == 121);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void TakeAnApprovalThatLandsInTheLastInterval()
+    {
+        After.Setup(reg => reg.Set(new DeviceLinkFixture()))
+        .When<DeviceLinkFixture>("waits at 7 s on a 600 s ticket, approved only on the claim at the expiry", (fixture, reg) =>
+        {
+            DeviceLinkTicket ticket = fixture.Backend.Ticket with { Interval = TimeSpan.FromSeconds(7) };
+            for (int pending = 0; pending < 86; pending++)
+            {
+                fixture.Backend.Claims.Enqueue(() => new DeviceLinkClaim { Approved = false });
+            }
+            fixture.Backend.Claims.Enqueue(() => new DeviceLinkClaim { Approved = true, Options = new WebAuthnCreationOptions("{\"challenge\":\"late\"}") });
+            PasskeyResult<WebAuthnCreationOptions> waited = Wait(fixture.Client().WaitForApprovalAsync(ticket));
+            return new LateOutcome(waited.Value?.Json, waited.Error?.BackendCode, (int)fixture.Waits[fixture.Waits.Count - 1].TotalSeconds, fixture.Time.Now == ticket.ExpiresUtc);
+        })
+        .TheTest
+        .ShouldPass<LateOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("the late approval is taken, not reported expired: " + outcome.Code, outcome.OptionsJson == "{\"challenge\":\"late\"}");
+            because.ItsTrue("the last wait is clamped to the time left: " + outcome.LastWait, outcome.LastWait == 5);
+            because.ItsTrue("so the final claim goes out at the expiry", outcome.ClaimedAtExpiry);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void KeepOnlyTheAccountSitesOwnHttpsAddressAndBoundTheAnswers()
+    {
+        After.Setup(reg => reg.Set(new FakeAccountEndpoints()))
+        .When<FakeAccountEndpoints>("requests with a same-site https address, a same-site http one, and an interval past the bound", (endpoints, reg) =>
+        {
+            endpoints.Respond(HttpStatusCode.OK, Opened("https://example.com/account/manage", 5));
+            endpoints.Respond(HttpStatusCode.OK, Opened("http://example.com/account/manage", 5));
+            endpoints.Respond(HttpStatusCode.OK, Opened("https://example.com/account/manage", 61));
+            using HttpPasskeyBackend passkeys = HttpPasskeyBackend.Create(PasskeyClientFixture.ValidConfiguration(), null, endpoints);
+            HttpDeviceLinkBackend links = new HttpDeviceLinkBackend(passkeys);
+            DeviceLinkRequest request = new DeviceLinkRequest { DeviceName = "Pixel", Platform = "Android" };
+            DeviceLinkTicket https = links.RequestAsync(request).GetAwaiter().GetResult();
+            DeviceLinkTicket http = links.RequestAsync(request).GetAwaiter().GetResult();
+            PasskeyException? tooSlow = Thrown(() => links.RequestAsync(request).GetAwaiter().GetResult());
+            return new AddressOutcome(https.VerificationUri, http.VerificationUri, tooSlow?.Category);
+        })
+        .TheTest
+        .ShouldPass<AddressOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("the site's own https address is kept: " + outcome.Https, outcome.Https == "https://example.com/account/manage");
+            because.ItsTrue("the same site over http is dropped: " + outcome.Http, outcome.Http is null);
+            because.ItsTrue("an interval past 60 s is not the contract: " + outcome.OutOfBounds, outcome.OutOfBounds == PasskeyErrorCategory.InvalidServerResponse);
         })
         .SoBeHappy()
         .UnlessItFailed();
@@ -296,6 +351,11 @@ public class DeviceLinkClientShould : UnitTestMenuContainer
         }
     }
 
+    private static string Opened(string verificationUri, int interval)
+    {
+        return "{\"linkId\":\"l1\",\"linkSecret\":\"s1\",\"userCode\":\"ABCD-EFGH\",\"verificationUri\":\"" + verificationUri + "\",\"expiresIn\":600,\"interval\":" + interval + "}";
+    }
+
     private static string? Code(Action action)
     {
         return Thrown(action)?.BackendCode;
@@ -312,6 +372,10 @@ public class DeviceLinkClientShould : UnitTestMenuContainer
     private sealed record WaitOutcome(string? DeniedCode, string DeniedWaits, PasskeyErrorCategory? ExpiredCategory, string? ExpiredCode, int ExpiredClaims);
 
     private sealed record OffOutcome(PasskeyErrorCategory? NoBackendCategory, string? NoBackendCode, PasskeyErrorCategory? ManagementOffCategory, string ManagementOffCalls, PasskeyErrorCategory? UnsupportedCategory, string UnsupportedCalls);
+
+    private sealed record LateOutcome(string? OptionsJson, string? Code, int LastWait, bool ClaimedAtExpiry);
+
+    private sealed record AddressOutcome(string? Https, string? Http, PasskeyErrorCategory? OutOfBounds);
 
     private sealed record WireOutcome(string UserCode, bool ExpiresFromNow, string? VerificationUri, bool Approved, string RequestUri, string RequestBody, string ApproveUri, string? ApproveCookie, string? WrongCode, PasskeyErrorCategory? OffCategory, string? OffCode);
 }

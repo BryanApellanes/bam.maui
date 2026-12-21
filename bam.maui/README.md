@@ -180,7 +180,7 @@ No ceremony or management method throws for an expected failure. Each returns a 
 
 ### Device linking
 
-`IDeviceLinkClient` links a new device to an account. A signed-in device approves the link with a passkey, then the new device makes its own passkey. It needs a server with `AccountSiteOptions.DeviceLinking.Enabled` (bam.useraccounts#70). `AddHttpPasskeyBackend` binds it over the HTTP backend, so both share one session.
+`IDeviceLinkClient` links a new device to an account. A signed-in device approves the link with a passkey, then the new device makes its own passkey. It needs a server with `AccountSiteOptions.DeviceLinking.Enabled` (bam.useraccounts#70). When the bound passkey backend is an `HttpPasskeyBackend`, the client runs over it, so both share one session.
 
 | Member | Side | Does |
 |---|---|---|

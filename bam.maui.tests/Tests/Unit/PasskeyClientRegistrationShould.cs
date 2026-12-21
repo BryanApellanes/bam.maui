@@ -55,15 +55,23 @@ public class PasskeyClientRegistrationShould : UnitTestMenuContainer
             PasskeyConfiguration configuration = PasskeyClientFixture.ValidConfiguration();
             http.AddHttpPasskeyBackend(configuration);
             http.AddPasskeyClient(configuration);
-            bool linkBackendBound = http.Get<IDeviceLinkBackend>() is HttpDeviceLinkBackend;
-            bool linkClientBound = http.Get<IDeviceLinkClient>() is DeviceLinkClient;
+            DeviceLinkClient? linkClient = http.Get<IDeviceLinkClient>() as DeviceLinkClient;
+            bool linkBackendBound = linkClient?.Backend is HttpDeviceLinkBackend;
+            bool linkClientBound = linkClient is not null;
+
+            // A host that rebinds the passkey backend after both calls: linking follows the backend bound at resolve time.
+            ServiceRegistry rebound = new ServiceRegistry();
+            rebound.AddHttpPasskeyBackend(configuration);
+            rebound.AddPasskeyClient(configuration);
+            rebound.For<IPasskeyBackend>().Use(new FakePasskeyBackend(log));
+            bool reboundOff = (rebound.Get<IDeviceLinkClient>() as DeviceLinkClient)?.Backend is null;
 
             ServiceRegistry custom = new ServiceRegistry();
             custom.For<IPasskeyBackend>().Use(new FakePasskeyBackend(log));
             custom.AddHttpPasskeyBackend(configuration);
             custom.AddPasskeyClient(configuration);
             PasskeyResult<DeviceLinkPreview> preview = custom.Get<IDeviceLinkClient>().PreviewAsync("abcd").GetAwaiter().GetResult();
-            return new LinkBindingOutcome(linkBackendBound, linkClientBound, custom.Contains<IDeviceLinkBackend>(), preview.Error?.BackendCode);
+            return new LinkBindingOutcome(linkBackendBound, linkClientBound, custom.Contains<IDeviceLinkBackend>(), preview.Error?.BackendCode, reboundOff, rebound.Get<IPasskeyBackend>() is FakePasskeyBackend);
         })
         .TheTest
         .ShouldPass<LinkBindingOutcome>((because, outcome) =>
@@ -72,6 +80,8 @@ public class PasskeyClientRegistrationShould : UnitTestMenuContainer
             because.ItsTrue("and the link client resolves", outcome.LinkClientBound);
             because.ItsTrue("a host's own passkey backend gets no http link backend", !outcome.CustomHasLinkBackend);
             because.ItsTrue("so its link calls say linking is off: " + outcome.CustomPreviewCode, outcome.CustomPreviewCode == "DeviceLinkDisabled");
+            because.ItsTrue("the host's rebinding took", outcome.ReboundIsHosts);
+            because.ItsTrue("and linking doesn't stay on the orphaned http backend", outcome.ReboundLinkingOff);
         })
         .SoBeHappy()
         .UnlessItFailed();
@@ -244,7 +254,7 @@ public class PasskeyClientRegistrationShould : UnitTestMenuContainer
 
     private sealed record InvalidSetupOutcome(bool InvalidRefused, string? MissingBackendMessage);
 
-    private sealed record LinkBindingOutcome(bool LinkBackendBound, bool LinkClientBound, bool CustomHasLinkBackend, string? CustomPreviewCode);
+    private sealed record LinkBindingOutcome(bool LinkBackendBound, bool LinkClientBound, bool CustomHasLinkBackend, string? CustomPreviewCode, bool ReboundLinkingOff, bool ReboundIsHosts);
 
     private sealed record BridgeOutcome(bool SignedIn, bool SameConfiguration, string ApplicationName);
 }

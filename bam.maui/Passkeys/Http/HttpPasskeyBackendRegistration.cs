@@ -9,9 +9,9 @@ public static class HttpPasskeyBackendRegistration
 {
     /// <summary>
     /// Binds a <see cref="HttpPasskeyBackend"/> built by <see cref="HttpPasskeyBackend.Create(PasskeyConfiguration, PasskeyHttpBackendOptions?)"/>
-    /// as the singleton <see cref="IPasskeyBackend"/>, unless the host already bound one, and an
-    /// <see cref="HttpDeviceLinkBackend"/> over it as the <see cref="IDeviceLinkBackend"/> when the bound passkey backend is
-    /// an <see cref="HttpPasskeyBackend"/> and no link backend is bound yet.  Call it
+    /// as the singleton <see cref="IPasskeyBackend"/>, unless the host already bound one.  Device linking
+    /// (<see cref="IDeviceLinkClient"/>) runs over whichever <see cref="HttpPasskeyBackend"/> is bound when the client is
+    /// resolved, so the two share one session.  Call it
     /// before resolving <see cref="IPasskeyClient"/>; it works before or after
     /// <see cref="PasskeyClientRegistration.AddPasskeyClient"/>.
     /// </summary>
@@ -27,11 +27,6 @@ public static class HttpPasskeyBackendRegistration
         if (!registry.Contains<IPasskeyBackend>())
         {
             registry.For<IPasskeyBackend>().UseSingleton<IPasskeyBackend>(HttpPasskeyBackend.Create(configuration, options));
-        }
-        if (!registry.Contains<IDeviceLinkBackend>() && registry.Get<IPasskeyBackend>() is HttpPasskeyBackend passkeys)
-        {
-            // Over the same backend, so linking shares its client and session cookie: approving needs the session signing in set.
-            registry.For<IDeviceLinkBackend>().UseSingleton<IDeviceLinkBackend>(new HttpDeviceLinkBackend(passkeys));
         }
         return registry;
     }

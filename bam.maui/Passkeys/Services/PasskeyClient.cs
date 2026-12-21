@@ -384,6 +384,4 @@ public sealed class PasskeyClient : IPasskeyClient
     {
         return result.Error is null ? PasskeyResult.Success() : PasskeyResult.Failure(result.Error);
     }
-
-
 }

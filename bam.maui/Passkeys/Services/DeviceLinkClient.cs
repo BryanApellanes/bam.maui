@@ -16,6 +16,9 @@ public sealed class DeviceLinkClient : IDeviceLinkClient
     internal static readonly TimeSpan MaxClaimInterval = TimeSpan.FromSeconds(60);
 
     private readonly IDeviceLinkBackend? _backend;
+
+    /// <summary>The link backend in use, or null when linking is off; for tests.</summary>
+    internal IDeviceLinkBackend? Backend => _backend;
     private readonly IPasskeyAuthenticator _authenticator;
     private readonly PasskeyConfiguration _configuration;
     private readonly PasskeyErrorNormalizer _normalizer;
@@ -71,13 +74,12 @@ public sealed class DeviceLinkClient : IDeviceLinkClient
         return RunAsync<WebAuthnCreationOptions>("device link wait", _configuration.Features.EnableAuthentication, async (backend, token) =>
         {
             ArgumentNullException.ThrowIfNull(ticket);
-            TimeSpan interval = ticket.Interval > TimeSpan.Zero ? ticket.Interval : TimeSpan.FromSeconds(5);
+            TimeSpan pace = ticket.Interval > TimeSpan.Zero ? ticket.Interval : TimeSpan.FromSeconds(5);
+            TimeSpan interval = pace;
             while (true)
             {
-                if (_time.GetUtcNow() >= ticket.ExpiresUtc)
-                {
-                    throw new PasskeyException(PasskeyErrorCategory.ExpiredChallenge, "The link request expired before it was approved.", null, HttpPasskeyBackend.BackendCodes.DeviceLinkExpired);
-                }
+                // Claim first and let the server decide: it keeps an approved link claimable past the request's
+                // lifetime, so an approval in the last interval must still reach this device (bam.maui#42 review).
                 try
                 {
                     DeviceLinkClaim claim = await PasskeySendBoundary.FromBackendAsync(() => backend.ClaimAsync(ticket, token), token).ConfigureAwait(false);
@@ -85,6 +87,8 @@ public sealed class DeviceLinkClient : IDeviceLinkClient
                     {
                         return claim.Options ?? throw new PasskeyException(PasskeyErrorCategory.InvalidServerResponse, "The approved claim carried no creation options.");
                     }
+                    // A pending answer means the server is answering at its pace again.
+                    interval = pace;
                 }
                 catch (PasskeyException passing) when (!token.IsCancellationRequested && IsPassing(passing.Category))
                 {
@@ -95,7 +99,13 @@ public sealed class DeviceLinkClient : IDeviceLinkClient
                     }
                     _runner.LogFailure("device link claim", passing.Category, passing);
                 }
-                await _delay(interval, token).ConfigureAwait(false);
+                TimeSpan left = ticket.ExpiresUtc - _time.GetUtcNow();
+                if (left <= TimeSpan.Zero)
+                {
+                    throw new PasskeyException(PasskeyErrorCategory.ExpiredChallenge, "The link request expired before it was approved.", null, HttpPasskeyBackend.BackendCodes.DeviceLinkExpired);
+                }
+                // The last wait ends at the expiry, so the final claim goes out then, not up to an interval late.
+                await _delay(left < interval ? left : interval, token).ConfigureAwait(false);
             }
         }, cancellationToken);
     }
