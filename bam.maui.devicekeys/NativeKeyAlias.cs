@@ -28,6 +28,18 @@ internal static class NativeKeyAlias
         return Prefix + id.Scope + Separator + id.Alias;
     }
 
+    /// <summary>The prefix every key name in <paramref name="scope"/> starts with.</summary>
+    /// <param name="scope">A valid scope.</param>
+    /// <returns>The prefix, ending in the separator, so one scope never matches another that starts with it.</returns>
+    internal static string ScopePrefix(string scope)
+    {
+        if (!DeviceKeyId.IsValidName(scope))
+        {
+            throw new ArgumentException("The scope is not valid.", nameof(scope));
+        }
+        return Prefix + scope + Separator;
+    }
+
     /// <summary>Reads an id back from a platform name.</summary>
     /// <param name="name">A name from the platform's key store.</param>
     /// <param name="id">The id, when the name is one of ours.</param>
