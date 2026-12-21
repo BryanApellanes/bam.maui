@@ -31,6 +31,32 @@ public sealed record PasskeyRegistrationChallenge
 
     /// <summary>The handle as the backend normalized it, or null when it returned none; completion uses this spelling.</summary>
     public string? Handle { get; init; }
+
+    /// <summary>
+    /// An opaque value the backend uses to find this registration at completion, or null when the backend issued none.
+    /// It works once.  bam.useraccounts#23 refuses a completion without it.
+    /// </summary>
+    public string? CeremonyId { get; init; }
+
+    /// <summary>Names the type only, so the ceremony id never lands in a log through string formatting.</summary>
+    /// <returns>The type name.</returns>
+    public override string ToString() => nameof(PasskeyRegistrationChallenge);
+}
+
+/// <summary>
+/// What the backend returns when adding a passkey to the signed-in account begins.
+/// </summary>
+public sealed record PasskeyAdditionalRegistrationChallenge
+{
+    /// <summary>The creation options to hand to the authenticator.</summary>
+    public required WebAuthnCreationOptions Options { get; init; }
+
+    /// <summary>An opaque value the backend uses to find this registration at completion, or null when it issued none.</summary>
+    public string? CeremonyId { get; init; }
+
+    /// <summary>Names the type only, so the ceremony id never lands in a log through string formatting.</summary>
+    /// <returns>The type name.</returns>
+    public override string ToString() => nameof(PasskeyAdditionalRegistrationChallenge);
 }
 
 /// <summary>

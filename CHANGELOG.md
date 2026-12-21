@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Registration sends back its ceremony id (bam.maui#43)
+
+Changed
+- **`HttpPasskeyBackend`:** sign-up and adding a passkey read the `ceremonyId` the begin returns, and send it back in the completion. bam.useraccounts#23 refuses a registration completion without it, so a stranger can't finish someone else's sign-up. The id is optional on the way in, so the app works against servers from before and after #23.
+- **`IPasskeyBackend`:** three new members, each with a default so an existing backend still compiles and works: `CompleteRegistrationAsync(challenge, request, response)`, `BeginAdditionalRegistrationChallengeAsync()` and `CompleteAdditionalRegistrationAsync(challenge, response, name)`. `PasskeyClient` calls them.
+- **`PasskeyRegistrationChallenge`** gains `CeremonyId`; new `PasskeyAdditionalRegistrationChallenge`. Neither prints its ceremony id.
+
 ### A closed sign-up says so (bam.maui#38)
 
 Changed

@@ -49,6 +49,51 @@ public interface IPasskeyBackend
     /// <returns>The new passkey's credential id, as the server identifies it.</returns>
     Task<string> CompleteAdditionalRegistrationAsync(WebAuthnRegistrationResponse response, string? name = null, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Sign-up: submits the authenticator's response with the challenge its begin returned, so a backend that keys
+    /// registrations by ceremony id (bam.useraccounts#23) can find this one.  <see cref="PasskeyClient"/> calls this
+    /// member.  The default ignores the challenge and calls
+    /// <see cref="CompleteRegistrationAsync(PasskeyRegistrationRequest, WebAuthnRegistrationResponse, CancellationToken)"/>,
+    /// so a backend written before ceremony ids still works.
+    /// </summary>
+    /// <param name="challenge">What <see cref="BeginRegistrationAsync"/> returned.</param>
+    /// <param name="request">The sign-up form, with the handle as the server normalized it.</param>
+    /// <param name="response">The authenticator's registration response.</param>
+    /// <param name="cancellationToken">Cancels the call.</param>
+    /// <returns>The account the server created and signed in.</returns>
+    Task<PasskeySignIn> CompleteRegistrationAsync(PasskeyRegistrationChallenge challenge, PasskeyRegistrationRequest request, WebAuthnRegistrationResponse response, CancellationToken cancellationToken = default)
+    {
+        return CompleteRegistrationAsync(request, response, cancellationToken);
+    }
+
+    /// <summary>
+    /// Adds a passkey to the signed-in account: asks for creation options and the ceremony id that goes with them.
+    /// <see cref="PasskeyClient"/> calls this member.  The default wraps <see cref="BeginAdditionalRegistrationAsync"/>
+    /// with no ceremony id.
+    /// </summary>
+    /// <param name="cancellationToken">Cancels the call.</param>
+    /// <returns>The challenge to hand to the authenticator.</returns>
+    async Task<PasskeyAdditionalRegistrationChallenge> BeginAdditionalRegistrationChallengeAsync(CancellationToken cancellationToken = default)
+    {
+        WebAuthnCreationOptions options = await BeginAdditionalRegistrationAsync(cancellationToken).ConfigureAwait(false);
+        return new PasskeyAdditionalRegistrationChallenge { Options = options };
+    }
+
+    /// <summary>
+    /// Adds a passkey to the signed-in account: submits the authenticator's response with the challenge its begin
+    /// returned.  <see cref="PasskeyClient"/> calls this member.  The default ignores the challenge and calls
+    /// <see cref="CompleteAdditionalRegistrationAsync(WebAuthnRegistrationResponse, string?, CancellationToken)"/>.
+    /// </summary>
+    /// <param name="challenge">What <see cref="BeginAdditionalRegistrationChallengeAsync"/> returned.</param>
+    /// <param name="response">The authenticator's registration response.</param>
+    /// <param name="name">A name for the new passkey, or null.</param>
+    /// <param name="cancellationToken">Cancels the call.</param>
+    /// <returns>The new passkey's credential id, as the server identifies it.</returns>
+    Task<string> CompleteAdditionalRegistrationAsync(PasskeyAdditionalRegistrationChallenge challenge, WebAuthnRegistrationResponse response, string? name = null, CancellationToken cancellationToken = default)
+    {
+        return CompleteAdditionalRegistrationAsync(response, name, cancellationToken);
+    }
+
     /// <summary>Sign-in: asks the server for request options.</summary>
     /// <param name="handle">The account to sign in, or null for username-less (discoverable) sign-in.</param>
     /// <param name="cancellationToken">Cancels the call.</param>
