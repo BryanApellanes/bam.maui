@@ -49,6 +49,9 @@ public sealed class SampleNavigator : IPasskeyNavigator
     /// <inheritdoc />
     public Task SignedOutAsync(PasskeySignOut signOut) => SignInRequestedAsync();
 
+    /// <summary>Whether the app can link devices (<see cref="IDeviceLinkClient.IsAvailable"/>).</summary>
+    public bool LinkingAvailable => _registry.Get<IDeviceLinkClient>().IsAvailable;
+
     /// <summary>Shows the new-device side of device linking.</summary>
     /// <returns>A task that completes when the screen is shown.</returns>
     public Task DeviceLinkRequestedAsync() => ShowRootAsync(new NavigationPage(_registry.Get<LinkThisDevicePage>()));

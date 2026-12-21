@@ -156,7 +156,7 @@ public sealed class ApproveDeviceViewModel : PasskeyFlowViewModel
         {
             PasskeyResult denied = await _links.DenyAsync(preview.LinkId, token);
             return denied.Succeeded ? PasskeyResult<bool>.Success(true) : PasskeyResult<bool>.Failure(denied.Error!);
-        }, _ => Decided(Text.DeviceDeniedTitle), workingText: Text.Updating);
+        }, _ => Decided(Text.DeviceDeniedTitle), typedInput: true, workingText: Text.Updating);
     }
 
     private Task Decided(string title)

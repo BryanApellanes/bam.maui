@@ -15,6 +15,7 @@ public sealed class LinkThisDeviceViewModel : PasskeyFlowViewModel
     private string _platform = string.Empty;
     private DeviceLinkTicket? _ticket;
     private WebAuthnCreationOptions? _approved;
+    private bool _stopped;
 
     /// <summary>Creates the view model.</summary>
     /// <param name="client">The passkey client (capabilities).</param>
@@ -93,11 +94,17 @@ public sealed class LinkThisDeviceViewModel : PasskeyFlowViewModel
 
     /// <summary>
     /// Stops waiting for the approval when the screen goes away, so a left page doesn't keep claiming until the code
-    /// expires.  Only the wait: a passkey prompt that is up is the person's to finish or cancel.
+    /// expires: while the code is requested or shown.  Only that: once approved, a passkey prompt that is up is the
+    /// person's to finish or cancel.
     /// </summary>
     public void StopWaiting()
     {
-        if (ShowsCode && CancelCommand.CanExecute(null))
+        if (IsWorking && !IsApproved)
+        {
+            // Sticky until the next Start: a code request the server answers despite the cancel must not start a wait.
+            _stopped = true;
+        }
+        if (IsWorking && !IsApproved && CancelCommand.CanExecute(null))
         {
             CancelCommand.Execute(null);
         }
@@ -122,9 +129,18 @@ public sealed class LinkThisDeviceViewModel : PasskeyFlowViewModel
     {
         DeviceLinkRequest request = new DeviceLinkRequest { DeviceName = DeviceName.Trim(), Platform = Platform.Trim() };
         _approved = null;
+        _stopped = false;
         return RunAsync(token => _links.RequestLinkAsync(request, token), ticket =>
         {
             _ticket = ticket;
+            if (_stopped)
+            {
+                // The screen went away while the code was requested: no one is there to read it.
+                _ticket = null;
+                Reset();
+                RaiseLink();
+                return Task.CompletedTask;
+            }
             return WaitAsync(ticket);
         }, typedInput: true, workingText: Text.LinkRequesting);
     }

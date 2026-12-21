@@ -352,13 +352,22 @@ public class DeviceLinkScreensShould : UnitTestMenuContainer
             Wait(screen.ApproveCommand.ExecuteAsync());
             bool tryAgain = screen.OffersTryAgain;
             Wait(screen.BackCommand.ExecuteAsync());
-            return new StaleOutcome(tryAgain, screen.ShowsPreview, screen.ApproveCommand.CanExecute(null), screen.ShowsForm);
+            bool previewGone = !screen.ShowsPreview;
+            bool approveAfterBack = screen.ApproveCommand.CanExecute(null);
+            bool formAfterBack = screen.ShowsForm;
+            screen.Code = "abcd-efgh";
+            fixture.Backend.Failures.Remove("link.approveBegin");
+            Wait(screen.CheckCodeCommand.ExecuteAsync());
+            fixture.Backend.Failures["link.deny"] = new PasskeyException(PasskeyErrorCategory.InvalidOptions, null, null, "DeviceLinkCodeInvalid");
+            Wait(screen.DenyCommand.ExecuteAsync());
+            return new StaleOutcome(tryAgain, !previewGone, approveAfterBack, formAfterBack, screen.OffersTryAgain);
         })
         .TheTest
         .ShouldPass<StaleOutcome>((because, outcome) =>
         {
             because.ItsTrue("no Try again that can only fail the same way", !outcome.TryAgain);
             because.ItsTrue("Back drops the stale preview and Approve", !outcome.Preview && !outcome.Approve && outcome.Form);
+            because.ItsTrue("a deny refused for its code offers no Try again either", !outcome.DenyTryAgain);
         })
         .SoBeHappy()
         .UnlessItFailed();
@@ -383,7 +392,20 @@ public class DeviceLinkScreensShould : UnitTestMenuContainer
             };
             Wait(screen.StartCommand.ExecuteAsync());
             int claims = fixture.Log.Calls.Count(call => call == "link.claim");
-            return new LeftOutcome(idle, claims, screen.State, screen.ShowsCode);
+
+            LinkThisDeviceViewModel early = new LinkThisDeviceViewModel(new ScriptedPasskeyClient(), fixture.Client(), fixture.Configuration, new FakePasskeyNavigator());
+            early.DeviceName = "Pixel 9";
+            fixture.Backend.BeforeCall = call =>
+            {
+                if (call == "link.request")
+                {
+                    early.StopWaiting();
+                }
+            };
+            int before = fixture.Log.Calls.Count;
+            Wait(early.StartCommand.ExecuteAsync());
+            string afterEarly = string.Join(",", fixture.Log.Calls.Skip(before));
+            return new LeftOutcome(idle, claims, screen.State, screen.ShowsCode, afterEarly, early.State);
         })
         .TheTest
         .ShouldPass<LeftOutcome>((because, outcome) =>
@@ -391,6 +413,7 @@ public class DeviceLinkScreensShould : UnitTestMenuContainer
             because.ItsTrue("leaving before a code does nothing", outcome.Idle == PasskeyViewState.Ready);
             because.ItsTrue("leaving while waiting stops the claims: " + outcome.Claims, outcome.Claims == 1);
             because.ItsTrue("and the wait ends quietly: " + outcome.State, outcome.State == PasskeyViewState.Ready && !outcome.ShowsCode);
+            because.ItsTrue("leaving while the code is requested never starts the wait: " + outcome.AfterEarly, outcome.AfterEarly == "link.request" && outcome.EarlyState == PasskeyViewState.Ready);
         })
         .SoBeHappy()
         .UnlessItFailed();
@@ -420,9 +443,9 @@ public class DeviceLinkScreensShould : UnitTestMenuContainer
 
     private sealed record HiddenOutcome(bool Before, string Message, bool SignInAfter, bool RunsAfter, bool Raised, bool ManageAfter, bool NoBackend);
 
-    private sealed record StaleOutcome(bool TryAgain, bool Preview, bool Approve, bool Form);
+    private sealed record StaleOutcome(bool TryAgain, bool Preview, bool Approve, bool Form, bool DenyTryAgain);
 
-    private sealed record LeftOutcome(PasskeyViewState Idle, int Claims, PasskeyViewState State, bool ShowsCode);
+    private sealed record LeftOutcome(PasskeyViewState Idle, int Claims, PasskeyViewState State, bool ShowsCode, string AfterEarly, PasskeyViewState EarlyState);
 
     private sealed record WordingOutcome(List<string> Plans, string SignInMessage);
 

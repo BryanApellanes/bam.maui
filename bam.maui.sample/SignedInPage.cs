@@ -106,6 +106,14 @@ public sealed class SignedInPage : ContentPage
         }
     }
 
+    /// <inheritdoc />
+    protected override void OnAppearing()
+    {
+        base.OnAppearing();
+        // Follows the library's entry points: hidden once the server is known not to link devices.
+        _link.IsVisible = _navigator.LinkingAvailable;
+    }
+
     /// <summary>Opens the platform's passkey guidance in the browser; a device with no browser leaves the page as it is.</summary>
     /// <returns>A task that completes when the browser has been asked.</returns>
     public static async Task OpenGuidanceAsync()
@@ -114,9 +122,11 @@ public sealed class SignedInPage : ContentPage
         {
             await Launcher.Default.OpenAsync(SampleHelp.PasskeyGuidance(DeviceInfo.Current.Platform));
         }
-        catch (FeatureNotSupportedException)
+        catch (Exception)
         {
-            // Nothing can open a link here; the sample has nothing else to offer.
+            // Nothing can open a link here (FeatureNotSupportedException, or Android's ActivityNotFoundException when no
+            // app handles https). The click handler is async void, so nothing may escape it; the sample has nothing
+            // else to offer.
         }
     }
 
