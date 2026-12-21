@@ -86,6 +86,21 @@ public sealed class PasskeyText
     /// <summary>The heading of an error screen when registration failed.</summary>
     public string RegistrationFailedTitle { get; set; } = "Couldn't create the passkey";
 
+    /// <summary>The heading of an error screen when the backend isn't taking sign-ups (bam.maui#38).</summary>
+    public string SignUpClosedTitle { get; set; } = "Sign-up is closed";
+
+    /// <summary>The message when the backend isn't taking sign-ups: the passkey wasn't the problem.</summary>
+    public string SignUpClosedMessage { get; set; } = "This service isn't taking new accounts right now. If you already have one, sign in.";
+
+    /// <summary>The heading of an error screen when sign-up needs an invite code (bam.maui#38).</summary>
+    public string InviteRequiredTitle { get; set; } = "Invite code needed";
+
+    /// <summary>The message when the invite code typed on the form wasn't accepted.</summary>
+    public string InviteNotAcceptedMessage { get; set; } = "That invite code wasn't accepted. Check it and try again.";
+
+    /// <summary>The message when sign-up needs an invite code and this app doesn't ask for one.</summary>
+    public string InviteRequiredMessage { get; set; } = "Sign-up here needs an invite code, and this app can't take one.";
+
     /// <summary>The heading of an error screen when the device can't use passkeys.</summary>
     public string UnavailableTitle { get; set; } = "Passkeys aren't available";
 

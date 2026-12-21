@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### A closed sign-up says so (bam.maui#38)
+
+Changed
+- **`PasskeyRecovery`:** a sign-up the backend refuses as `SignUpClosed` shows "Sign-up is closed" and offers Sign in instead; one refused as `InviteRequired` shows "Invite code needed". Before, both read "Couldn't create the passkey" and blamed the passkey (the owner hit this on whoiam.is, whose sign-up is owner-only). New `PasskeyText` members: `SignUpClosedTitle`, `SignUpClosedMessage`, `InviteRequiredTitle`, `InviteNotAcceptedMessage`, `InviteRequiredMessage`.
+
+Added
+- **Sample:** `askForInviteCode` in the sample's settings, for a level whose sign-up is by invite.
+
 ### A late cancel no longer hides what the server did (bam.maui#35)
 
 Changed
