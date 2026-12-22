@@ -13,6 +13,7 @@
     <ProjectReference Include="$(BamFrameworkRoot)bam.console\bam.console\bam.console.csproj" />
     <ProjectReference Include="$(BamFrameworkRoot)bam.test\bam.test\bam.test.csproj" />
     <ProjectReference Include="..\bam.maui\bam.maui.csproj" />
+    <ProjectReference Include="..\bam.maui.devicekeys\bam.maui.devicekeys.csproj" />
   </ItemGroup>
 
   <!-- The sample app's platform-free parts, compiled in so its settings and text are tested without a device. -->
@@ -23,6 +24,8 @@
     <Compile Include="..\bam.maui.sample\SampleWindowClosedException.cs" Link="Sample\SampleWindowClosedException.cs" />
     <Compile Include="..\bam.maui.sample\SampleApp.cs" Link="Sample\SampleApp.cs" />
     <Compile Include="..\bam.maui.sample\SampleHelp.cs" Link="Sample\SampleHelp.cs" />
+    <Compile Include="..\bam.maui.sample\DeviceKeyDemo.cs" Link="Sample\DeviceKeyDemo.cs" />
+    <Compile Include="..\bam.maui.sample\DeviceKeyPage.cs" Link="Sample\DeviceKeyPage.cs" />
     <EmbeddedResource Include="..\bam.maui.sample\samplesettings.prod.json" LogicalName="samplesettings.json" Link="Sample\samplesettings.prod.json" />
     <EmbeddedResource Include="..\bam.maui.sample\samplesettings.test.json" LogicalName="samplesettings.test.json" Link="Sample\samplesettings.test.json" />
     <EmbeddedResource Include="..\bam.maui.sample\samplesettings.dev.json" LogicalName="samplesettings.dev.json" Link="Sample\samplesettings.dev.json" />

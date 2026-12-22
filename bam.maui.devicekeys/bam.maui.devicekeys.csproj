@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<Import Project="..\build\BamMauiPlatformTargets.props" />
+
+	<!-- Native device-key stores (bam.maui#27): Bam.Encryption.DeviceKeys.IDeviceKeyStore over the Android Keystore and
+	     the Apple Secure Enclave.  A project of its own, so an app that only signs in with passkeys (bam.maui) doesn't
+	     take bam.encryption and its BouncyCastle dependency. -->
+	<PropertyGroup>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<Nullable>enable</Nullable>
+		<RootNamespace>Bam.Maui.DeviceKeys</RootNamespace>
+		<GenerateDocumentationFile>true</GenerateDocumentationFile>
+
+		<SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios'">15.0</SupportedOSPlatformVersion>
+		<SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'maccatalyst'">15.0</SupportedOSPlatformVersion>
+		<SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">21.0</SupportedOSPlatformVersion>
+		<SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">10.0.17763.0</SupportedOSPlatformVersion>
+		<TargetPlatformMinVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">10.0.17763.0</TargetPlatformMinVersion>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<PackageReference Include="Microsoft.Maui.Controls" Version="10.0.20" />
+	</ItemGroup>
+
+	<PropertyGroup>
+		<BamTargetPlatform>$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)'))</BamTargetPlatform>
+	</PropertyGroup>
+
+	<!-- Each platform's store compiles only where its API exists; the planning they share compiles everywhere. -->
+	<ItemGroup>
+		<Compile Remove="Native/Android/**" Condition="'$(BamTargetPlatform)' != 'android'" />
+		<Compile Remove="Native/Apple/**" Condition="'$(BamTargetPlatform)' != 'ios' And '$(BamTargetPlatform)' != 'maccatalyst'" />
+		<InternalsVisibleTo Include="bam.maui.tests" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<ProjectReference Include="$(BamFrameworkRoot)bam.encryption\bam.encryption\bam.encryption.csproj" />
+	</ItemGroup>
+
+</Project>
