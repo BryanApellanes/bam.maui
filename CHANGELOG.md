@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### An undefined theme mode is refused (bam.maui#29)
+
+Fixed
+- `PasskeyBranding.Validate` throws `ArgumentException` naming `PasskeyBranding.ThemeMode` when it isn't `System`, `Light` or `Dark` (for example `(PasskeyThemeMode)7`), as it already does for colours. Before, `PasskeyTheme` treated such a value like an unknown mode.
+
 ### A nuget.org package from a tag (bam.maui#33)
 
 Added

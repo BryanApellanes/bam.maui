@@ -98,7 +98,10 @@ public class PasskeyConfigurationShould : UnitTestMenuContainer
                 BrandingThrows(b => b.BackgroundColor = null!),
                 BrandingThrows(b => b.CornerRadius = -1),
                 BrandingThrows(b => b.CornerRadius = double.NaN),
-                !BrandingThrows(b => { b.Logo = "logo.png"; b.FontFamily = "Brand"; b.ThemeMode = PasskeyThemeMode.Dark; b.CornerRadius = 0; }));
+                !BrandingThrows(b => { b.Logo = "logo.png"; b.FontFamily = "Brand"; b.ThemeMode = PasskeyThemeMode.Dark; b.CornerRadius = 0; }),
+                !BrandingThrows(b => b.ThemeMode = PasskeyThemeMode.System) && !BrandingThrows(b => b.ThemeMode = PasskeyThemeMode.Light),
+                BrandingError(b => b.ThemeMode = (PasskeyThemeMode)7),
+                BrandingError(b => b.ThemeMode = (PasskeyThemeMode)(-1)));
         })
         .TheTest
         .ShouldPass<BrandingOutcome>((because, outcome) =>
@@ -113,6 +116,9 @@ public class PasskeyConfigurationShould : UnitTestMenuContainer
             because.ItsTrue("a negative radius is refused", outcome.NegativeRadius);
             because.ItsTrue("a NaN radius is refused", outcome.NanRadius);
             because.ItsTrue("logo, font, dark theme and square corners are accepted", outcome.OptionalValuesAccepted);
+            because.ItsTrue("the system and light theme modes are accepted", outcome.OtherThemeModesAccepted);
+            because.ItsTrue($"an undefined theme mode past the last is refused, naming the member (got '{outcome.UndefinedThemeMode}')", outcome.UndefinedThemeMode.Contains("PasskeyBranding.ThemeMode 7"));
+            because.ItsTrue($"a negative theme mode is refused, naming the member (got '{outcome.NegativeThemeMode}')", outcome.NegativeThemeMode.Contains("PasskeyBranding.ThemeMode -1"));
         })
         .SoBeHappy()
         .UnlessItFailed();
@@ -283,6 +289,22 @@ public class PasskeyConfigurationShould : UnitTestMenuContainer
         }
     }
 
+    /// <summary>The message Validate throws after <paramref name="mutate"/>, or an empty string when it accepts.</summary>
+    private static string BrandingError(Action<PasskeyBranding> mutate)
+    {
+        PasskeyBranding branding = new PasskeyBranding { ApplicationName = "Example" };
+        mutate(branding);
+        try
+        {
+            branding.Validate();
+            return string.Empty;
+        }
+        catch (ArgumentException exception)
+        {
+            return exception.Message;
+        }
+    }
+
     private static bool BrandingThrows(Action<PasskeyBranding> mutate)
     {
         PasskeyBranding branding = new PasskeyBranding { ApplicationName = "Example" };
@@ -315,7 +337,7 @@ public class PasskeyConfigurationShould : UnitTestMenuContainer
 
     private sealed record RejectionOutcome(bool BlankRpId, bool RpIdWithScheme, bool RpIdWithPort, bool RpIdMixedCase, string MalformedAccepted, string WellFormedRefused, bool NullFeatures, bool NullBranding, bool NullMessages, bool NothingEnabled, bool UsernameLessWithoutAuthentication, bool RegistrationOnlyAccepted, bool BlankMessage);
 
-    private sealed record BrandingOutcome(bool DefaultsValid, bool ArgbAccepted, bool BlankName, bool NamedColour, bool ShortColour, bool ColourWithNewline, bool NullColour, bool NegativeRadius, bool NanRadius, bool OptionalValuesAccepted);
+    private sealed record BrandingOutcome(bool DefaultsValid, bool ArgbAccepted, bool BlankName, bool NamedColour, bool ShortColour, bool ColourWithNewline, bool NullColour, bool NegativeRadius, bool NanRadius, bool OptionalValuesAccepted, bool OtherThemeModesAccepted, string UndefinedThemeMode, string NegativeThemeMode);
 
     private sealed record CapabilityOutcome(bool DefaultSupported, PasskeyAvailability DefaultAvailability, PasskeyErrorCategory Available, bool AvailableSupported, PasskeyErrorCategory NotSupported, PasskeyErrorCategory OldOs, PasskeyErrorCategory MissingProvider, PasskeyErrorCategory NoDeviceSecurity, string Platform, bool UnsupportedAuthenticatorSupported);
 

@@ -71,7 +71,8 @@ public sealed class PasskeyBranding
     public PasskeyThemeMode ThemeMode { get; set; } = PasskeyThemeMode.System;
 
     /// <summary>Checks the brand values are usable.</summary>
-    /// <exception cref="ArgumentException">The application name is blank, a colour is not a hex colour, or the radius is negative.</exception>
+    /// <exception cref="ArgumentException">The application name is blank, a colour is not a hex colour, the radius is negative,
+    /// or the theme mode isn't one of <see cref="PasskeyThemeMode"/>'s values.</exception>
     public void Validate()
     {
         if (string.IsNullOrWhiteSpace(ApplicationName))
@@ -89,6 +90,10 @@ public sealed class PasskeyBranding
         if (CornerRadius < 0 || double.IsNaN(CornerRadius) || double.IsInfinity(CornerRadius))
         {
             throw new ArgumentException("PasskeyBranding.CornerRadius must be zero or a positive number.");
+        }
+        if (!Enum.IsDefined(ThemeMode))
+        {
+            throw new ArgumentException($"PasskeyBranding.ThemeMode {(int)ThemeMode} is not a theme mode (System, Light or Dark).");
         }
     }
 
