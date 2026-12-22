@@ -111,7 +111,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sha=$(sha256sum "$RUNNER_TEMP/nuget/bam.maui.$VERSION.nupkg" | cut -d' ' -f1)
+          # From stdin: given a path with backslashes (RUNNER_TEMP is D:\a\_temp), sha256sum escapes the line and
+          # prefixes the hash with a backslash.
+          sha=$(sha256sum < "$RUNNER_TEMP/nuget/bam.maui.$VERSION.nupkg" | cut -d' ' -f1)
+          [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::couldn't hash the package (got '$sha')"; exit 1; }
           echo "bam.maui.$VERSION.nupkg sha256 $sha"
           echo "sha256=$sha" >> "$GITHUB_OUTPUT"
           mkdir -p "$RUNNER_TEMP/handoff"
@@ -171,7 +174,8 @@ jobs:
           [ "$v" = "$PACKED_VERSION" ] || { echo "::error::the tag says $v but pack built $PACKED_VERSION"; exit 1; }
           package="$RUNNER_TEMP/handoff/bam.maui.$v.nupkg"
           [ "$(ls "$RUNNER_TEMP/handoff")" = "bam.maui.$v.nupkg" ] || { echo "::error::the hand-off holds: $(ls "$RUNNER_TEMP/handoff")"; exit 1; }
-          sha=$(sha256sum "$package" | cut -d' ' -f1)
+          sha=$(sha256sum < "$package" | cut -d' ' -f1)
+          [[ "$PACKED_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::pack's hash '$PACKED_SHA256' isn't a SHA-256"; exit 1; }
           [ "$sha" = "$PACKED_SHA256" ] || { echo "::error::$package has sha256 $sha, not the $PACKED_SHA256 pack checked"; exit 1; }
           echo "PACKAGE=$package" >> "$GITHUB_ENV"
           echo "VERSION=$v" >> "$GITHUB_ENV"
