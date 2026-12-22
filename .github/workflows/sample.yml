@@ -73,7 +73,7 @@ jobs:
           dotnet build bam.maui.tests/bam.maui.tests.csproj -c Debug -nologo
           dotnet run --no-build --project bam.maui.tests/bam.maui.tests.csproj -- --ut | tee "$RUNNER_TEMP/tests.txt"
           # bamtest ends with "Test Summary: <n> passed, <n> failed, <n> skipped".
-          grep -q -E "Test Summary: [0-9]+ passed, 0 failed" "$RUNNER_TEMP/tests.txt"
+          grep -q -E "Test Summary: [1-9][0-9]* passed, 0 failed" "$RUNNER_TEMP/tests.txt"
 
       - name: Refuse a package without platform targets (bam.maui#15)
         working-directory: bamtk/submodules/bam.maui

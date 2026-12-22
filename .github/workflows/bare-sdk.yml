@@ -1,0 +1,172 @@
+# Restores and tests bam.maui on a bare .NET SDK, with no workload installed, on Linux and Windows (bam.maui#14).
+# bam.maui#12 made a net10.0-only build restore without the MAUI workload; this keeps a later csproj edit from
+# bringing NETSDK1147 back. sample.yml covers the full build with the workload.
+# On Linux the job fails if any workload is installed. On a hosted Windows runner `dotnet workload list` also shows
+# Visual Studio's workloads (Installation Source: VS) for an SDK installed to its own folder, but that SDK can't use
+# them: run 51155284743 restored net10.0-android and got NETSDK1147 asking for android and maui-android. So on Windows
+# a negative control does that restore and fails the job unless it fails that way. On both, each switch must leave
+# the target framework list at net10.0 alone, for bam.maui and bam.maui.devicekeys, so no platform target (which is
+# what needs a workload) is built.
+# Like sample.yml, it checks bamtk out and puts this repository at submodules/bam.maui; the framework repositories
+# are public and read over anonymous https.
+name: bare-sdk
+
+# Pull requests only: every change to main goes through one (the repository ruleset requires it).
+on:
+  pull_request:
+    branches: [ "main" ]
+    paths-ignore:
+      - "**.md"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bare-sdk-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BAM_ARG_STYLE: Posix
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  # Only the SDK installed below is used: no machine-wide install, and so no workload the image may carry.
+  DOTNET_MULTILEVEL_LOOKUP: "0"
+
+jobs:
+  bare:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, windows-latest ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - name: Check out bamtk
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: BryanApellanes/bamtk
+          ref: bamtk
+          path: bamtk
+          submodules: false
+          persist-credentials: false
+
+      - name: Check out this repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: bamtk/submodules/bam.maui
+          persist-credentials: false
+
+      - name: Check out the framework bam.maui uses
+        working-directory: bamtk
+        shell: bash
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          bash submodules/bam.maui/build/init-framework.sh --depth 1
+
+      - name: Install a bare .NET 10 SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/dotnet"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            curl -fsSL https://dot.net/v1/dotnet-install.ps1 -o "$RUNNER_TEMP/dotnet-install.ps1"
+            pwsh -NoProfile -File "$RUNNER_TEMP/dotnet-install.ps1" -Channel 10.0 -InstallDir "$root"
+          else
+            curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
+            bash "$RUNNER_TEMP/dotnet-install.sh" --channel 10.0 --install-dir "$root"
+          fi
+          echo "DOTNET_ROOT=$root" >> "$GITHUB_ENV"
+          echo "$root" >> "$GITHUB_PATH"
+
+      - name: Show the SDK
+        shell: bash
+        run: dotnet --info
+
+      - name: Confirm no workload is installed (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet workload list | tr -d '\r' | tee "$RUNNER_TEMP/workloads.txt"
+          # The rows between the dashed rule and the first blank line are the installed workloads; there must be none.
+          if ! grep -qE '^-+$' "$RUNNER_TEMP/workloads.txt"; then
+            echo "::error::dotnet workload list printed no table, so the guard can't tell what is installed"
+            exit 1
+          fi
+          installed=$(awk '/^-+$/{rows=1; next} rows && /^[[:space:]]*$/{exit} rows{print}' "$RUNNER_TEMP/workloads.txt")
+          if [ -n "$installed" ]; then
+            echo "::error::a workload is installed, so this run doesn't show a bare SDK works: $installed"
+            exit 1
+          fi
+
+      - name: Confirm each switch leaves net10.0 alone
+        working-directory: bamtk/submodules/bam.maui
+        shell: bash
+        run: |
+          set -euo pipefail
+          check() {
+            local label="$1"; shift
+            local project frameworks
+            for project in bam.maui/bam.maui.csproj bam.maui.devicekeys/bam.maui.devicekeys.csproj; do
+              frameworks=$(dotnet msbuild "$project" -getProperty:TargetFrameworks "$@" | tr -d '\r' | tail -1)
+              echo "$project, $label: $frameworks"
+              if [ "$frameworks" != "net10.0" ]; then
+                echo "::error::$project with $label gives TargetFrameworks '$frameworks', not net10.0 alone, so it would need a workload"
+                return 1
+              fi
+            done
+          }
+          check "-p:BamPlatformTargets=false" -p:BamPlatformTargets=false
+          check "-p:SolutionFileName=bamtk.sln" -p:SolutionFileName=bamtk.sln
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            check "no switch (Linux)"
+          fi
+
+      - name: Negative control - android can't restore (Windows)
+        if: runner.os == 'Windows'
+        working-directory: bamtk/submodules/bam.maui
+        shell: bash
+        run: |
+          set +e -uo pipefail
+          # Restores the android target alone. If this SDK could use Visual Studio's android workload, this succeeds.
+          dotnet restore bam.maui/bam.maui.csproj -p:TargetFrameworks=net10.0-android > "$RUNNER_TEMP/control.txt" 2>&1
+          code=$?
+          grep -E "NETSDK|error" "$RUNNER_TEMP/control.txt" | head -10
+          if [ "$code" -eq 0 ]; then
+            echo "::error::a net10.0-android restore succeeded, so this SDK has the android workload and isn't bare"
+            exit 1
+          fi
+          if ! grep -E "NETSDK1147" "$RUNNER_TEMP/control.txt" | grep -qi "android"; then
+            echo "::error::the net10.0-android restore failed, but not with NETSDK1147 naming an android workload, so it proves nothing"
+            exit 1
+          fi
+          echo "control: a net10.0-android restore fails with NETSDK1147 naming android, so this SDK has no android workload"
+
+      - name: Restore and run the unit tests without the platform targets
+        working-directory: bamtk/submodules/bam.maui
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet restore bam.maui.tests/bam.maui.tests.csproj -p:BamPlatformTargets=false
+          dotnet build bam.maui.tests/bam.maui.tests.csproj --no-restore -c Debug -nologo -p:BamPlatformTargets=false
+          dotnet run --no-build --project bam.maui.tests/bam.maui.tests.csproj -- --ut < /dev/null | tee "$RUNNER_TEMP/tests.txt"
+          # bamtest ends with "Test Summary: <n> passed, <n> failed, <n> skipped".
+          grep -q -E "Test Summary: [1-9][0-9]* passed, 0 failed" "$RUNNER_TEMP/tests.txt"
+
+      - name: Restore the library as bamtk.sln does
+        working-directory: bamtk/submodules/bam.maui
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet restore bam.maui/bam.maui.csproj -p:SolutionFileName=bamtk.sln
+          dotnet restore bam.maui.devicekeys/bam.maui.devicekeys.csproj -p:SolutionFileName=bamtk.sln
+
+      - name: Restore the library with no switch (Linux has no platform targets)
+        if: runner.os == 'Linux'
+        working-directory: bamtk/submodules/bam.maui
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet restore bam.maui/bam.maui.csproj
+          dotnet restore bam.maui.devicekeys/bam.maui.devicekeys.csproj
