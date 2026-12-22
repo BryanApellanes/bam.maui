@@ -21,7 +21,7 @@ namespace Bam.Maui.Passkeys;
 /// </summary>
 public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
 {
-    /// <summary>The header every state-changing request to the account endpoints must carry.</summary>
+    /// <summary>The header sent on every request to the account endpoints, GET included; state-changing requests must carry it.</summary>
     public const string RequestHeaderName = "X-Bam-Account";
 
     /// <summary>The value sent in <see cref="RequestHeaderName"/>; the endpoints accept any non-empty value.</summary>

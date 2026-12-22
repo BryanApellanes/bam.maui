@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Docs for integrators (bam.maui#32)
+
+Added
+- `docs/getting-started.md`, `docs/branding.md`, `docs/backend-contract.md` and `docs/troubleshooting.md`, linked from a new root `README.md`, which is the pages site's index.
+
+Fixed
+- `bam.maui/README.md`: the HTTP backend table gains the key-set recovery routes, `ceremonyId` on the two completes, and the recovery fields on `GET passkeys`. The refusal table lists every code the client maps. The management rows quote the real `PasskeyText` defaults and say a device shows only from a custom backend (bam.maui#66). The theme note names the four resources `PasskeyTheme` rewrites.
+- `bam.maui.sample/README.md`: the settings table has `askForInviteCode`.
+- `HttpPasskeyBackend.RequestHeaderName`'s summary says the header goes on every request, GET included.
+
 ### A Windows cancel that lands before the prompt opens is reported as a cancel (bam.maui#8)
 
 Fixed
