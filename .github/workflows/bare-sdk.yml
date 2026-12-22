@@ -1,11 +1,12 @@
 # Restores and tests bam.maui on a bare .NET SDK, with no workload installed, on Linux and Windows (bam.maui#14).
 # bam.maui#12 made a net10.0-only build restore without the MAUI workload; this keeps a later csproj edit from
 # bringing NETSDK1147 back. sample.yml covers the full build with the workload.
-# Linux is the bare-SDK proof: the job fails if any workload is installed. On a hosted Windows runner, `dotnet workload
-# list` also shows Visual Studio's workloads (Installation Source: VS) for an SDK installed to its own folder, so that
-# guard can't be used there. Instead a negative control shows the SDK can't actually restore a platform target: a plain
-# restore of bam.maui (which adds them on Windows) must fail with NETSDK1147. On both, each switch must leave the target
-# framework list at net10.0 alone, for bam.maui and bam.maui.devicekeys.
+# Linux is the bare-SDK proof: the job fails if any workload is installed. A hosted Windows runner can't be made bare:
+# Visual Studio's workloads (android, ios, maccatalyst, maui-windows, wasm-tools) are registered machine-wide, and an SDK
+# installed to its own folder both lists them and uses them. A plain restore of bam.maui there (run 51151385718) asked
+# only for maui-tizen, the one MAUI workload Visual Studio doesn't install, so the others had resolved. So on both
+# OSes the job checks what a workload-free restore depends on: each switch must leave the target framework list at
+# net10.0 alone, for bam.maui and bam.maui.devicekeys, so no platform target (which is what needs a workload) is built.
 # Like sample.yml, it checks bamtk out and puts this repository at submodules/bam.maui; the framework repositories
 # are public and read over anonymous https.
 name: bare-sdk
@@ -117,27 +118,6 @@ jobs:
           if [ "$RUNNER_OS" = "Linux" ]; then
             check "no switch (Linux)"
           fi
-
-      - name: Negative control - a platform target can't restore (Windows)
-        if: runner.os == 'Windows'
-        working-directory: bamtk/submodules/bam.maui
-        shell: bash
-        run: |
-          set +e -uo pipefail
-          # With no switch, bam.maui adds android, ios, maccatalyst and windows here. If this SDK had those workloads the
-          # restore would succeed, and the Visual Studio rows in `dotnet workload list` would be real for this SDK.
-          dotnet restore bam.maui/bam.maui.csproj > "$RUNNER_TEMP/control.txt" 2>&1
-          code=$?
-          tail -15 "$RUNNER_TEMP/control.txt"
-          if [ "$code" -eq 0 ]; then
-            echo "::error::a plain restore of bam.maui succeeded, so this SDK can restore platform targets and isn't bare"
-            exit 1
-          fi
-          if ! grep -q "NETSDK1147" "$RUNNER_TEMP/control.txt"; then
-            echo "::error::the plain restore failed, but not with NETSDK1147 (a missing workload), so it proves nothing"
-            exit 1
-          fi
-          echo "control: the plain restore fails with NETSDK1147, so this SDK has no platform workload"
 
       - name: Restore and run the unit tests without the platform targets
         working-directory: bamtk/submodules/bam.maui
