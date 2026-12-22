@@ -270,6 +270,32 @@ public class DeviceLinkClientShould : UnitTestMenuContainer
     }
 
     [UnitTest]
+    public void KeepAnAddressOnTheAccountSitesOwnNonDefaultPort()
+    {
+        After.Setup(reg => reg.Set(new FakeAccountEndpoints()))
+        .When<FakeAccountEndpoints>("requests against an account endpoint on :8443, with an address on :8443 and one on the default port", (endpoints, reg) =>
+        {
+            endpoints.Respond(HttpStatusCode.OK, Opened("https://example.com:8443/account/manage", 5));
+            endpoints.Respond(HttpStatusCode.OK, Opened("https://example.com/account/manage", 5));
+            PasskeyHttpBackendOptions options = new PasskeyHttpBackendOptions { AccountEndpoint = new Uri("https://example.com:8443/account/") };
+            using HttpPasskeyBackend passkeys = HttpPasskeyBackend.Create(PasskeyClientFixture.ValidConfiguration(), options, endpoints);
+            HttpDeviceLinkBackend links = new HttpDeviceLinkBackend(passkeys);
+            DeviceLinkRequest request = new DeviceLinkRequest { DeviceName = "Pixel", Platform = "Android" };
+            string? samePort = links.RequestAsync(request).GetAwaiter().GetResult().VerificationUri;
+            string? defaultPort = links.RequestAsync(request).GetAwaiter().GetResult().VerificationUri;
+            return new PortOutcome(samePort, defaultPort);
+        })
+        .TheTest
+        .ShouldPass<PortOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("the account site's own port is kept: " + outcome.SamePort, outcome.SamePort == "https://example.com:8443/account/manage");
+            because.ItsTrue("the same host on the default port is another server: " + outcome.DefaultPort, outcome.DefaultPort is null);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
     public void SayLinkingIsOffWhenNothingCanLink()
     {
         After.Setup(reg => reg.Set(new DeviceLinkFixture()))
@@ -409,6 +435,8 @@ public class DeviceLinkClientShould : UnitTestMenuContainer
     private sealed record OffOutcome(PasskeyErrorCategory? NoBackendCategory, string? NoBackendCode, PasskeyErrorCategory? ManagementOffCategory, string ManagementOffCalls, PasskeyErrorCategory? UnsupportedCategory, string UnsupportedCalls);
 
     private sealed record LateOutcome(string? OptionsJson, string? Code, int LastWait, bool ClaimedAtExpiry);
+
+    private sealed record PortOutcome(string? SamePort, string? DefaultPort);
 
     private sealed record AddressOutcome(string? Https, string? Http, PasskeyErrorCategory? OutOfBounds, bool AtCapKept, string? OverCap, string? SentLong, string? GrewLong, string Previews, string Others);
 
