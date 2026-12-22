@@ -340,7 +340,7 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
         // (409 KeySetHandoverRequired), and ignore it everywhere it changes nothing.
         string path = Routes.Passkeys + "/" + credentialId + (keySet == PasskeyKeySetRemoval.KeepKeySet ? "?keySet=keep" : string.Empty);
         JsonElement root = await SendAsync(HttpMethod.Delete, path, Routes.PasskeyById, null, cancellationToken).ConfigureAwait(false);
-        return Ended(ReadSignOut(root, Routes.PasskeyById));
+        return ReadEndingSignOut(root, Routes.PasskeyById);
     }
 
     /// <inheritdoc />
@@ -382,7 +382,7 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
             WriteCredential(writer, response.Json);
         });
         JsonElement root = await SendAsync(HttpMethod.Post, Routes.Passkeys + "/" + credentialId + "/handover/complete", Routes.HandoverComplete, body, cancellationToken).ConfigureAwait(false);
-        return Ended(ReadSignOut(root, Routes.HandoverComplete));
+        return ReadEndingSignOut(root, Routes.HandoverComplete);
     }
 
     /// <inheritdoc />
@@ -430,9 +430,7 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
             WriteCredential(writer, response.Json);
         });
         JsonElement root = await SendAsync(HttpMethod.Post, Routes.RecoveryComplete, Routes.RecoveryComplete, body, cancellationToken).ConfigureAwait(false);
-        // The jar is cleared on signedOut before the rest is read: a reply that ends the session but is otherwise
-        // malformed must not leave the old cookie to be sent again (bam.maui#24).
-        PasskeySignOut signOut = Ended(ReadSignOut(root, Routes.RecoveryComplete));
+        PasskeySignOut signOut = ReadEndingSignOut(root, Routes.RecoveryComplete);
         DateTime effectiveUtc = RequiredDate(root, "effectiveUtc", Routes.RecoveryComplete);
         return new PasskeyRecoveryStarted { SignOut = signOut, EffectiveUtc = effectiveUtc };
     }
@@ -448,14 +446,17 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
         await SendAsync(HttpMethod.Post, "keyset/recovery/" + recoveryId + "/cancel", Routes.RecoveryCancel, body, cancellationToken).ConfigureAwait(false);
     }
 
-    // A removal that ended the session (the session was opened with the removed passkey): the old cookie is never sent again.
-    private PasskeySignOut Ended(PasskeySignOut signOut)
+    // A call that ended the session (a removal of the passkey the session was opened with, a handover, a key-set recovery):
+    // the old cookie is never sent again.  The jar is cleared as soon as signedOut says so, before nextUrl or anything
+    // else in the reply is checked, so a reply that ends the session but is otherwise malformed doesn't keep it
+    // (bam.maui#24).
+    private PasskeySignOut ReadEndingSignOut(JsonElement root, string route)
     {
-        if (signOut.SignedOut)
+        if (ReadSignedOut(root, route))
         {
             _cookieJar?.Clear();
         }
-        return signOut;
+        return ReadSignOut(root, route);
     }
 
     /// <inheritdoc />
@@ -830,16 +831,21 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
 
     private static PasskeySignOut ReadSignOut(JsonElement root, string route)
     {
+        return new PasskeySignOut
+        {
+            SignedOut = ReadSignedOut(root, route),
+            NextUrl = SitePathOrNull(OptionalString(root, "nextUrl", route))
+        };
+    }
+
+    private static bool ReadSignedOut(JsonElement root, string route)
+    {
         if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("signedOut", out JsonElement signedOut)
             || (signedOut.ValueKind != JsonValueKind.True && signedOut.ValueKind != JsonValueKind.False))
         {
             throw Invalid(route, "has no signedOut");
         }
-        return new PasskeySignOut
-        {
-            SignedOut = signedOut.GetBoolean(),
-            NextUrl = SitePathOrNull(OptionalString(root, "nextUrl", route))
-        };
+        return signedOut.GetBoolean();
     }
 
     private static void RequireSendable(string credentialId)

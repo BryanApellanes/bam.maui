@@ -82,38 +82,58 @@ public class KeySetRecoveryShould : UnitTestMenuContainer
     }
 
     [UnitTest]
-    public void ForgetTheSessionWhenAnEndedRecoveryHasNoDate()
+    public void ForgetTheSessionWhenAnEndingReplyIsMalformed()
     {
         After.Setup(reg => reg.Set(new FakeAccountEndpoints()))
-        .When<FakeAccountEndpoints>("signs in, completes a recovery whose reply ends the session but has no date, then cancels", (fake, reg) =>
+        .When<FakeAccountEndpoints>("three times signs in, gets a reply that ends the session but is malformed (a recovery with no date, a recovery with a numeric nextUrl, a removal with a numeric nextUrl), then sends one more request", (fake, reg) =>
         {
             fake.Respond(HttpStatusCode.OK, "{\"handle\":\"ada\"}", SessionCookie)
                 .Respond(HttpStatusCode.Accepted, "{\"signedOut\":true,\"nextUrl\":\"/account/signedout\"}")
+                .Respond(HttpStatusCode.NoContent, null)
+                .Respond(HttpStatusCode.OK, "{\"handle\":\"ada\"}", SessionCookie)
+                .Respond(HttpStatusCode.Accepted, "{\"signedOut\":true,\"nextUrl\":5,\"effectiveUtc\":\"2026-11-29T12:00:00Z\"}")
+                .Respond(HttpStatusCode.NoContent, null)
+                .Respond(HttpStatusCode.OK, "{\"handle\":\"ada\"}", SessionCookie)
+                .Respond(HttpStatusCode.OK, "{\"signedOut\":true,\"nextUrl\":5}")
                 .Respond(HttpStatusCode.NoContent, null);
             using HttpPasskeyBackend backend = HttpPasskeyBackend.Create(PasskeyClientFixture.ValidConfiguration(), null, fake);
-            backend.CompleteAuthenticationAsync(new PasskeyAuthenticationChallenge { Options = new WebAuthnRequestOptions("{}"), CeremonyId = "c-1" }, new WebAuthnAssertionResponse(Credential)).GetAwaiter().GetResult();
-            PasskeyErrorCategory? refused = null;
-            try
-            {
-                backend.CompleteKeySetRecoveryAsync(new PasskeyRecoveryChallenge { Options = new WebAuthnRequestOptions("{}"), RecoveryId = "cmVj" }, new WebAuthnAssertionResponse(Credential)).GetAwaiter().GetResult();
-            }
-            catch (PasskeyException exception)
-            {
-                refused = exception.Category;
-            }
-            backend.CancelKeySetRecoveryAsync("cmVj").GetAwaiter().GetResult();
+            PasskeyRecoveryChallenge challenge = new PasskeyRecoveryChallenge { Options = new WebAuthnRequestOptions("{}"), RecoveryId = "cmVj" };
+            string undated = Ending(backend, () => backend.CompleteKeySetRecoveryAsync(challenge, new WebAuthnAssertionResponse(Credential)));
+            string recoveryNext = Ending(backend, () => backend.CompleteKeySetRecoveryAsync(challenge, new WebAuthnAssertionResponse(Credential)));
+            string removalNext = Ending(backend, () => backend.DeletePasskeyAsync("BAUG"));
             List<RecordedRequest> requests = fake.Requests;
-            return new UndatedOutcome(refused, requests[1].Cookie, requests[2].Cookie);
+            string sent = string.Join("|", new[] { 1, 4, 7 }.Select(index => requests[index].Cookie is not null));
+            string after = string.Join("|", new[] { 2, 5, 8 }.Select(index => requests[index].Cookie ?? "none"));
+            return new EndingOutcome(undated, recoveryNext, removalNext, sent, after);
         })
         .TheTest
-        .ShouldPass<UndatedOutcome>((because, outcome) =>
+        .ShouldPass<EndingOutcome>((because, outcome) =>
         {
-            because.ItsTrue("the reply without a date is refused: " + outcome.Refused, outcome.Refused is not null);
-            because.ItsTrue("the complete call itself carried the session", outcome.CookieOnComplete is not null);
-            because.ItsTrue("but the session it ended isn't sent again (bam.maui#24): " + outcome.CookieAfter, outcome.CookieAfter is null);
+            because.ItsTrue("each malformed reply is refused: " + outcome.Undated + ", " + outcome.RecoveryNextUrl + ", " + outcome.RemovalNextUrl,
+                outcome.Undated != "accepted" && outcome.RecoveryNextUrl != "accepted" && outcome.RemovalNextUrl != "accepted");
+            because.ItsTrue("each ending call carried the session: " + outcome.SentWithCookie, outcome.SentWithCookie == "True|True|True");
+            because.ItsTrue("but the session it ended isn't sent again, whatever else was wrong with the reply (bam.maui#24): " + outcome.CookieAfter, outcome.CookieAfter == "none|none|none");
         })
         .SoBeHappy()
         .UnlessItFailed();
+    }
+
+    // Signs in (the next scripted reply sets the cookie), runs a call whose reply ends the session, then cancels a
+    // recovery so one more request goes out.  Returns the call's refusal category, or "accepted".
+    private static string Ending(HttpPasskeyBackend backend, Func<Task> call)
+    {
+        backend.CompleteAuthenticationAsync(new PasskeyAuthenticationChallenge { Options = new WebAuthnRequestOptions("{}"), CeremonyId = "c-1" }, new WebAuthnAssertionResponse(Credential)).GetAwaiter().GetResult();
+        string outcome = "accepted";
+        try
+        {
+            call().GetAwaiter().GetResult();
+        }
+        catch (PasskeyException exception)
+        {
+            outcome = exception.Category.ToString();
+        }
+        backend.CancelKeySetRecoveryAsync("cmVj").GetAwaiter().GetResult();
+        return outcome;
     }
 
     [UnitTest]
@@ -359,7 +379,7 @@ public class KeySetRecoveryShould : UnitTestMenuContainer
         return task.GetAwaiter().GetResult();
     }
 
-    private sealed record UndatedOutcome(PasskeyErrorCategory? Refused, string? CookieOnComplete, string? CookieAfter);
+    private sealed record EndingOutcome(string Undated, string RecoveryNextUrl, string RemovalNextUrl, string SentWithCookie, string CookieAfter);
 
     private sealed record ContractOutcome(string Waiting, string Recoverable, string Older, string NamedBegin, string HeirOnlyBody, string Challenges, string Complete, string Started, string Cancel, string? CookieAfter, string Headers, bool AnyOrigin, string Printed);
 

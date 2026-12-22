@@ -6,7 +6,12 @@
 
 Fixed
 - After a stopped "Cancel the move", the sign-in screen returns to its recovery notice and `TryAgainCommand` can no longer run there. It used to stay executable on the notice and during Continue's hand-over, so running it told the app twice. More generally, a quiet failure that returns somewhere other than the form forgets the last attempt.
-- `HttpPasskeyBackend.CompleteKeySetRecoveryAsync` clears the cookie jar on `signedOut: true` before reading the rest of the reply, so a reply that ends the session but has no `effectiveUtc` no longer leaves the old session cookie to be sent again.
+- A reply that says `signedOut: true` clears the cookie jar as soon as that is read, before anything else in it is checked: removing a passkey, completing a handover and completing a key-set recovery. A reply that ends the session but has a malformed `nextUrl`, or (for recovery) no `effectiveUtc`, no longer leaves the old session cookie to be sent again.
+
+### An undefined theme mode is refused (bam.maui#29)
+
+Fixed
+- `PasskeyBranding.Validate` throws `ArgumentException` naming `PasskeyBranding.ThemeMode` when it isn't `System`, `Light` or `Dark` (for example `(PasskeyThemeMode)7`), as it already does for colours. Before, `PasskeyTheme` treated such a value like an unknown mode.
 
 ### A nuget.org package from a tag (bam.maui#33)
 
