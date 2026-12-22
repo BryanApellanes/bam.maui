@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Names from the server are capped (bam.maui#11)
+
+Changed
+- **`HttpPasskeyBackend`:** a `displayName` (sign-in and registration) or a passkey's `name` longer than 256 characters is refused as `InvalidServerResponse`, as an over-long `handle` always was. A pending recovery's `removes` id is capped like every other credential id (1400). Names of exactly 256 characters are kept whole. Nothing is truncated: a server that sends such a name is broken or hostile, and the screens never lay it out.
+
 ### Device linking: the screens (bam.maui#40, part 2b)
 
 Added

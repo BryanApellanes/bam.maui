@@ -175,6 +175,11 @@ public class HttpPasskeyManagementShould : UnitTestMenuContainer
             Check(wrong, "sign-out without a body", null, backend => backend.SignOutAsync(), PasskeyErrorCategory.InvalidServerResponse);
             Check(wrong, "a current that isn't true or false", "{\"passkeys\":[{\"id\":\"AQID\",\"current\":1}]}", backend => backend.GetPasskeysAsync(), PasskeyErrorCategory.InvalidServerResponse);
             Check(wrong, "an added id that isn't base64url", "{\"credentialId\":\"../signout\"}", backend => backend.CompleteAdditionalRegistrationAsync(new WebAuthnRegistrationResponse(Credential)), PasskeyErrorCategory.InvalidServerResponse);
+            string longName = new string('n', 257);
+            Check(wrong, "a passkey name over 256 characters", "{\"passkeys\":[{\"id\":\"AQID\",\"name\":\"" + longName + "\"}]}", backend => backend.GetPasskeysAsync(), PasskeyErrorCategory.InvalidServerResponse);
+            Check(wrong, "a display name over 256 characters", "{\"handle\":\"ada\",\"displayName\":\"" + longName + "\"}", backend => backend.CompleteRegistrationAsync(new PasskeyRegistrationRequest { Handle = "ada", DisplayName = "Ada" }, new WebAuthnRegistrationResponse(Credential)), PasskeyErrorCategory.InvalidServerResponse);
+            Check(wrong, "a handle over 256 characters", "{\"handle\":\"" + longName + "\"}", backend => backend.CompleteRegistrationAsync(new PasskeyRegistrationRequest { Handle = "ada", DisplayName = "Ada" }, new WebAuthnRegistrationResponse(Credential)), PasskeyErrorCategory.InvalidServerResponse);
+            Check(wrong, "a recovery that removes an over-long id", "{\"passkeys\":[],\"pendingRecovery\":{\"id\":\"cmVj\",\"removes\":\"" + new string('A', 1401) + "\",\"heir\":\"BAUG\",\"effectiveUtc\":\"2026-11-29T12:00:00Z\"}}", backend => backend.GetPasskeyListAsync(), PasskeyErrorCategory.InvalidServerResponse);
             Check(wrong, "a profileCreated that isn't true or false", "{\"handle\":\"ada\",\"profileCreated\":\"no\"}", backend => backend.CompleteRegistrationAsync(new PasskeyRegistrationRequest { Handle = "ada", DisplayName = "Ada" }, new WebAuthnRegistrationResponse(Credential)), PasskeyErrorCategory.InvalidServerResponse);
 
             FakeAccountEndpoints unsaved = new FakeAccountEndpoints().Respond(HttpStatusCode.Conflict, "{\"error\":\"ProfileNotSaved\",\"message\":\"x\"}");
@@ -184,7 +189,17 @@ public class HttpPasskeyManagementShould : UnitTestMenuContainer
             FakeAccountEndpoints refused = new FakeAccountEndpoints();
             using HttpPasskeyBackend renameBackend = HttpPasskeyBackend.Create(PasskeyClientFixture.ValidConfiguration(), null, refused);
             PasskeyException? unsafeRename = Caught(() => renameBackend.RenamePasskeyAsync("../signout", "x"));
-            return new MalformedOutcome(string.Join("; ", wrong), notSaved?.Category, notSaved?.BackendCode, unsafeRename?.Category, refused.Requests.Count);
+
+            // At the cap, both names are kept whole.
+            string atCap = new string('n', 256);
+            FakeAccountEndpoints edge = new FakeAccountEndpoints()
+                .Respond(HttpStatusCode.OK, "{\"handle\":\"ada\",\"displayName\":\"" + atCap + "\"}", SessionCookie)
+                .Respond(HttpStatusCode.OK, "{\"passkeys\":[{\"id\":\"AQID\",\"name\":\"" + atCap + "\"}]}");
+            using HttpPasskeyBackend edgeBackend = HttpPasskeyBackend.Create(PasskeyClientFixture.ValidConfiguration(), null, edge);
+            PasskeySignIn signedUp = edgeBackend.CompleteRegistrationAsync(new PasskeyRegistrationRequest { Handle = "ada", DisplayName = "Ada" }, new WebAuthnRegistrationResponse(Credential)).GetAwaiter().GetResult();
+            string? listedName = edgeBackend.GetPasskeysAsync().GetAwaiter().GetResult()[0].Name;
+            bool atCapKept = signedUp.DisplayName == atCap && listedName == atCap;
+            return new MalformedOutcome(string.Join("; ", wrong), notSaved?.Category, notSaved?.BackendCode, unsafeRename?.Category, refused.Requests.Count, atCapKept);
         })
         .TheTest
         .ShouldPass<MalformedOutcome>((because, outcome) =>
@@ -194,6 +209,7 @@ public class HttpPasskeyManagementShould : UnitTestMenuContainer
             because.ItsTrue("and keeps the server's code", outcome.NotSavedCode == "ProfileNotSaved");
             because.ItsTrue("an unsafe id is never renamed", outcome.UnsafeRename == PasskeyErrorCategory.InvalidOptions);
             because.ItsTrue("and nothing is sent", outcome.RenameSent == 0);
+            because.ItsTrue("names of exactly 256 characters are kept whole", outcome.AtCapKept);
         })
         .SoBeHappy()
         .UnlessItFailed();
@@ -243,5 +259,5 @@ public class HttpPasskeyManagementShould : UnitTestMenuContainer
 
     private sealed record FailedSignOutOutcome(string Offline, string ServerError, string NoAnswer);
 
-    private sealed record MalformedOutcome(string Wrong, PasskeyErrorCategory? NotSaved, string? NotSavedCode, PasskeyErrorCategory? UnsafeRename, int RenameSent);
+    private sealed record MalformedOutcome(string Wrong, PasskeyErrorCategory? NotSaved, string? NotSavedCode, PasskeyErrorCategory? UnsafeRename, int RenameSent, bool AtCapKept);
 }
