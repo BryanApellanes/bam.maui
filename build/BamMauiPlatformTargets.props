@@ -13,14 +13,18 @@
 		     which would then get the net10.0 build and no native authenticator.  So only a global BamPlatformTargets (from
 		     -p:, or a parent build's Properties) counts; one from the environment, in any letter case, is ignored with
 		     warning BAMMAUI001.  Building this project directly or from an app solution builds every target.
-		     -p:BamMauiPlatformTargets=true|false overrides all of these. -->
+		     -p:BamMauiPlatformTargets=true|false overrides all of these, and so does an exported BamMauiPlatformTargets.
+		     The switch is for test-only builds.  A global -p:BamPlatformTargets=false reaches every project the build
+		     references, so `dotnet build MyApp.sln -p:BamPlatformTargets=false` gives the app the net10.0 bam.maui and no
+		     native authenticator, with no warning.  A Directory.Build.rsp holding the switch counts as a global too.  Packing
+		     without a platform target fails (BAMMAUI002, below) unless -p:BamAllowPartialPack=true. -->
 		<!-- A global property can't be reassigned from the project, so an assignment that doesn't take tells it apart from
 		     a value that came from the environment.  The original value is put back straight after. -->
 		<_BamPlatformTargetsValue>$(BamPlatformTargets)</_BamPlatformTargetsValue>
 		<BamPlatformTargets>__bam_global_probe__</BamPlatformTargets>
 		<_BamPlatformTargetsIsGlobal Condition="'$(BamPlatformTargets)' != '__bam_global_probe__'">true</_BamPlatformTargetsIsGlobal>
 		<BamPlatformTargets>$(_BamPlatformTargetsValue)</BamPlatformTargets>
-		<_BamPlatformTargetsIgnored Condition="'$(_BamPlatformTargetsValue)' != '' And '$(_BamPlatformTargetsIsGlobal)' != 'true'">$(_BamPlatformTargetsValue)</_BamPlatformTargetsIgnored>
+		<_BamPlatformTargetsIgnored Condition="'$(_BamPlatformTargetsValue)' != '' And '$(_BamPlatformTargetsValue)' != 'true' And '$(_BamPlatformTargetsIsGlobal)' != 'true'">$(_BamPlatformTargetsValue)</_BamPlatformTargetsIgnored>
 		<BamMauiPlatformTargets Condition="'$(BamMauiPlatformTargets)' == '' And '$(_BamPlatformTargetsIsGlobal)' == 'true' And '$(BamPlatformTargets)' == 'false'">false</BamMauiPlatformTargets>
 		<BamMauiPlatformTargets Condition="'$(BamMauiPlatformTargets)' == '' And '$(SolutionFileName)' == 'bamtk.sln'">false</BamMauiPlatformTargets>
 		<BamMauiPlatformTargets Condition="'$(BamMauiPlatformTargets)' == ''">true</BamMauiPlatformTargets>
@@ -38,6 +42,15 @@
 	<!-- An initial target, so it runs before the SDK's workload check (NETSDK1147) and in restore, where the ignored
 	     value matters most.  It runs in every build of the project, inner ones included, because an app's or a test
 	     project's ProjectReference builds only an inner one. -->
+	<!-- A package with no platform target installs fine but leaves every app on the net10.0 asset, which reports passkeys
+	     as unsupported (bam.maui#15).  This checks the outcome, the TargetFrameworks the pack is about to use, so every
+	     way of getting there (bamtk.sln, -p:, Directory.Build.rsp, an exported BamMauiPlatformTargets, a Linux host) is
+	     caught.  -p:BamAllowPartialPack=true lets a deliberate net10.0-only pack through. -->
+	<Target Name="BamMauiRefusePartialPack" BeforeTargets="GenerateNuspec"
+	        Condition="'$(BamAllowPartialPack)' != 'true' And !$(TargetFrameworks.Contains('-')) And !$(TargetFramework.Contains('-'))">
+		<Error Code="BAMMAUI002" Text="$(MSBuildProjectName) would be packed with no platform target (TargetFrameworks='$(TargetFrameworks)$(TargetFramework)'), so every app would get the net10.0 build and no native authenticator. Pack it on Windows or macOS without BamPlatformTargets=false or BamMauiPlatformTargets=false, outside bamtk.sln. Pass -p:BamAllowPartialPack=true to pack net10.0 only on purpose." />
+	</Target>
+
 	<Target Name="BamMauiWarnPlatformTargetsNotGlobal" Condition="'$(_BamPlatformTargetsIgnored)' != ''">
 		<Warning Code="BAMMAUI001" Text="BamPlatformTargets='$(_BamPlatformTargetsIgnored)' does not come from the command line (it is in the environment, or set by a props file) and is ignored: bam.maui builds its platform targets as usual. Pass -p:BamPlatformTargets=false to build net10.0 only." />
 	</Target>

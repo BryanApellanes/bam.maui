@@ -75,6 +75,33 @@ jobs:
           # bamtest ends with "Test Summary: <n> passed, <n> failed, <n> skipped".
           grep -q -E "Test Summary: [0-9]+ passed, 0 failed" "$RUNNER_TEMP/tests.txt"
 
+      - name: Refuse a package without platform targets (bam.maui#15)
+        working-directory: bamtk/submodules/bam.maui
+        shell: bash
+        run: |
+          set -uo pipefail
+          # Every way of turning the platform targets off must fail the pack with BAMMAUI002; the opt-in packs net10.0 only.
+          refused() {
+            local name=$1; shift
+            if "$@" > "$RUNNER_TEMP/pack-$name.txt" 2>&1; then echo "::error::$name packed without platform targets"; return 1; fi
+            grep -q BAMMAUI002 "$RUNNER_TEMP/pack-$name.txt" || { cat "$RUNNER_TEMP/pack-$name.txt"; echo "::error::$name failed, but not with BAMMAUI002"; return 1; }
+            echo "$name: refused"
+          }
+          pack() { dotnet pack "$1" -c Debug -nologo -o "$RUNNER_TEMP/packages-$2" "${@:3}"; }
+          failed=0
+          refused switch pack bam.maui/bam.maui.csproj switch -p:BamPlatformTargets=false || failed=1
+          refused devicekeys pack bam.maui.devicekeys/bam.maui.devicekeys.csproj devicekeys -p:BamPlatformTargets=false || failed=1
+          BamMauiPlatformTargets=false refused exported pack bam.maui/bam.maui.csproj exported || failed=1
+          printf '%s\n' '-p:BamPlatformTargets=false' > Directory.Build.rsp
+          refused rsp pack bam.maui/bam.maui.csproj rsp || failed=1
+          rm -f Directory.Build.rsp
+          if pack bam.maui/bam.maui.csproj allowed -p:BamPlatformTargets=false -p:BamAllowPartialPack=true > "$RUNNER_TEMP/pack-allowed.txt" 2>&1; then
+            echo "allowed: packed net10.0 only on purpose"
+          else
+            cat "$RUNNER_TEMP/pack-allowed.txt"; echo "::error::the BamAllowPartialPack opt-in didn't pack"; failed=1
+          fi
+          exit $failed
+
       - name: Build Android (dev level, debug-signed)
         working-directory: bamtk/submodules/bam.maui
         shell: bash
