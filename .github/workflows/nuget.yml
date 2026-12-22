@@ -1,0 +1,194 @@
+# Packs bam.maui (Bam.Maui.Passkeys) for nuget.org (bam.maui#33). A tag maui-vX.Y.Z or maui-vX.Y.Z-preview.N packs it,
+# checks it, and then, once the owner approves the run in the nuget environment, pushes exactly the package that was
+# checked. Run by hand (workflow_dispatch) it only packs and checks: a dry run, whatever ref it runs on.
+# pack hands the package to publish through the Actions cache (per repository, not the account's artifact storage),
+# and publish refuses it unless its SHA-256 is the one pack logged. publish builds nothing: no restore and no MSBuild
+# run in the job that can get a nuget.org key. Only the pinned checkout, cache and login actions do, and the cache's
+# tar extraction is trusted for the hand-off directory alone, so keep its path exactly that.
+# A failed publish (a first-time policy mismatch at the login, say) can be re-run on its own: the restore falls back
+# to this run's earlier attempt, and the hash check still applies.
+# The push uses nuget.org trusted publishing: the job trades GitHub's OIDC token for a short-lived API key, so no key
+# is stored anywhere. nuget.org issues one only for the policy the owner set up (this repository, this workflow file,
+# the nuget environment).
+# bam.maui builds inside bamtk, so pack checks bamtk out and puts this repository at submodules/bam.maui (see
+# sample.yml); publish checks out this repository alone, for the on-main check.
+name: nuget
+
+on:
+  push:
+    tags: [ "maui-v*" ]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to pack, X.Y.Z or X.Y.Z-preview.N (a dry run: nothing is pushed)"
+        required: true
+        default: "0.1.0-preview.1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nuget-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  BAM_ARG_STYLE: Posix
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+
+jobs:
+  pack:
+    # Packs and checks, with no secrets and a read-only token. On a tag the checks are strict; a dry run reports a
+    # missing or mismatched bam.* dependency as a warning.
+    runs-on: windows-latest
+    timeout-minutes: 60
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      sha256: ${{ steps.hash.outputs.sha256 }}
+    steps:
+      - name: Check out bamtk
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: BryanApellanes/bamtk
+          ref: bamtk
+          path: bamtk
+          submodules: false
+          persist-credentials: false
+
+      - name: Check out this repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: bamtk/submodules/bam.maui
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Refuse a tag that isn't on main
+        if: github.event_name == 'push'
+        working-directory: bamtk/submodules/bam.maui
+        shell: bash
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$GITHUB_REF_NAME points at a commit that isn't on main."; exit 1; }
+
+      - name: Check out the framework bam.maui uses
+        working-directory: bamtk
+        shell: bash
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          bash submodules/bam.maui/build/init-framework.sh --depth 1
+          echo "bamtk $(git rev-parse HEAD); bam.base $(git -C submodules/bam.base rev-parse HEAD)"
+
+      - name: Install .NET 10 and the MAUI workload
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri https://dot.net/v1/dotnet-install.ps1 -OutFile "$env:RUNNER_TEMP\dotnet-install.ps1"
+          & "$env:RUNNER_TEMP\dotnet-install.ps1" -Channel 10.0 -InstallDir "$env:RUNNER_TEMP\dotnet"
+          "$env:RUNNER_TEMP\dotnet" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          & "$env:RUNNER_TEMP\dotnet\dotnet.exe" workload install maui
+
+      - name: Work out the version
+        id: version
+        shell: bash
+        env:
+          # Passed through the environment, never interpolated into the script.
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then v="${GITHUB_REF_NAME#maui-v}"; else v="$INPUT_VERSION"; fi
+          # pack-nuget.sh validates it again; this keeps anything else out of the outputs.
+          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-preview\.[0-9]+)?$ ]] || { echo "::error::version '$v' isn't X.Y.Z or X.Y.Z-preview.N"; exit 1; }
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - name: Pack and check
+        working-directory: bamtk/submodules/bam.maui
+        shell: bash
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then mode=""; else mode="--allow-missing-dependencies"; fi
+          bash build/pack-nuget.sh "$VERSION" "$RUNNER_TEMP/nuget" $mode
+
+      - name: Record the package's hash
+        id: hash
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha=$(sha256sum "$RUNNER_TEMP/nuget/bam.maui.$VERSION.nupkg" | cut -d' ' -f1)
+          echo "bam.maui.$VERSION.nupkg sha256 $sha"
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/handoff"
+          cp "$RUNNER_TEMP/nuget/bam.maui.$VERSION.nupkg" "$RUNNER_TEMP/handoff/"
+
+      - name: Hand the package to publish
+        if: github.event_name == 'push'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/handoff
+          key: nuget-bam.maui-${{ github.run_id }}-${{ github.run_attempt }}
+
+  publish:
+    # Tag pushes only, never a dispatch, after pack passes. The nuget environment accepts maui-v* tags only, and the
+    # owner approves each run.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/maui-v')
+    needs: pack
+    runs-on: windows-latest
+    timeout-minutes: 20
+    environment: nuget
+    permissions:
+      contents: read
+      # For the OIDC token nuget.org trades for a short-lived key.
+      id-token: write
+    steps:
+      - name: Check out this repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: bamtk/submodules/bam.maui
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Refuse a tag that isn't on main
+        working-directory: bamtk/submodules/bam.maui
+        shell: bash
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$GITHUB_REF_NAME points at a commit that isn't on main."; exit 1; }
+
+      - name: Take the package pack checked
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/handoff
+          key: nuget-bam.maui-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: nuget-bam.maui-${{ github.run_id }}-
+          fail-on-cache-miss: true
+
+      - name: Refuse anything but that package
+        shell: bash
+        env:
+          PACKED_VERSION: ${{ needs.pack.outputs.version }}
+          PACKED_SHA256: ${{ needs.pack.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          # The version comes from the tag alone, and must be the one pack built.
+          v="${GITHUB_REF_NAME#maui-v}"
+          [ "$v" = "$PACKED_VERSION" ] || { echo "::error::the tag says $v but pack built $PACKED_VERSION"; exit 1; }
+          package="$RUNNER_TEMP/handoff/bam.maui.$v.nupkg"
+          [ "$(ls "$RUNNER_TEMP/handoff")" = "bam.maui.$v.nupkg" ] || { echo "::error::the hand-off holds: $(ls "$RUNNER_TEMP/handoff")"; exit 1; }
+          sha=$(sha256sum "$package" | cut -d' ' -f1)
+          [ "$sha" = "$PACKED_SHA256" ] || { echo "::error::$package has sha256 $sha, not the $PACKED_SHA256 pack checked"; exit 1; }
+          echo "PACKAGE=$package" >> "$GITHUB_ENV"
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+          echo "pushing $package, sha256 $sha"
+
+      - name: Get a short-lived nuget.org key
+        id: login
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        with:
+          user: bryanapellanes
+
+      - name: Push to nuget.org
+        shell: bash
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: |
+          set -euo pipefail
+          # The runner's own .NET is enough to push; nothing is built here.
+          dotnet nuget push "$PACKAGE" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json
+          echo "Pushed bam.maui $VERSION: https://www.nuget.org/packages/bam.maui/$VERSION"
