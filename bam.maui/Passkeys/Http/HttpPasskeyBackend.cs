@@ -30,6 +30,10 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
     private const int MaxPasskeys = 1000;
     private const int MaxCeremonyIdLength = 1024;
     private const int MaxCredentialIdLength = 1400;
+
+    // Names the screens lay out: the handle, a display name, a passkey's name.  A longer one from the server is refused
+    // as an invalid response rather than truncated, as the handle always was (bam.maui#11).
+    private const int MaxNameLength = 256;
     private const int MaxBackendCodeLength = 64;
 
     private readonly HttpClient _httpClient;
@@ -279,7 +283,7 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
             credentials.Add(new PasskeyCredential
             {
                 CredentialId = RequiredString(passkey, "id", Routes.Passkeys, MaxCredentialIdLength),
-                Name = OptionalString(passkey, "name", Routes.Passkeys),
+                Name = OptionalString(passkey, "name", Routes.Passkeys, MaxNameLength),
                 CreatedUtc = OptionalDate(passkey, "createdUtc", Routes.Passkeys),
                 LastUsedUtc = OptionalDate(passkey, "lastUsedUtc", Routes.Passkeys),
                 IsCurrent = OptionalBool(passkey, "current", Routes.Passkeys),
@@ -316,7 +320,7 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
         return new PasskeyPendingRecovery
         {
             RecoveryId = recoveryId,
-            RemovedCredentialId = OptionalString(pending, "removes", route),
+            RemovedCredentialId = OptionalString(pending, "removes", route, MaxCredentialIdLength),
             HeirCredentialId = RequiredString(pending, "heir", route, MaxCredentialIdLength),
             EffectiveUtc = RequiredDate(pending, "effectiveUtc", route)
         };
@@ -814,8 +818,8 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
     {
         return new PasskeySignIn
         {
-            Handle = RequiredString(root, "handle", route, 256),
-            DisplayName = OptionalString(root, "displayName", route),
+            Handle = RequiredString(root, "handle", route, MaxNameLength),
+            DisplayName = OptionalString(root, "displayName", route, MaxNameLength),
             NextUrl = SitePathOrNull(OptionalString(root, "nextUrl", route)),
             ProfileCreated = OptionalBool(root, "profileCreated", route) ?? true,
             PendingRecovery = ReadPendingRecovery(root, route)
@@ -892,6 +896,24 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
             throw Invalid(route, "has a " + name + " that is not a string");
         }
         return value.GetString();
+    }
+
+    /// <summary>An optional string that, when present, is at most <paramref name="maxLength"/> characters.</summary>
+    /// <param name="root">The object to read from.</param>
+    /// <param name="name">The member.</param>
+    /// <param name="route">The route, for the error.</param>
+    /// <param name="maxLength">The longest value accepted.</param>
+    /// <returns>The value, or null when it is absent or null.</returns>
+    /// <exception cref="PasskeyException">The value isn't a string, or is longer than <paramref name="maxLength"/>
+    /// (<see cref="PasskeyErrorCategory.InvalidServerResponse"/>).</exception>
+    internal static string? OptionalString(JsonElement root, string name, string route, int maxLength)
+    {
+        string? text = OptionalString(root, name, route);
+        if (text is not null && text.Length > maxLength)
+        {
+            throw Invalid(route, "has a " + name + " longer than " + maxLength + " characters");
+        }
+        return text;
     }
 
     private static DateTime? OptionalDate(JsonElement root, string name, string route)

@@ -11,6 +11,11 @@ Added
 - **Both:** aliases scoped by `DeviceKeyId.Scope`; idempotent delete; one key per alias when two creates race; a key the OS removed or disabled is `KeyInvalidated` (a non-secret note records that the store made it; on Android it lives under `NoBackupFilesDir`, so a backup never restores it without its key), except an Apple key disabled by a biometric change under `BiometryCurrentSet`, which isn't detected yet (bam.maui#49); a failed lookup is an error, never "no key", on Apple and Android 12+ (Android 6-11 can't tell the two apart, bam.maui#49); `UserPresence` is refused (the contract); a signature finished after the caller cancelled is not returned; platform exceptions come back as results, never thrown; every signature is checked to be DER P-256 before it's returned; fingerprints come from bam.encryption's `CanonicalSpki`. There is no export path.
 - **Sample:** a "Device key" page (make a key, see its fingerprint and where it lives, sign a tagged challenge and check it against the public key, delete it).
 
+### Names from the server are capped (bam.maui#11)
+
+Changed
+- **`HttpPasskeyBackend`:** a `displayName` (sign-in and registration) or a passkey's `name` longer than 256 characters is refused as `InvalidServerResponse`, as an over-long `handle` always was. A pending recovery's `removes` id is capped like every other credential id (1400). Names of exactly 256 characters are kept whole. Nothing is truncated: a server that sends such a name is broken or hostile, and the screens never lay it out.
+
 ### Device linking: the screens (bam.maui#40, part 2b)
 
 Added
