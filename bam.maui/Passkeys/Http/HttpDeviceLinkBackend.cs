@@ -21,6 +21,7 @@ public sealed class HttpDeviceLinkBackend : IDeviceLinkBackend
     internal const int MaxUserCodeLength = 32;
     internal const int MaxDeviceTextLength = 128;
     internal const int MaxWarningLength = 1024;
+    internal const int MaxAddressLength = 2048;
     internal const int MaxExpiresInSeconds = 3600;
     internal const int MaxIntervalSeconds = 60;
 
@@ -109,10 +110,10 @@ public sealed class HttpDeviceLinkBackend : IDeviceLinkBackend
         return new DeviceLinkPreview
         {
             LinkId = HttpPasskeyBackend.RequiredString(root, "linkId", Routes.Preview, MaxLinkIdLength),
-            DeviceName = Bounded(HttpPasskeyBackend.OptionalString(root, "deviceName", Routes.Preview), MaxDeviceTextLength, Routes.Preview) ?? string.Empty,
-            Platform = Bounded(HttpPasskeyBackend.OptionalString(root, "platform", Routes.Preview), MaxDeviceTextLength, Routes.Preview) ?? string.Empty,
+            DeviceName = HttpPasskeyBackend.OptionalString(root, "deviceName", Routes.Preview, MaxDeviceTextLength) ?? string.Empty,
+            Platform = HttpPasskeyBackend.OptionalString(root, "platform", Routes.Preview, MaxDeviceTextLength) ?? string.Empty,
             RequestedUtc = HttpPasskeyBackend.RequiredDate(root, "requestedUtc", Routes.Preview),
-            Warning = Bounded(HttpPasskeyBackend.OptionalString(root, "warning", Routes.Preview), MaxWarningLength, Routes.Preview)
+            Warning = HttpPasskeyBackend.OptionalString(root, "warning", Routes.Preview, MaxWarningLength)
         };
     }
 
@@ -165,15 +166,6 @@ public sealed class HttpDeviceLinkBackend : IDeviceLinkBackend
         return trimmed.Length > MaxDeviceTextLength ? trimmed[..MaxDeviceTextLength] : trimmed;
     }
 
-    private static string? Bounded(string? value, int maxLength, string route)
-    {
-        if (value is not null && value.Length > maxLength)
-        {
-            throw HttpPasskeyBackend.Invalid(route, "has a field longer than the client accepts");
-        }
-        return value;
-    }
-
     private static int RequiredSeconds(JsonElement root, string name, string route, int max)
     {
         if (!root.TryGetProperty(name, out JsonElement value) || value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out int seconds) || seconds < 1 || seconds > max)
@@ -185,13 +177,15 @@ public sealed class HttpDeviceLinkBackend : IDeviceLinkBackend
 
     private string? SameSiteHttpsOrNull(string? value)
     {
-        // Shown to the person as where to approve, so only the account site's own https address is kept.
-        if (value is null || !Uri.TryCreate(value, UriKind.Absolute, out Uri? uri) || uri.Scheme != Uri.UriSchemeHttps
+        // Shown to the person as where to approve, so only the account site's own https address is kept, and only one
+        // short enough to lay out (bam.maui#51); a longer one is dropped like any other unusable address.
+        if (value is null || value.Length > MaxAddressLength || !Uri.TryCreate(value, UriKind.Absolute, out Uri? uri) || uri.Scheme != Uri.UriSchemeHttps
             || !string.Equals(uri.Host, _passkeys.AccountEndpoint.Host, StringComparison.OrdinalIgnoreCase))
         {
             return null;
         }
-        return uri.AbsoluteUri;
+        string address = uri.AbsoluteUri;
+        return address.Length > MaxAddressLength ? null : address;
     }
 
     private static class Routes
