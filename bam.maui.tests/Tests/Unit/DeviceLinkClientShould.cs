@@ -270,6 +270,28 @@ public class DeviceLinkClientShould : UnitTestMenuContainer
     }
 
     [UnitTest]
+    public void CleanWhatThePreviewShowsBeforeApproval()
+    {
+        After.Setup(reg => reg.Set(new FakeAccountEndpoints()))
+        .When<FakeAccountEndpoints>("previews a request whose device name hides a bidi override and whose platform and warning carry control characters", (endpoints, reg) =>
+        {
+            endpoints.Respond(HttpStatusCode.OK, "{\"linkId\":\"l1\",\"requestedUtc\":\"2026-12-22T00:00:00Z\",\"deviceName\":\"Ada's \\u202Eenohp\\u200B\",\"platform\":\"\\n\\n\",\"warning\":\"New\\r\\ndevice\"}");
+            using HttpPasskeyBackend passkeys = HttpPasskeyBackend.Create(PasskeyClientFixture.ValidConfiguration(), null, endpoints);
+            HttpDeviceLinkBackend links = new HttpDeviceLinkBackend(passkeys);
+            DeviceLinkPreview preview = links.PreviewAsync("ABCD-EFGH").GetAwaiter().GetResult();
+            return preview.DeviceName + "|" + (preview.Platform.Length == 0 ? "no platform" : preview.Platform) + "|" + (preview.Warning ?? "null");
+        })
+        .TheTest
+        .ShouldPass<string>((because, shown) =>
+        {
+            because.ItsTrue("the device name reads as sent without the override, a blank platform is empty, and the warning is one line: " + shown,
+                shown == "Ada's enohp|no platform|New device");
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
     public void KeepAnAddressOnTheAccountSitesOwnNonDefaultPort()
     {
         After.Setup(reg => reg.Set(new FakeAccountEndpoints()))

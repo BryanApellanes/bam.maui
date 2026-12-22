@@ -229,6 +229,26 @@ public class HttpPasskeyManagementShould : UnitTestMenuContainer
         }
     }
 
+    [UnitTest]
+    public void CleanTheNamesItShows()
+    {
+        After.Setup(reg => reg.Set(new FakeAccountEndpoints()))
+        .When<FakeAccountEndpoints>("lists passkeys whose name and device carry control, bidi and zero-width characters", (fake, reg) =>
+        {
+            fake.Respond(HttpStatusCode.OK, "{\"passkeys\":[{\"id\":\"AQID\",\"name\":\"Lap\\u202Etop\\n\\n\",\"device\":\"Pixel\\u200B\\t8\"},{\"id\":\"BAUG\",\"name\":\"\\u200B \",\"device\":\"\\n\"}]}");
+            using HttpPasskeyBackend backend = HttpPasskeyBackend.Create(PasskeyClientFixture.ValidConfiguration(), null, fake);
+            IReadOnlyList<PasskeyCredential> passkeys = backend.GetPasskeysAsync().GetAwaiter().GetResult();
+            return string.Join(";", passkeys.Select(passkey => (passkey.Name ?? "null") + "|" + (passkey.Device ?? "null")));
+        })
+        .TheTest
+        .ShouldPass<string>((because, listed) =>
+        {
+            because.ItsTrue("names and devices are cleaned, and one with nothing visible left is absent: " + listed, listed == "Laptop|Pixel 8;null|null");
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
     // A device name at exactly the client's limit, which must still be accepted.
     private static readonly string LongestDevice = new string('d', HttpDeviceLinkBackend.MaxDeviceTextLength);
 

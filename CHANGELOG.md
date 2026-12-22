@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### One cleaning rule for server text on screen (bam.maui#69)
+
+Changed
+- A passkey's `name` and `device`, the sign-in's `displayName`, and a device link preview's `deviceName`, `platform` and `warning` are cleaned before they reach `PasskeyCredential`, `PasskeySignIn` and `DeviceLinkPreview`. The cleaning:
+  - turns control characters and line or paragraph separators into a space;
+  - drops bidi overrides, zero-width characters and other format characters;
+  - collapses whitespace and trims;
+  - treats a value with nothing visible left as absent.
+
+  The device-link approval screen therefore shows the name as it reads, not as an override makes it look. Identifiers are untouched.
+- A whitespace-only `PasskeyCredential.Device` shows no device line (since bam.maui#68), and the HTTP backend now never returns one.
+- `PasskeyCredential.BackedUp`'s doc says the screen states it as current, so a custom `IPasskeyBackend` that can't keep it current should leave it null.
+
 ### Synced or one device (bam.maui#66)
 
 Added

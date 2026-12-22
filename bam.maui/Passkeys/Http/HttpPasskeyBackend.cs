@@ -283,10 +283,10 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
             credentials.Add(new PasskeyCredential
             {
                 CredentialId = RequiredString(passkey, "id", Routes.Passkeys, MaxCredentialIdLength),
-                Name = OptionalString(passkey, "name", Routes.Passkeys, MaxNameLength),
+                Name = DisplayText.Clean(OptionalString(passkey, "name", Routes.Passkeys, MaxNameLength)),
                 CreatedUtc = OptionalDate(passkey, "createdUtc", Routes.Passkeys),
                 LastUsedUtc = OptionalDate(passkey, "lastUsedUtc", Routes.Passkeys),
-                Device = OptionalString(passkey, "device", Routes.Passkeys, HttpDeviceLinkBackend.MaxDeviceTextLength),
+                Device = DisplayText.Clean(OptionalString(passkey, "device", Routes.Passkeys, HttpDeviceLinkBackend.MaxDeviceTextLength)),
                 BackedUp = OptionalBool(passkey, "backedUp", Routes.Passkeys),
                 IsCurrent = OptionalBool(passkey, "current", Routes.Passkeys),
                 IsRegisteredKeySet = OptionalBool(passkey, "registeredKeySet", Routes.Passkeys)
@@ -824,7 +824,7 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
         return new PasskeySignIn
         {
             Handle = RequiredString(root, "handle", route, MaxNameLength),
-            DisplayName = OptionalString(root, "displayName", route, MaxNameLength),
+            DisplayName = DisplayText.Clean(OptionalString(root, "displayName", route, MaxNameLength)),
             NextUrl = SitePathOrNull(OptionalString(root, "nextUrl", route)),
             ProfileCreated = OptionalBool(root, "profileCreated", route) ?? true,
             PendingRecovery = ReadPendingRecovery(root, route)

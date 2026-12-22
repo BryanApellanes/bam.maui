@@ -78,6 +78,14 @@ A connection that fails, or a connection dropped mid-body, is `NetworkFailure`. 
 
 A credential id or recovery id goes into a path only when it is unpadded base64url (`A-Z a-z 0-9 - _`). The same rule covers the credential ids sent in a body as `heir` and `removes`. Otherwise the client refuses the call with `InvalidOptions` before sending anything.
 
+Text the screens show is cleaned after its length is checked: a passkey's `name` and `device`, the sign-in's `displayName`, and a device link preview's `deviceName`, `platform` and `warning`. The cleaning:
+- turns control characters and line or paragraph separators into a space;
+- drops format characters (Unicode Cf: bidi overrides, zero-width characters, tags);
+- collapses runs of whitespace and trims;
+- treats a value with nothing visible left as absent.
+
+Identifiers (`handle`, ids, URLs) are never cleaned; they have to match exactly.
+
 ## Sign-up
 
 ### `POST passkey/registration/begin`
