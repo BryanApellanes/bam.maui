@@ -27,8 +27,10 @@ fi
 list() { if [ -x /c/Windows/System32/tar.exe ]; then /c/Windows/System32/tar.exe -tf "$1"; else unzip -Z1 "$1"; fi; }
 extract() { if [ -x /c/Windows/System32/tar.exe ]; then /c/Windows/System32/tar.exe -xOf "$1" "$2"; else unzip -p "$1" "$2"; fi; }
 
-rm -rf "$out"
+# Only packages are cleared from the output directory, never the directory itself, so a stale package can't be
+# mistaken for this one.
 mkdir -p "$out"
+find "$out" -maxdepth 1 -name '*.nupkg' -type f -delete
 if ! dotnet pack bam.maui/bam.maui.csproj -c Release -nologo -p:Version="$version" -o "$out"; then
   echo "::error::dotnet pack failed" >&2
   exit 1
@@ -56,7 +58,7 @@ if ! printf '%s\n' "$nuspec" | grep -q '<id>bam.maui</id>'; then
   exit 1
 fi
 # Each bam.* dependency, once per id and version, as "id version".
-deps=$(printf '%s\n' "$nuspec" | grep -o '<dependency id="[Bb]am\.[^"]*" version="[^"]*"' \
+deps=$(printf '%s\n' "$nuspec" | grep -oi '<dependency id="bam\.[^"]*" version="[^"]*"' \
   | sed 's/<dependency id="\([^"]*\)" version="\([^"]*\)"/\1 \2/' | sort -u)
 printf '%s\n' "$deps" | grep -q '^bam\.base ' || { echo "::error::the package doesn't depend on bam.base (its bam.* dependencies: ${deps:-none})"; failed=1; }
 
@@ -73,17 +75,22 @@ while read -r id range; do
   # A plain version in a nuspec means "this or later"; the package must have at least this one.
   wanted=$(printf '%s' "$range" | tr -d '[]()' | cut -d, -f1)
   lower=$(printf '%s' "$id" | tr '[:upper:]' '[:lower:]')
-  versions=$(curl -fsS "https://api.nuget.org/v3-flatcontainer/$lower/index.json" 2>/dev/null || true)
-  if ! printf '%s' "$versions" | grep -qiF "\"$wanted\""; then
-    problem "dependency $id $wanted isn't on nuget.org: publish it first"
+  # Whoever owns the id on nuget.org decides what apps get, so it must be the expected account. This comes first:
+  # an id held by another account is an error in a dry run too, whatever versions it has.
+  if ! search=$(curl -fsS "https://azuresearch-usnc.nuget.org/query?q=packageid:$lower&prerelease=true&semVerLevel=2.0.0" 2>&1); then
+    echo "::error::couldn't ask nuget.org who owns $id ($search); re-run when its search answers"
+    failed=1
     continue
   fi
-  # Whoever owns the id on nuget.org decides what apps get, so it must be the expected account.
-  owners=$(curl -fsS "https://azuresearch-usnc.nuget.org/query?q=packageid:$lower&prerelease=true&semVerLevel=2.0.0" 2>/dev/null \
-    | grep -o '"owners":\[[^]]*\]' | head -1)
-  if ! printf '%s' "$owners" | grep -qiF "\"$owner\""; then
-    echo "::error::dependency $id on nuget.org isn't owned by $owner (${owners:-no owners found}); refusing to depend on it"
+  owners=$(printf '%s' "$search" | grep -o '"owners":\[[^]]*\]' | head -1)
+  if [ -n "$owners" ] && ! printf '%s' "$owners" | grep -qiF "\"$owner\""; then
+    echo "::error::dependency $id on nuget.org is owned by $owners, not $owner; refusing to depend on it"
     failed=1
+    continue
+  fi
+  versions=$(curl -fsS "https://api.nuget.org/v3-flatcontainer/$lower/index.json" 2>/dev/null || true)
+  if [ -z "$owners" ] || ! printf '%s' "$versions" | grep -qiF "\"$wanted\""; then
+    problem "dependency $id $wanted isn't on nuget.org: publish it first"
     continue
   fi
   # The published package records the commit it was built from; it must be the one this package compiled against.

@@ -2,13 +2,16 @@
 # checks it, and then, once the owner approves the run in the nuget environment, pushes exactly the package that was
 # checked. Run by hand (workflow_dispatch) it only packs and checks: a dry run, whatever ref it runs on.
 # pack hands the package to publish through the Actions cache (per repository, not the account's artifact storage),
-# and publish refuses it unless its SHA-256 is the one pack logged. publish builds nothing: no restore, no MSBuild,
-# no third-party code runs in the job that can get a nuget.org key.
+# and publish refuses it unless its SHA-256 is the one pack logged. publish builds nothing: no restore and no MSBuild
+# run in the job that can get a nuget.org key. Only the pinned checkout, cache and login actions do, and the cache's
+# tar extraction is trusted for the hand-off directory alone, so keep its path exactly that.
+# A failed publish (a first-time policy mismatch at the login, say) can be re-run on its own: the restore falls back
+# to this run's earlier attempt, and the hash check still applies.
 # The push uses nuget.org trusted publishing: the job trades GitHub's OIDC token for a short-lived API key, so no key
 # is stored anywhere. nuget.org issues one only for the policy the owner set up (this repository, this workflow file,
 # the nuget environment).
-# bam.maui builds inside bamtk, so each job checks bamtk out and puts this repository at submodules/bam.maui (see
-# sample.yml).
+# bam.maui builds inside bamtk, so pack checks bamtk out and puts this repository at submodules/bam.maui (see
+# sample.yml); publish checks out this repository alone, for the on-main check.
 name: nuget
 
 on:
@@ -153,6 +156,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/handoff
           key: nuget-bam.maui-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: nuget-bam.maui-${{ github.run_id }}-
           fail-on-cache-miss: true
 
       - name: Refuse anything but that package

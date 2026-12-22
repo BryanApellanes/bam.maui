@@ -5,8 +5,8 @@
 ### A nuget.org package from a tag (bam.maui#33)
 
 Added
-- `.github/workflows/nuget.yml`: a tag `maui-vX.Y.Z` or `maui-vX.Y.Z-preview.N` packs `bam.maui` on Windows, checks it, and, once the owner approves the run in the `nuget` environment, pushes it to nuget.org with trusted publishing (a short-lived key from GitHub's OIDC token; no key is stored). Run by hand, it only packs and checks.
-- `build/pack-nuget.sh`: packs and checks a package. The checks: the version form; `lib/net10.0` plus a folder for each of android, ios, maccatalyst and windows; the README; and every `bam.*` dependency already on nuget.org at the version asked for, so the package can't go out before `bam.base` (bam.base#78).
+- `.github/workflows/nuget.yml`: a tag push `maui-vX.Y.Z` or `maui-vX.Y.Z-preview.N` packs `bam.maui` on Windows and checks it. Once the owner approves the run in the `nuget` environment, it pushes exactly the package that was checked (handed over through the Actions cache and verified by SHA-256; the publishing job builds nothing) to nuget.org with trusted publishing (a short-lived key from GitHub's OIDC token; no key is stored). Run by hand, on any ref, it only packs and checks.
+- `build/pack-nuget.sh`: packs and checks a package. The checks: the version form; `lib/net10.0` plus a folder for each of android, ios, maccatalyst and windows; the README; a `bam.base` dependency; and, for every `bam.*` dependency, that nuget.org has it at the version asked for, owned by the expected account (`BAM_NUGET_OWNER`, default `bryanapellanes`), built from the commit this package compiled against. So the package can't go out before `bam.base` (bam.base#78), or against a `bam.base` it wasn't tested with. The sample build runs it on every pull request.
 - Package metadata on `bam.maui`: id `bam.maui`, title `Bam.Maui.Passkeys`, MIT, the repository, README and CHANGELOG. A local pack is versioned `0.1.0-dev`.
 
 ### Packing without the platform targets is refused (bam.maui#15)
