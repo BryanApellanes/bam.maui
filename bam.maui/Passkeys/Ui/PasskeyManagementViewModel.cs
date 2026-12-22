@@ -857,7 +857,7 @@ public sealed class PasskeyItem
         Title = string.IsNullOrWhiteSpace(credential.Name) ? text.UnnamedPasskey : credential.Name;
         AddedText = credential.CreatedUtc is DateTime created ? PasskeyText.WithName(text.AddedOn, DateText(created)) : string.Empty;
         LastUsedText = credential.LastUsedUtc is DateTime used ? PasskeyText.WithName(text.LastUsedOn, DateText(used)) : string.Empty;
-        DeviceText = credential.Device ?? string.Empty;
+        DeviceText = string.IsNullOrWhiteSpace(credential.Device) ? string.Empty : credential.Device;
         BackupText = credential.BackedUp switch
         {
             true => text.SyncedPasskey,
