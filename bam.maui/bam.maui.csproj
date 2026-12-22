@@ -8,6 +8,22 @@
 		<RootNamespace>Bam.Maui</RootNamespace>
 		<GenerateDocumentationFile>true</GenerateDocumentationFile>
 
+		<!-- The nuget.org package (bam.maui#33).  The version comes from the maui-v* tag; a local pack says 0.1.0-dev. -->
+		<PackageId>bam.maui</PackageId>
+		<VersionPrefix>0.1.0</VersionPrefix>
+		<VersionSuffix>dev</VersionSuffix>
+		<Title>Bam.Maui.Passkeys</Title>
+		<Description>A white-label passkey client for .NET MAUI apps: sign-up, sign-in, passkey management and device linking on Android, iOS, Mac Catalyst and Windows, over each platform's own authenticator.</Description>
+		<Authors>Bryan Apellanes</Authors>
+		<Company>Three Headz</Company>
+		<PackageTags>passkeys;webauthn;fido2;maui;authentication</PackageTags>
+		<PackageLicenseExpression>MIT</PackageLicenseExpression>
+		<PackageProjectUrl>https://github.com/BryanApellanes/bam.maui</PackageProjectUrl>
+		<RepositoryUrl>https://github.com/BryanApellanes/bam.maui</RepositoryUrl>
+		<RepositoryType>git</RepositoryType>
+		<PackageReadmeFile>README.md</PackageReadmeFile>
+		<PackageReleaseNotes>https://github.com/BryanApellanes/bam.maui/blob/main/CHANGELOG.md</PackageReleaseNotes>
+
 		<SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios'">15.0</SupportedOSPlatformVersion>
 		<SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'maccatalyst'">15.0</SupportedOSPlatformVersion>
 		<SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">21.0</SupportedOSPlatformVersion>
@@ -32,6 +48,10 @@
 		<Compile Remove="Passkeys/Native/Apple/**" Condition="'$(BamTargetPlatform)' != 'ios' And '$(BamTargetPlatform)' != 'maccatalyst'" />
 		<Compile Remove="Passkeys/Native/Windows/**" Condition="'$(BamTargetPlatform)' != 'windows' And '$(BamTargetPlatform)' != ''" />
 		<InternalsVisibleTo Include="bam.maui.tests" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<None Include="README.md" Pack="true" PackagePath="\" />
 	</ItemGroup>
 
 	<ItemGroup>
