@@ -20,7 +20,7 @@ Every request carries:
 - `Accept: application/json`;
 - with a body, `Content-Type: application/json; charset=utf-8`, and the body is always a JSON object (`{}` when there is nothing to send).
 
-No `Origin` header is sent. Per [bam.maui/README.md](../bam.maui/README.md#http-backend), that and `X-Bam-Account` are how the bam endpoints recognize a native client.
+No `Origin` header is sent. Per [bam.maui/README.md](../bam.maui/README.md#http-backend), that and `X-Bam-Account` are how the bam endpoints recognize a native client. If you write your own server: the header is a guard against cross-site requests from browsers, which can't add it without a preflight. It proves nothing about who the caller is; authenticate with the session cookie and the WebAuthn ceremony.
 
 WebAuthn data passes through untouched. Each `options` object the server returns goes to the platform authenticator byte for byte, and the authenticator's response JSON is sent back as `credential` unchanged. Below, "creation options" and "request options" mean the standard WebAuthn `PublicKeyCredentialCreationOptions` and `PublicKeyCredentialRequestOptions` JSON. The authenticator refuses options whose `rp.id` (creation) or `rpId` (request) is missing or isn't the configured `RelyingPartyId`.
 

@@ -74,7 +74,7 @@ This isn't a failure. Passkeys are still `Available`, through a security key or 
 **Likely cause:** the domain doesn't vouch for the app. Check, in order:
 
 1. `https://<rp id>/.well-known/assetlinks.json` is served, names your package, and lists both relations (`delegate_permission/common.handle_all_urls` and `delegate_permission/common.get_login_creds`).
-2. Its SHA-256 fingerprint is the certificate this build was signed with. Debug and release builds use different certificates; a release build without your signing key is debug-signed, and Android won't offer passkeys for the domain.
+2. Its SHA-256 fingerprint is the certificate this build was signed with. Debug and release builds use different certificates; a release build without your signing key is debug-signed, and Android won't offer passkeys for the domain. An app installed from Google Play with Play App Signing carries Google's app signing key, not your upload key, so list the SHA-256 from Play Console (App integrity, App signing).
 3. The server allows the app's origin, `android:apk-key-hash:` plus the unpadded base64url SHA-256 of that certificate (`PasskeyOptions.AllowedAppOrigins` in bam.useraccounts). If the origin is missing, the ceremony runs but the server refuses it; see `ServerVerificationFailed` below.
 
 Credential Manager's DOM `SecurityError` and `NotAllowedError` map to `PlatformFailure`. Which error Android raises for each of these mistakes hasn't been checked on a device.

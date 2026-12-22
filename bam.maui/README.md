@@ -253,7 +253,7 @@ The relying party id in `PasskeyConfiguration` must be the domain the backend us
 
 1. Serve `https://<rp id>/.well-known/assetlinks.json` naming the app's package and the SHA-256 fingerprint of its signing certificate, with the relations `delegate_permission/common.handle_all_urls` and `delegate_permission/common.get_login_creds`.
 2. The backend must allow the app's origin, `android:apk-key-hash:` plus the unpadded base64url SHA-256 of the signing certificate. In bam.useraccounts that is `PasskeyOptions.AllowedAppOrigins`.
-3. Debug and release builds are signed with different certificates, so each needs its own fingerprint and origin.
+3. Debug and release builds are signed with different certificates, so each needs its own fingerprint and origin. List the debug certificate's fingerprint and its `android:apk-key-hash:` origin only on a development relying party, never on production. Anyone can produce a debug-signed build, so a production domain that vouches for the debug certificate vouches for any app under your package name. Production lists release certificates only. If the app is distributed through Google Play with Play App Signing, the certificate on users' devices is Google's app signing key, not your upload key: take its SHA-256 from Play Console (App integrity, App signing) for `assetlinks.json` and the origin.
 4. The device needs a screen lock and a credential provider (Google Password Manager or another) with passkeys enabled.
 
 **iOS and Mac Catalyst**

@@ -25,6 +25,8 @@ Until then, build from source inside bamtk. bam.maui references the framework as
 ```bash
 git clone --branch bamtk https://github.com/BryanApellanes/bamtk.git
 cd bamtk
+# The submodule URLs are SSH (git@github.com:...). Without an SSH key for GitHub, read them over https instead:
+git config --global url."https://github.com/".insteadOf "git@github.com:"
 git submodule update --init submodules/bam.maui
 bash submodules/bam.maui/build/init-framework.sh
 ```
@@ -81,7 +83,7 @@ Pick one relying party id, a bare lowercase host name such as `example.com`, wit
    echo "AB:CD:...:EF" | tr -d ':' | xxd -r -p | base64 | tr '+/' '-_' | tr -d '='
    ```
 
-3. Debug and release builds are signed with different certificates. Each needs its own fingerprint in `assetlinks.json` and its own origin on the server.
+3. Debug and release builds are signed with different certificates. Each needs its own fingerprint in `assetlinks.json` and its own origin on the server. List the debug certificate's fingerprint and its `android:apk-key-hash:` origin only on a development relying party, never on production. Anyone can produce a debug-signed build, so a production domain that vouches for the debug certificate vouches for any app under your package name. Production lists release certificates only. If the app is distributed through Google Play with Play App Signing, the certificate on users' devices is Google's app signing key, not your upload key: take its SHA-256 from Play Console (App integrity, App signing) for `assetlinks.json` and the origin.
 4. On the test device, set a screen lock and a password manager with passkeys turned on (Google Password Manager or another).
 
 ### iOS and Mac Catalyst
