@@ -79,7 +79,8 @@ jobs:
         working-directory: bamtk/submodules/bam.maui
         shell: bash
         run: |
-          set -uo pipefail
+          # GitHub starts this with bash -e; every case records its own failure instead, so all of them run.
+          set +e -uo pipefail
           # Every way of turning the platform targets off must fail the pack with BAMMAUI002; only a command-line opt-in
           # packs net10.0 alone, with BAMMAUI003; a plain pack holds every platform.
           refused() {
@@ -96,9 +97,11 @@ jobs:
           printf '%s\n' '-p:BamPlatformTargets=false' > Directory.Build.rsp
           refused rsp pack bam.maui/bam.maui.csproj rsp || failed=1
           rm -f Directory.Build.rsp
+          # A partial but not empty list, as a macOS host builds (no windows): the guard needs all four, not any one.
+          refused macos dotnet msbuild bam.maui/bam.maui.csproj -nologo -t:BamMauiRefusePartialPack "-p:TargetFrameworks=net10.0%3Bnet10.0-android%3Bnet10.0-ios%3Bnet10.0-maccatalyst" || failed=1
           BamMauiPlatformTargets=false BamAllowPartialPack=true refused exported-opt-in pack bam.maui/bam.maui.csproj exported-opt-in || failed=1
-          # The lib folders in a package, one per line.
-          libs() { unzip -Z1 "$1" | sed -n 's#^lib/\([^/]*\)/.*#\1#p' | sort -u | tr '\n' ' '; }
+          # The lib folders in a package, space-separated.  Windows' own tar reads zip files (the runner has no unzip).
+          libs() { /c/Windows/System32/tar.exe -tf "$1" | sed -n 's#^lib/\([^/]*\)/.*#\1#p' | sort -u | tr '\n' ' '; }
           if pack bam.maui/bam.maui.csproj allowed -p:BamPlatformTargets=false -p:BamAllowPartialPack=true > "$RUNNER_TEMP/pack-allowed.txt" 2>&1 \
             && grep -q BAMMAUI003 "$RUNNER_TEMP/pack-allowed.txt" \
             && [ "$(libs "$RUNNER_TEMP"/packages-allowed/bam.maui.*.nupkg)" = "net10.0 " ]; then
