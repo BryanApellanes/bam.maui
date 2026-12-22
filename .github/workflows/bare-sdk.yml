@@ -137,7 +137,8 @@ jobs:
             echo "::error::a net10.0-android restore succeeded, so this SDK has the android workload and isn't bare"
             exit 1
           fi
-          if ! grep -E "NETSDK1147" "$RUNNER_TEMP/control.txt" | grep -qi "android"; then
+          # Matches the workload list itself, not the [...::TargetFramework=net10.0-android] every line ends with.
+          if ! grep -qiE "NETSDK1147: To build this project, the following workloads must be installed: [^[]*\bandroid\b" "$RUNNER_TEMP/control.txt"; then
             echo "::error::the net10.0-android restore failed, but not with NETSDK1147 naming an android workload, so it proves nothing"
             exit 1
           fi
