@@ -28,6 +28,14 @@ public class DisplayTextShould : UnitTestMenuContainer
             Expect(wrong, "a supplementary-plane format character (a tag) is dropped", "Pixel\U000E0041 8", "Pixel 8");
             Expect(wrong, "only invisible characters is absent", "\u200B\u202E\n", null);
             Expect(wrong, "letters outside Latin and emoji survive", "\u00DCn\u00EFc\u00F8d\u00E9 \u96FB\u8A71 \U0001F4F1", "\u00DCn\u00EFc\u00F8d\u00E9 \u96FB\u8A71 \U0001F4F1");
+            Expect(wrong, "a zero-width joiner inside an emoji sequence is kept", "\U0001F468\u200D\U0001F469\u200D\U0001F467", "\U0001F468\u200D\U0001F469\u200D\U0001F467");
+            Expect(wrong, "a zero-width non-joiner inside a Persian word is kept", "\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645", "\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645");
+            Expect(wrong, "a joiner at either end or before a space is dropped", "\u200DAda\u200C Lovelace\u200D", "Ada Lovelace");
+            Expect(wrong, "the tags of an emoji flag sequence are kept", "\U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F", "\U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F");
+            Expect(wrong, "an Arabic number sign, which renders, is kept", "\u0600\u0661\u0662", "\u0600\u0661\u0662");
+            Expect(wrong, "only combining marks is absent", "\u0301\u0336", null);
+            Expect(wrong, "only blank-looking letters is absent", "\u3164 \uFFA0\u115F\u1160\u2800", null);
+            Expect(wrong, "combining marks on a letter are not cleaned", "Z\u0336\u0336", "Z\u0336\u0336");
             string longest = new string('d', 128);
             Expect(wrong, "cleaning never lengthens", longest + "\n\n", longest);
             return string.Join("; ", wrong);

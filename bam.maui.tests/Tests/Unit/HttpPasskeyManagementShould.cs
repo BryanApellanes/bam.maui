@@ -230,6 +230,29 @@ public class HttpPasskeyManagementShould : UnitTestMenuContainer
     }
 
     [UnitTest]
+    public void CleanTheSignedInDisplayName()
+    {
+        After.Setup(reg => reg.Set(new FakeAccountEndpoints()))
+        .When<FakeAccountEndpoints>("completes two sign-ups whose display names carry a bidi override and a line feed, then nothing visible", (fake, reg) =>
+        {
+            fake.Respond(HttpStatusCode.OK, "{\"handle\":\"ada\",\"displayName\":\"Ada\\u202E\\nLovelace\",\"nextUrl\":\"/\"}", SessionCookie)
+                .Respond(HttpStatusCode.OK, "{\"handle\":\"ada\",\"displayName\":\"\\u200B\\u3164\",\"nextUrl\":\"/\"}", SessionCookie);
+            using HttpPasskeyBackend backend = HttpPasskeyBackend.Create(PasskeyClientFixture.ValidConfiguration(), null, fake);
+            PasskeyRegistrationRequest form = new PasskeyRegistrationRequest { Handle = "ada", DisplayName = "Ada" };
+            PasskeySignIn cleaned = backend.CompleteRegistrationAsync(form, new WebAuthnRegistrationResponse(Credential)).GetAwaiter().GetResult();
+            PasskeySignIn blank = backend.CompleteRegistrationAsync(form, new WebAuthnRegistrationResponse(Credential)).GetAwaiter().GetResult();
+            return (cleaned.DisplayName ?? "null") + "|" + (blank.DisplayName ?? "null") + "|" + cleaned.Handle;
+        })
+        .TheTest
+        .ShouldPass<string>((because, shown) =>
+        {
+            because.ItsTrue("the display name is cleaned, one with nothing visible is absent, and the handle is untouched: " + shown, shown == "Ada Lovelace|null|ada");
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
     public void CleanTheNamesItShows()
     {
         After.Setup(reg => reg.Set(new FakeAccountEndpoints()))
