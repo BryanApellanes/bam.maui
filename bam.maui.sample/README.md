@@ -50,6 +50,7 @@ Unknown keys in a settings file are refused, so a typo fails at start-up instead
 | `relyingPartyId` | `whoiam.is` | The sign-in domain. Passkeys belong to it, and it must serve this app's `assetlinks.json` |
 | `accountEndpoint` | `https://<relyingPartyId>/account/` | Where the account endpoints are; must be https on that domain or a subdomain |
 | `askForEmail` | `false` | Whether sign-up asks for an email address |
+| `askForInviteCode` | `false` | Whether sign-up asks for an invite code, for a level whose sign-up is by invite (bam.maui#38) |
 | `branding` | Passkey Sample, blue | Any `PasskeyBranding` member: `applicationName`, `primaryColor`, `secondaryColor`, `backgroundColor`, `textColor` and the rest |
 
 ## Build
