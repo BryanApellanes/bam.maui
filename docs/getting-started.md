@@ -18,14 +18,15 @@ The package isn't on nuget.org yet. Once it's published, add it with:
 dotnet add package bam.maui --prerelease
 ```
 
-It depends on the `bam.base` package, which has to be published first (bam.base#78).
+It depends on the `bam.base` package, so `bam.base` goes to nuget.org first. Neither `bam.base` nor `bam.maui` is on nuget.org yet; the first publish is tracked on bam.maui#33.
 
 Until then, build from source inside bamtk. bam.maui references the framework as sibling submodules, so it has to sit at `submodules/bam.maui` in a bamtk checkout:
 
 ```bash
 git clone --branch bamtk https://github.com/BryanApellanes/bamtk.git
 cd bamtk
-# The submodule URLs are SSH (git@github.com:...). Without an SSH key for GitHub, read them over https instead:
+# The submodule URLs are SSH (git@github.com:...). Without an SSH key for GitHub, read them over https instead.
+# This is global and stays set; undo it with: git config --global --unset url."https://github.com/".insteadOf
 git config --global url."https://github.com/".insteadOf "git@github.com:"
 git submodule update --init submodules/bam.maui
 bash submodules/bam.maui/build/init-framework.sh
@@ -39,7 +40,7 @@ bash submodules/bam.maui/build/init-framework.sh
 </ItemGroup>
 ```
 
-Building from your app's solution builds every platform target bam.maui has (android, ios, maccatalyst, windows), so each platform gets its native authenticator. Don't pass `-p:BamPlatformTargets=false` to an app build: it gives the app the plain `net10.0` build, which reports passkeys as unsupported. See [Troubleshooting](troubleshooting.md#build-warnings-and-errors).
+Building from your app's solution builds every platform target the host can build, so each platform gets its native authenticator: android, ios, maccatalyst and windows on a Windows host; no windows target on macOS; and only `net10.0` on Linux, where passkeys aren't supported. Don't pass `-p:BamPlatformTargets=false` to an app build: it gives the app the plain `net10.0` build, which reports passkeys as unsupported. See [Troubleshooting](troubleshooting.md#build-warnings-and-errors).
 
 ## 2. Check the minimum versions
 
@@ -83,7 +84,7 @@ Pick one relying party id, a bare lowercase host name such as `example.com`, wit
    echo "AB:CD:...:EF" | tr -d ':' | xxd -r -p | base64 | tr '+/' '-_' | tr -d '='
    ```
 
-3. Debug and release builds are signed with different certificates. Each needs its own fingerprint in `assetlinks.json` and its own origin on the server. List the debug certificate's fingerprint and its `android:apk-key-hash:` origin only on a development relying party, never on production. Anyone can produce a debug-signed build, so a production domain that vouches for the debug certificate vouches for any app under your package name. Production lists release certificates only. If the app is distributed through Google Play with Play App Signing, the certificate on users' devices is Google's app signing key, not your upload key: take its SHA-256 from Play Console (App integrity, App signing) for `assetlinks.json` and the origin.
+3. Debug and release builds are signed with different certificates. Each needs its own fingerprint in `assetlinks.json` and its own origin on the server. List the debug certificate's fingerprint and its `android:apk-key-hash:` origin only on a development relying party, never on production. The debug keystore has a fixed, public password (`android`), sits unprotected on developer machines and CI runners, and gets copied around, so a production domain that vouches for it vouches for any build signed with it. Production lists release certificates only. If the app is distributed through Google Play with Play App Signing, the certificate on users' devices is Google's app signing key, not your upload key: take its SHA-256 from Play Console (App integrity, App signing) for `assetlinks.json` and the origin.
 4. On the test device, set a screen lock and a password manager with passkeys turned on (Google Password Manager or another).
 
 ### iOS and Mac Catalyst

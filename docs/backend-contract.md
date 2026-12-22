@@ -76,7 +76,7 @@ A connection that fails, or a connection dropped mid-body, is `NetworkFailure`. 
 | `error` code | 64 characters | Longer codes are ignored, not refused |
 | `nextUrl` | 2,048 characters | Longer ones are dropped |
 
-A credential id or recovery id goes into a path only when it is unpadded base64url (`A-Z a-z 0-9 - _`). Otherwise the client refuses the call with `InvalidOptions` before sending anything.
+A credential id or recovery id goes into a path only when it is unpadded base64url (`A-Z a-z 0-9 - _`). The same rule covers the credential ids sent in a body as `heir` and `removes`. Otherwise the client refuses the call with `InvalidOptions` before sending anything.
 
 ## Sign-up
 

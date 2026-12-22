@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Find the symptom, then the cause and the fix. Every failure the library reports has a `PasskeyErrorCategory`; branch on `result.Error.Category` in code, and look at `result.Error.BackendCode` when the server refused something. The message on screen always comes from `PasskeyMessages` (see [Branding](branding.md#passkeymessages)), so the wording below is the default.
+Find the symptom, then the cause and the fix. Every failure the library reports has a `PasskeyErrorCategory`; branch on `result.Error.Category` in code, and look at `result.Error.BackendCode` when the server refused something. The message on screen comes from `PasskeyMessages`, except for a few that come from `PasskeyText` (the cancel note, "Sign-up is closed", "Invite code needed" and the last-passkey message) (see [Branding](branding.md#passkeymessages)), so the wording below is the default.
 
 No ceremony has been run on a device yet (see [Manual verification](../bam.maui/README.md#manual-verification) and bam.maui#1). The causes below come from the library's code and its platform error maps. Where a cause depends on how a platform behaves, it says so.
 
@@ -35,7 +35,7 @@ The sign-in page checks the device each time it appears, with `GetCapabilitiesAs
 
 ### "Passkeys aren't available" everywhere, or on a plain .NET host
 
-**Cause:** the app got the plain `net10.0` build of bam.maui, whose authenticator (`UnsupportedPasskeyAuthenticator`) reports `NotSupported` and refuses every ceremony. That happens on a platform bam.maui doesn't target (Linux, Tizen, a plain `net10.0` host), and when an app build was passed `-p:BamPlatformTargets=false` or `-p:BamMauiPlatformTargets=false`, directly or from a `Directory.Build.rsp`.
+**Cause:** the app got the plain `net10.0` build of bam.maui, whose authenticator (`UnsupportedPasskeyAuthenticator`) reports `NotSupported` and refuses every ceremony. That happens on a platform bam.maui doesn't target (Linux, Tizen, a plain `net10.0` host), and when an app build was passed `-p:BamPlatformTargets=false` or `-p:BamMauiPlatformTargets=false`, directly or from a `Directory.Build.rsp`, or when `BamMauiPlatformTargets=false` is exported in the environment. Unlike `BamPlatformTargets`, that one is honoured from the environment, with no warning.
 
 **Fix:** build the app without those switches; see [Build warnings and errors](#build-warnings-and-errors). A `net10.0` host on Windows that has a window can construct `WindowsPasskeyAuthenticator` itself and bind it as `IPasskeyAuthenticator`.
 
@@ -74,7 +74,7 @@ This isn't a failure. Passkeys are still `Available`, through a security key or 
 **Likely cause:** the domain doesn't vouch for the app. Check, in order:
 
 1. `https://<rp id>/.well-known/assetlinks.json` is served, names your package, and lists both relations (`delegate_permission/common.handle_all_urls` and `delegate_permission/common.get_login_creds`).
-2. Its SHA-256 fingerprint is the certificate this build was signed with. Debug and release builds use different certificates; a release build without your signing key is debug-signed, and Android won't offer passkeys for the domain. An app installed from Google Play with Play App Signing carries Google's app signing key, not your upload key, so list the SHA-256 from Play Console (App integrity, App signing).
+2. Its SHA-256 fingerprint is the certificate this build was signed with. Debug and release builds use different certificates; a release build without your signing key is debug-signed, and Android won't offer passkeys for the domain. An app installed from Google Play with Play App Signing carries Google's app signing key, not your upload key, so list the SHA-256 from Play Console (App integrity, App signing). A debug build belongs on a development relying party only: never list the debug certificate's fingerprint or origin on production (see [Getting started](getting-started.md), Android step 3).
 3. The server allows the app's origin, `android:apk-key-hash:` plus the unpadded base64url SHA-256 of that certificate (`PasskeyOptions.AllowedAppOrigins` in bam.useraccounts). If the origin is missing, the ceremony runs but the server refuses it; see `ServerVerificationFailed` below.
 
 Credential Manager's DOM `SecurityError` and `NotAllowedError` map to `PlatformFailure`. Which error Android raises for each of these mistakes hasn't been checked on a device.
