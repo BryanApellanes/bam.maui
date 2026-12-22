@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### The device-link address is capped (bam.maui#51)
+
+Changed
+- `HttpDeviceLinkBackend` drops a `verificationUri` longer than 2048 characters, as it drops one on another site or over http, so the link screen never lays out an absurd address. The preview's device name, platform and warning now use the shared `OptionalString(..., maxLength)` check, whose error names the field.
+
 ### Device keys in the phone's hardware (bam.maui#27)
 
 Added
