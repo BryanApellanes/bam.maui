@@ -1,12 +1,12 @@
 # Restores and tests bam.maui on a bare .NET SDK, with no workload installed, on Linux and Windows (bam.maui#14).
 # bam.maui#12 made a net10.0-only build restore without the MAUI workload; this keeps a later csproj edit from
 # bringing NETSDK1147 back. sample.yml covers the full build with the workload.
-# Linux is the bare-SDK proof: the job fails if any workload is installed. A hosted Windows runner can't be made bare:
-# Visual Studio's workloads (android, ios, maccatalyst, maui-windows, wasm-tools) are registered machine-wide, and an SDK
-# installed to its own folder both lists them and uses them. A plain restore of bam.maui there (run 51151385718) asked
-# only for maui-tizen, the one MAUI workload Visual Studio doesn't install, so the others had resolved. So on both
-# OSes the job checks what a workload-free restore depends on: each switch must leave the target framework list at
-# net10.0 alone, for bam.maui and bam.maui.devicekeys, so no platform target (which is what needs a workload) is built.
+# On Linux the job fails if any workload is installed. On a hosted Windows runner `dotnet workload list` also shows
+# Visual Studio's workloads (Installation Source: VS) for an SDK installed to its own folder, but that SDK can't use
+# them: run 51155284743 restored net10.0-android and got NETSDK1147 asking for android and maui-android. So on Windows
+# a negative control does that restore and fails the job unless it fails that way. On both, each switch must leave
+# the target framework list at net10.0 alone, for bam.maui and bam.maui.devicekeys, so no platform target (which is
+# what needs a workload) is built.
 # Like sample.yml, it checks bamtk out and puts this repository at submodules/bam.maui; the framework repositories
 # are public and read over anonymous https.
 name: bare-sdk
