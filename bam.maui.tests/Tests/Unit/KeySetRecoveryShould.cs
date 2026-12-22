@@ -82,6 +82,41 @@ public class KeySetRecoveryShould : UnitTestMenuContainer
     }
 
     [UnitTest]
+    public void ForgetTheSessionWhenAnEndedRecoveryHasNoDate()
+    {
+        After.Setup(reg => reg.Set(new FakeAccountEndpoints()))
+        .When<FakeAccountEndpoints>("signs in, completes a recovery whose reply ends the session but has no date, then cancels", (fake, reg) =>
+        {
+            fake.Respond(HttpStatusCode.OK, "{\"handle\":\"ada\"}", SessionCookie)
+                .Respond(HttpStatusCode.Accepted, "{\"signedOut\":true,\"nextUrl\":\"/account/signedout\"}")
+                .Respond(HttpStatusCode.NoContent, null);
+            using HttpPasskeyBackend backend = HttpPasskeyBackend.Create(PasskeyClientFixture.ValidConfiguration(), null, fake);
+            backend.CompleteAuthenticationAsync(new PasskeyAuthenticationChallenge { Options = new WebAuthnRequestOptions("{}"), CeremonyId = "c-1" }, new WebAuthnAssertionResponse(Credential)).GetAwaiter().GetResult();
+            PasskeyErrorCategory? refused = null;
+            try
+            {
+                backend.CompleteKeySetRecoveryAsync(new PasskeyRecoveryChallenge { Options = new WebAuthnRequestOptions("{}"), RecoveryId = "cmVj" }, new WebAuthnAssertionResponse(Credential)).GetAwaiter().GetResult();
+            }
+            catch (PasskeyException exception)
+            {
+                refused = exception.Category;
+            }
+            backend.CancelKeySetRecoveryAsync("cmVj").GetAwaiter().GetResult();
+            List<RecordedRequest> requests = fake.Requests;
+            return new UndatedOutcome(refused, requests[1].Cookie, requests[2].Cookie);
+        })
+        .TheTest
+        .ShouldPass<UndatedOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("the reply without a date is refused: " + outcome.Refused, outcome.Refused is not null);
+            because.ItsTrue("the complete call itself carried the session", outcome.CookieOnComplete is not null);
+            because.ItsTrue("but the session it ended isn't sent again (bam.maui#24): " + outcome.CookieAfter, outcome.CookieAfter is null);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
     public void MapEveryRecoveryRefusal()
     {
         After.Setup(reg => reg.Set(new List<string>()))
@@ -323,6 +358,8 @@ public class KeySetRecoveryShould : UnitTestMenuContainer
     {
         return task.GetAwaiter().GetResult();
     }
+
+    private sealed record UndatedOutcome(PasskeyErrorCategory? Refused, string? CookieOnComplete, string? CookieAfter);
 
     private sealed record ContractOutcome(string Waiting, string Recoverable, string Older, string NamedBegin, string HeirOnlyBody, string Challenges, string Complete, string Started, string Cancel, string? CookieAfter, string Headers, bool AnyOrigin, string Printed);
 

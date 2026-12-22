@@ -188,10 +188,10 @@ public class PasskeySignInRecoveryShould : UnitTestMenuContainer
 
             client.CancelRecoveryResult = PasskeyResult.Failure(ScriptedPasskeyClient.Error(PasskeyErrorCategory.UserCancelled));
             Wait(screen.CancelRecoveryCommand.ExecuteAsync());
-            string stopped = screen.ShowsPendingRecovery + "|" + screen.IsReady + "|" + navigator.Joined;
+            string stopped = screen.ShowsPendingRecovery + "|" + screen.IsReady + "|" + navigator.Joined + "|" + screen.TryAgainCommand.CanExecute(null);
 
             Wait(screen.LoadAsync());
-            string appeared = screen.ShowsPendingRecovery + "|" + screen.IsReady + "|" + navigator.Joined;
+            string appeared = screen.ShowsPendingRecovery + "|" + screen.IsReady + "|" + navigator.Joined + "|" + screen.TryAgainCommand.CanExecute(null);
             Wait(screen.ContinueSignedInCommand.ExecuteAsync());
             string continued = navigator.SignedIn?.Handle + "|" + screen.ShowsPendingRecovery;
 
@@ -216,8 +216,8 @@ public class PasskeySignInRecoveryShould : UnitTestMenuContainer
         .ShouldPass<LifetimeOutcome>((because, outcome) =>
         {
             because.ItsTrue("no new sign-in starts while one is held: " + outcome.Startable, outcome.Startable == "False|False");
-            because.ItsTrue("stopping Cancel the move goes back to the notice, not the form, and hands nothing over: " + outcome.Stopped, outcome.Stopped == "True|False|");
-            because.ItsTrue("the page appearing again keeps the notice: " + outcome.Appeared, outcome.Appeared == "True|False|");
+            because.ItsTrue("stopping Cancel the move goes back to the notice, not the form, hands nothing over and offers no Try again (bam.maui#24): " + outcome.Stopped, outcome.Stopped == "True|False||False");
+            because.ItsTrue("the page appearing again keeps the notice, still with no Try again: " + outcome.Appeared, outcome.Appeared == "True|False||False");
             because.ItsTrue("and Continue still hands Ada over: " + outcome.Continued, outcome.Continued == "ada|False");
             because.ItsTrue("after Bob's sign-in, a failure's Back is the form, with no older sign-in to hand over: " + outcome.Later, outcome.Later == "bob|True|False|False");
             because.ItsTrue("a cancelled move hands over a sign-in with nothing waiting, showing \"opening your account\" meanwhile: " + outcome.Cancelled, outcome.Cancelled == "ada|True|True|False|False");

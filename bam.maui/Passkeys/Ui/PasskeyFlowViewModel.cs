@@ -431,6 +431,12 @@ public abstract class PasskeyFlowViewModel : INotifyPropertyChanged
         {
             Recovery = null;
             Note = plan.Message;
+            if (QuietState != PasskeyViewState.Ready)
+            {
+                // Somewhere other than the form, such as the sign-in screen's recovery notice: a retry of what was just
+                // stopped doesn't fit there (bam.maui#24).
+                _lastAttempt = null;
+            }
             State = QuietState;
         }
         else

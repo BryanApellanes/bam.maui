@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Two sign-in hold edges (bam.maui#24)
+
+Fixed
+- After a stopped "Cancel the move", the sign-in screen returns to its recovery notice and `TryAgainCommand` can no longer run there. It used to stay executable on the notice and during Continue's hand-over, so running it told the app twice. More generally, a quiet failure that returns somewhere other than the form forgets the last attempt.
+- `HttpPasskeyBackend.CompleteKeySetRecoveryAsync` clears the cookie jar on `signedOut: true` before reading the rest of the reply, so a reply that ends the session but has no `effectiveUtc` no longer leaves the old session cookie to be sent again.
+
 ### A nuget.org package from a tag (bam.maui#33)
 
 Added

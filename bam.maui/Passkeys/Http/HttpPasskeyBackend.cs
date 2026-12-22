@@ -430,9 +430,11 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
             WriteCredential(writer, response.Json);
         });
         JsonElement root = await SendAsync(HttpMethod.Post, Routes.RecoveryComplete, Routes.RecoveryComplete, body, cancellationToken).ConfigureAwait(false);
-        PasskeySignOut signOut = ReadSignOut(root, Routes.RecoveryComplete);
+        // The jar is cleared on signedOut before the rest is read: a reply that ends the session but is otherwise
+        // malformed must not leave the old cookie to be sent again (bam.maui#24).
+        PasskeySignOut signOut = Ended(ReadSignOut(root, Routes.RecoveryComplete));
         DateTime effectiveUtc = RequiredDate(root, "effectiveUtc", Routes.RecoveryComplete);
-        return new PasskeyRecoveryStarted { SignOut = Ended(signOut), EffectiveUtc = effectiveUtc };
+        return new PasskeyRecoveryStarted { SignOut = signOut, EffectiveUtc = effectiveUtc };
     }
 
     /// <inheritdoc />
