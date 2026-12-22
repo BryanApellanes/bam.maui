@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Packing without the platform targets is refused (bam.maui#15)
+
+Changed
+- `dotnet pack` of `bam.maui` or `bam.maui.devicekeys` fails with `BAMMAUI002` unless `TargetFrameworks` holds all four platform targets (android, ios, maccatalyst, windows), so a package can't ship that leaves some apps on `lib/net10.0` (they would report passkeys unsupported). The check looks at the outcome, so it catches every way there: `bamtk.sln`, `-p:BamPlatformTargets=false`, a `Directory.Build.rsp`, an exported `BamMauiPlatformTargets=false`, a macOS host (no Windows target) or a Linux host. Packages are packed on Windows. A global `-p:BamAllowPartialPack=true` lets a deliberate partial pack through with warning `BAMMAUI003`; an exported one is ignored.
+- `BAMMAUI001` is no longer raised for an ignored `BamPlatformTargets=true`, which is the default anyway.
+- Docs: `-p:BamPlatformTargets=false` is for test-only builds. It reaches every project a build references, so passing it to an app's solution gives the app the `net10.0` bam.maui with no warning; a `Directory.Build.rsp` holding it counts as a global; an exported `BamMauiPlatformTargets` is honoured.
+
 ### The device-link address must be the account site's own (bam.maui#53)
 
 Changed
