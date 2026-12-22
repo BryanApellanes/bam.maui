@@ -178,9 +178,12 @@ public sealed class HttpDeviceLinkBackend : IDeviceLinkBackend
     private string? SameSiteHttpsOrNull(string? value)
     {
         // Shown to the person as where to approve, so only the account site's own https address is kept, and only one
-        // short enough to lay out (bam.maui#51); a longer one is dropped like any other unusable address.
+        // short enough to lay out (bam.maui#51); a longer one is dropped like any other unusable address.  User info
+        // ("https://other.example@account.example/") would make the line start with another site's name, and another
+        // port is another server, so both are dropped too (bam.maui#53).
         if (value is null || value.Length > MaxAddressLength || !Uri.TryCreate(value, UriKind.Absolute, out Uri? uri) || uri.Scheme != Uri.UriSchemeHttps
-            || !string.Equals(uri.Host, _passkeys.AccountEndpoint.Host, StringComparison.OrdinalIgnoreCase))
+            || !string.Equals(uri.Host, _passkeys.AccountEndpoint.Host, StringComparison.OrdinalIgnoreCase)
+            || uri.UserInfo.Length > 0 || uri.Port != _passkeys.AccountEndpoint.Port)
         {
             return null;
         }
