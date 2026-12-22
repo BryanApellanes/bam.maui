@@ -162,6 +162,8 @@ No body. Response:
 | `passkeys[].lastUsedUtc` | No | Date |
 | `passkeys[].current` | No | `true` for the passkey this session signed in with |
 | `passkeys[].registeredKeySet` | No | `true` for the passkey that holds the account's key set |
+| `passkeys[].device` | No | The device or provider, at most 128 characters; shown as sent. bam.useraccounts doesn't send one |
+| `passkeys[].backedUp` | No | The WebAuthn backup state: `true` when a password manager syncs the passkey, `false` when it lives on one device |
 | `pendingRecovery` | No | An object, or `null` when no recovery waits |
 | `pendingRecovery.id` | Yes, inside it | Base64url, at most 1,024 characters |
 | `pendingRecovery.heir` | Yes, inside it | The passkey the key set moves to |

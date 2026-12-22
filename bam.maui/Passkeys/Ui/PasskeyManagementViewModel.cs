@@ -858,6 +858,12 @@ public sealed class PasskeyItem
         AddedText = credential.CreatedUtc is DateTime created ? PasskeyText.WithName(text.AddedOn, DateText(created)) : string.Empty;
         LastUsedText = credential.LastUsedUtc is DateTime used ? PasskeyText.WithName(text.LastUsedOn, DateText(used)) : string.Empty;
         DeviceText = credential.Device ?? string.Empty;
+        BackupText = credential.BackedUp switch
+        {
+            true => text.SyncedPasskey,
+            false => text.DeviceBoundPasskey,
+            null => string.Empty
+        };
         CurrentText = credential.IsCurrent == true ? text.CurrentPasskey : string.Empty;
         AccountKeyText = credential.IsRegisteredKeySet == true ? text.AccountKeyPasskey : string.Empty;
         RenameCommand = new PasskeyCommand(() =>
@@ -906,6 +912,15 @@ public sealed class PasskeyItem
 
     /// <summary>Whether <see cref="DeviceText"/> has text.</summary>
     public bool HasDeviceText => DeviceText.Length > 0;
+
+    /// <summary>
+    /// <see cref="PasskeyText.SyncedPasskey"/> or <see cref="PasskeyText.DeviceBoundPasskey"/> from <see cref="PasskeyCredential.BackedUp"/>,
+    /// or empty when the backend didn't say.
+    /// </summary>
+    public string BackupText { get; }
+
+    /// <summary>Whether <see cref="BackupText"/> has text.</summary>
+    public bool HasBackupText => BackupText.Length > 0;
 
     /// <summary>The tag on the passkey this session was opened with, or empty.</summary>
     public string CurrentText { get; }

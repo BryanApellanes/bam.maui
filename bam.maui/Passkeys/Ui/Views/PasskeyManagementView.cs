@@ -245,6 +245,8 @@ public sealed class PasskeyManagementView : PasskeyScreenLayout
             PasskeyViewParts.ShowWhen(used, nameof(PasskeyItem.HasLastUsedText));
             Label device = PasskeyViewParts.Body(nameof(PasskeyItem.DeviceText));
             PasskeyViewParts.ShowWhen(device, nameof(PasskeyItem.HasDeviceText));
+            Label backup = PasskeyViewParts.Body(nameof(PasskeyItem.BackupText));
+            PasskeyViewParts.ShowWhen(backup, nameof(PasskeyItem.HasBackupText));
             HorizontalStackLayout actions = new HorizontalStackLayout
             {
                 Spacing = 8,
@@ -261,7 +263,7 @@ public sealed class PasskeyManagementView : PasskeyScreenLayout
             {
                 Spacing = 4,
                 Padding = new Thickness(0, 8),
-                Children = { title, current, accountKey, added, used, device, actions }
+                Children = { title, current, accountKey, added, used, device, backup, actions }
             };
         }
     }

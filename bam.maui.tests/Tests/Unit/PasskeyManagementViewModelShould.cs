@@ -11,6 +11,31 @@ public class PasskeyManagementViewModelShould : UnitTestMenuContainer
     public PasskeyManagementViewModelShould(ServiceRegistry serviceRegistry) : base(serviceRegistry) { }
 
     [UnitTest]
+    public void SayWhetherEachPasskeyIsSynced()
+    {
+        After.Setup(reg => reg.Set(new ScriptedPasskeyClient()))
+        .When<ScriptedPasskeyClient>("lists a synced passkey, a device-bound one with a device, and one the backend said nothing about", (client, reg) =>
+        {
+            client.ListResults.Enqueue(ScriptedPasskeyClient.Listed(
+                new PasskeyCredential { CredentialId = "AQID", BackedUp = true },
+                new PasskeyCredential { CredentialId = "BAUG", BackedUp = false, Device = "Pixel 8" },
+                new PasskeyCredential { CredentialId = "BwgJ" }));
+            PasskeyManagementViewModel screen = Screen(client, new FakePasskeyNavigator());
+            Wait(screen.LoadAsync());
+            return string.Join(";", screen.Passkeys.Select(item => (item.HasBackupText ? item.BackupText : "no backup line") + "|" + (item.HasDeviceText ? item.DeviceText : "no device")));
+        })
+        .TheTest
+        .ShouldPass<string>((because, rows) =>
+        {
+            PasskeyText text = new PasskeyText();
+            because.ItsTrue("a synced passkey says so, a device-bound one says it lives on one device, and an unreported one shows no line: " + rows,
+                rows == text.SyncedPasskey + "|no device;" + text.DeviceBoundPasskey + "|Pixel 8;no backup line|no device");
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
     public void ListWhatTheBackendReports()
     {
         After.Setup(reg => reg.Set(new ScriptedPasskeyClient()))
