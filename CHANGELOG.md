@@ -7,6 +7,12 @@
 Fixed
 - `WindowsPasskeyAuthenticator`: when the caller's token has fired by the time the Windows WebAuthn call returns, the result is `UserCancelled`, whatever the call returned. A cancel that lands between the token check and the blocking call cancels an operation that hasn't started yet, so the prompt may still open and finish. Before, a passkey created or a sign-in signed after the cancel came back as a success. Whether Windows honours a cancel issued in advance still needs a check at a Windows Hello prompt, which #8 keeps open.
 
+### Two sign-in hold edges (bam.maui#24)
+
+Fixed
+- After a stopped "Cancel the move", the sign-in screen returns to its recovery notice and `TryAgainCommand` can no longer run there. It used to stay executable on the notice and during Continue's hand-over, so running it told the app twice. More generally, a quiet failure that returns somewhere other than the form forgets the last attempt.
+- A reply that says `signedOut: true` clears the cookie jar as soon as that is read, before anything else in it is checked: removing a passkey, completing a handover and completing a key-set recovery. A reply that ends the session but has a malformed `nextUrl`, or (for recovery) no `effectiveUtc`, no longer leaves the old session cookie to be sent again.
+
 ### An undefined theme mode is refused (bam.maui#29)
 
 Fixed

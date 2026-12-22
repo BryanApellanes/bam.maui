@@ -270,7 +270,8 @@ public abstract class PasskeyFlowViewModel : INotifyPropertyChanged
 
     /// <summary>
     /// Where a quiet failure (the person cancelled) returns to.  The form, unless a derived screen is holding something the
-    /// person must still see, such as the sign-in screen's notice about a waiting key-set recovery.
+    /// person must still see, such as the sign-in screen's notice about a waiting key-set recovery.  Returning anywhere
+    /// other than the form also forgets what <see cref="TryAgainCommand"/> would run, so it can't be retried from there.
     /// </summary>
     protected virtual PasskeyViewState QuietState => PasskeyViewState.Ready;
 
@@ -431,6 +432,12 @@ public abstract class PasskeyFlowViewModel : INotifyPropertyChanged
         {
             Recovery = null;
             Note = plan.Message;
+            if (QuietState != PasskeyViewState.Ready)
+            {
+                // Somewhere other than the form, such as the sign-in screen's recovery notice: a retry of what was just
+                // stopped doesn't fit there (bam.maui#24).
+                _lastAttempt = null;
+            }
             State = QuietState;
         }
         else
