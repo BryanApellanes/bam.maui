@@ -1,6 +1,11 @@
 # Restores and tests bam.maui on a bare .NET SDK, with no workload installed, on Linux and Windows (bam.maui#14).
 # bam.maui#12 made a net10.0-only build restore without the MAUI workload; this keeps a later csproj edit from
 # bringing NETSDK1147 back. sample.yml covers the full build with the workload.
+# Linux is the bare-SDK proof: nothing there can supply a workload, and the job checks none is installed. A hosted
+# Windows runner can't be made bare: Visual Studio's workloads (android, ios, maccatalyst, maui-windows, wasm-tools)
+# are registered machine-wide and show up in any SDK, even one installed to its own folder. So on Windows the job
+# instead checks what a workload-free restore depends on, the target framework list: with each switch it must be
+# net10.0 alone, so no platform target (which is what needs a workload) is in the build.
 # Like sample.yml, it checks bamtk out and puts this repository at submodules/bam.maui; the framework repositories
 # are public and read over anonymous https.
 name: bare-sdk
@@ -72,7 +77,8 @@ jobs:
           echo "DOTNET_ROOT=$root" >> "$GITHUB_ENV"
           echo "$root" >> "$GITHUB_PATH"
 
-      - name: Confirm no workload is installed
+      - name: Confirm no workload is installed (Linux)
+        if: runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail
@@ -81,6 +87,27 @@ jobs:
           if grep -qiE "^ *(maui|android|ios|maccatalyst|wasm)" "$RUNNER_TEMP/workloads.txt"; then
             echo "::error::a workload is installed, so this run doesn't show a bare SDK works"
             exit 1
+          fi
+
+      - name: Confirm each switch leaves net10.0 alone
+        working-directory: bamtk/submodules/bam.maui
+        shell: bash
+        run: |
+          set -euo pipefail
+          check() {
+            local label="$1"; shift
+            local frameworks
+            frameworks=$(dotnet msbuild bam.maui/bam.maui.csproj -getProperty:TargetFrameworks "$@" | tr -d '\r' | tail -1)
+            echo "$label: $frameworks"
+            if [ "$frameworks" != "net10.0" ]; then
+              echo "::error::$label gives TargetFrameworks '$frameworks', not net10.0 alone, so it would need a workload"
+              return 1
+            fi
+          }
+          check "-p:BamPlatformTargets=false" -p:BamPlatformTargets=false
+          check "-p:SolutionFileName=bamtk.sln" -p:SolutionFileName=bamtk.sln
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            check "no switch (Linux)"
           fi
 
       - name: Restore and run the unit tests without the platform targets
