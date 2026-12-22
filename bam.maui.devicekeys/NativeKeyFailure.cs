@@ -88,10 +88,13 @@ internal static class NativeKeyErrors
         };
     }
 
+    /// <summary>The message Android gives an <c>UnrecoverableKeyException</c> for a key the OS invalidated.</summary>
+    internal const string InvalidatedMessage = "User changed or deleted their auth credentials";
+
     /// <summary>
     /// The failure for an Android <c>UnrecoverableKeyException</c> from <c>KeyStore.getKey</c>.  Android 11-14 rethrow a
-    /// key the OS invalidated as <c>new UnrecoverableKeyException(e.getMessage())</c>, with no cause; the platform's other
-    /// failure there carries a cause, except "Key algorithm unknown", which is excluded by message (bam.maui#47 review).
+    /// key the OS invalidated with no cause and the message <see cref="InvalidatedMessage"/>; other causeless ones (an
+    /// unknown algorithm, a missing or unreadable certificate) are not invalidation (bam.maui#47 review).
     /// </summary>
     /// <param name="causeIsInvalidation">Whether the cause is a <c>KeyPermanentlyInvalidatedException</c>.</param>
     /// <param name="hasCause">Whether the exception has a cause at all.</param>
@@ -103,7 +106,7 @@ internal static class NativeKeyErrors
         {
             return NativeKeyFailure.KeyInvalidated;
         }
-        if (!hasCause && (message is null || !message.Contains("Key algorithm unknown", StringComparison.OrdinalIgnoreCase)))
+        if (!hasCause && message is not null && message.Contains(InvalidatedMessage, StringComparison.Ordinal))
         {
             return NativeKeyFailure.KeyInvalidated;
         }

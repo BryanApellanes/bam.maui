@@ -20,8 +20,10 @@ namespace Bam.Maui.DeviceKeys;
 /// authentication through <c>setUserAuthenticationParameters</c> (Android 11+) and BiometricPrompt, key attestation
 /// through <c>setAttestationChallenge</c>.  The access policy is read back from the key's <c>KeyInfo</c>.  Every Java
 /// exception is translated into a <see cref="NativeKeyException"/> here, so none reaches the app.  Whether a key exists
-/// is decided by <c>KeyStore.getKey</c>, which returns null only when there is none and throws on a keystore error;
-/// <c>containsAlias</c> answers false for both.  The store's notes live under <c>Context.NoBackupFilesDir</c>, which Auto
+/// is decided by <c>KeyStore.getKey</c>, which from Android 12 (keystore2) returns null only when there is none and
+/// throws on a keystore error, where <c>containsAlias</c> answers false for both.  On Android 6-11 <c>getKey</c> also
+/// answers null when the keystore service can't be reached, so a noted key can read as invalidated there
+/// (bam.maui#49).  The store's notes live under <c>Context.NoBackupFilesDir</c>, which Auto
 /// Backup never copies, so a restore onto another phone can't bring back a note without its key.
 /// Hardware-backed keys with a purpose and digest need Android 6 (API 23); <see cref="NativeDeviceKeyStore.ForThisDevice"/>
 /// gives no store below that.
@@ -30,7 +32,6 @@ namespace Bam.Maui.DeviceKeys;
 internal sealed class AndroidKeystorePlatform : INativeKeyPlatform
 {
     private const string Provider = "AndroidKeyStore";
-    private const string NotesFolder = "bam.devicekeys";
     private const string MadeNote = "made.";
     private const string StrongBoxNote = "strongbox.";
 
@@ -216,7 +217,7 @@ internal sealed class AndroidKeystorePlatform : INativeKeyPlatform
 
     public bool Remembers(string name)
     {
-        return Guard(() => File.Exists(NotePath(MadeNote + name)));
+        return Guard(() => Notes().Has(MadeNote + name));
     }
 
     public void Forget(string name)
@@ -310,7 +311,7 @@ internal sealed class AndroidKeystorePlatform : INativeKeyPlatform
             return DeviceKeyProtection.Software;
         }
 #pragma warning restore CA1422
-        return File.Exists(NotePath(StrongBoxNote + name)) ? DeviceKeyProtection.StrongBox : DeviceKeyProtection.Hardware;
+        return Notes().Has(StrongBoxNote + name) ? DeviceKeyProtection.StrongBox : DeviceKeyProtection.Hardware;
     }
 
     // The policy as the key itself records it; every policy this store makes is told apart by these three answers.
@@ -397,27 +398,16 @@ internal sealed class AndroidKeystorePlatform : INativeKeyPlatform
         return chain.Select(certificate => certificate.GetEncoded() ?? Array.Empty<byte>()).ToList();
     }
 
-    // One empty file per note, named by the hex of the note key (key names hold '/').  A failed write throws, so the
-    // store never believes a note it doesn't have.
-    private static string NotePath(string key)
+    private static NativeKeyNotes Notes()
     {
         string root = Android.App.Application.Context.NoBackupFilesDir?.AbsolutePath
             ?? throw new NativeKeyException(NativeKeyFailure.Other, "The app has no no-backup files directory.");
-        return Path.Combine(root, NotesFolder, Convert.ToHexString(System.Text.Encoding.UTF8.GetBytes(key)));
+        return new NativeKeyNotes(root);
     }
 
     private static void Note(string key, bool value)
     {
-        string path = NotePath(key);
-        if (value)
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllBytes(path, Array.Empty<byte>());
-        }
-        else
-        {
-            File.Delete(path);
-        }
+        Notes().Set(key, value);
     }
 
     [System.Runtime.Versioning.SupportedOSPlatform("android28.0")]

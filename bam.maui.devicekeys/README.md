@@ -16,7 +16,7 @@ DeviceKeyResult<DeviceKeySignature> signed = await store.SignAsync(created.Value
 
 - Keys are P-256; signatures are DER ECDSA over SHA-256, checked before they are returned.
 - `DeviceKeyInfo.Fingerprint` and `PublicKeySpki` come from `CanonicalSpki`, so the same key gives the same fingerprint on every platform.
-- A key the OS removed or disabled signs and reads as `KeyInvalidated`: delete it and make a new one. The store keeps a small non-secret note that it made each key, so it can tell a removed key from one that never existed. A failure to look a key up is `PlatformFailure`, never `KeyInvalidated`. Where this has been checked:
+- A key the OS removed or disabled signs and reads as `KeyInvalidated`: delete it and make a new one. The store keeps a small non-secret note that it made each key, so it can tell a removed key from one that never existed. A failure to look a key up is an error (`PlatformFailure`, or `UserVerificationFailed` when the keychain needs the device unlocked), never `KeyInvalidated`, on Apple and on Android 12+. **On Android 6-11 the Keystore answers "no key" when its service can't be reached, so there a healthy key can read as `KeyInvalidated`** (bam.maui#49). Where invalidation has been checked:
   - Android, lock screen removed: checked on an API 35 emulator.
   - Android, a new fingerprint under `BiometryCurrentSet`: by the platform's documented behaviour, not yet run on a device.
   - Apple, passcode removed: the key item goes, the note stays, so `KeyInvalidated`; not yet run on a device.

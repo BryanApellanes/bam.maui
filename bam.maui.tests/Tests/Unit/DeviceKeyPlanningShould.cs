@@ -182,6 +182,8 @@ public class DeviceKeyPlanningShould : UnitTestMenuContainer
                 NativeKeyErrors.FromUnrecoverableKey(false, false, null),
                 NativeKeyErrors.FromUnrecoverableKey(false, false, "Key algorithm unknown"),
                 NativeKeyErrors.FromUnrecoverableKey(false, true, "Failed to obtain information about key"),
+                NativeKeyErrors.FromUnrecoverableKey(false, false, "Keystore operation failed: " + NativeKeyErrors.InvalidatedMessage),
+                NativeKeyErrors.FromUnrecoverableKey(true, true, NativeKeyErrors.InvalidatedMessage),
             });
             string lookup = string.Join(" ", statuses.Select(status => status + ":" + (NativeKeyErrors.FromLookupStatus(status)?.ToString() ?? "found")));
             string local = string.Join(" ", new long[] { -1, -2, -3, -4, -5, -6, -7, -8, -9, -10 }.Select(code => code + ":" + NativeKeyErrors.FromLocalAuthentication(code)));
@@ -190,12 +192,52 @@ public class DeviceKeyPlanningShould : UnitTestMenuContainer
         .TheTest
         .ShouldPass<LookupOutcome>((because, outcome) =>
         {
-            because.ItsTrue("Android's causeless UnrecoverableKeyException is an invalidated key, the unknown algorithm and a caused one aren't: " + outcome.Unrecoverable,
-                outcome.Unrecoverable == "KeyInvalidated KeyInvalidated KeyInvalidated Other Other");
+            because.ItsTrue("only an invalidation cause, or no cause with Android's invalidation message, is an invalidated key: " + outcome.Unrecoverable,
+                outcome.Unrecoverable == "KeyInvalidated Other Other Other Other KeyInvalidated KeyInvalidated");
             because.ItsTrue("only ItemNotFound means no key; a locked or failing keychain is a failure to look: " + outcome.Lookup,
                 outcome.Lookup == "0:found -25300:KeyNotFound -25308:AuthenticationFailed -25293:AuthenticationFailed -34018:Other -50:Other");
             because.ItsTrue("LocalAuthentication codes: " + outcome.Local,
                 outcome.Local == "-1:AuthenticationFailed -2:Cancelled -3:Other -4:Cancelled -5:NotAvailable -6:NotAvailable -7:NotAvailable -8:AuthenticationFailed -9:Cancelled -10:Other");
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void KeepNotesAsFilesThatFitAnyValidKeyName()
+    {
+        After.Setup(reg => reg.Set(Path.Combine(Path.GetTempPath(), "bam-notes-" + Guid.NewGuid().ToString("N"))))
+        .When<string>("clears, writes, reads and clears notes in a folder that doesn't exist yet, for the longest key name", (root, reg) =>
+        {
+            NativeKeyNotes notes = new NativeKeyNotes(root);
+            string longest = "made." + NativeKeyAlias.For(new DeviceKeyId(new string('s', 64), new string('a', 64)));
+            List<string> steps = new List<string>();
+            try
+            {
+                notes.Set("strongbox.x", false);
+                steps.Add("clear-before-any:" + Directory.Exists(root));
+                notes.Set(longest, true);
+                notes.Set("strongbox.x", false);
+                steps.Add("written:" + notes.Has(longest) + "," + notes.Has("strongbox.x"));
+                steps.Add("name-length:" + Directory.GetFiles(Path.Combine(root, "bam.devicekeys")).Select(file => Path.GetFileName(file).Length).Single());
+                notes.Set(longest, true);
+                notes.Set(longest, false);
+                notes.Set(longest, false);
+                steps.Add("cleared:" + notes.Has(longest));
+            }
+            finally
+            {
+                if (Directory.Exists(root))
+                {
+                    Directory.Delete(root, true);
+                }
+            }
+            return string.Join(" ", steps);
+        })
+        .TheTest
+        .ShouldPass<string>((because, steps) =>
+        {
+            because.ItsTrue("notes: " + steps, steps == "clear-before-any:False written:True,False name-length:64 cleared:False");
         })
         .SoBeHappy()
         .UnlessItFailed();

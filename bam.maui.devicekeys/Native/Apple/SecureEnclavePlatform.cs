@@ -61,21 +61,19 @@ internal sealed class SecureEnclavePlatform : INativeKeyPlatform
         // The binding returns null for every status but success: only ItemNotFound means "no key"; any other status is a
         // failure to look (a locked keychain, say), never a removed key (bam.maui#47 review).
         SecRecord? record = SecKeyChain.QueryAsRecord(Query(name, null), out SecStatusCode status);
-        if (status == SecStatusCode.ItemNotFound)
+        if (Absent(status))
         {
             return null;
         }
-        Check(status);
         if (record is null)
         {
             throw new NativeKeyException(NativeKeyFailure.Other, "The keychain reported the key but returned no record.");
         }
         object? found = SecKeyChain.QueryAsConcreteType(Query(name, null), out status);
-        if (status == SecStatusCode.ItemNotFound)
+        if (Absent(status))
         {
             return null;
         }
-        Check(status);
         SecKey key = found as SecKey ?? throw new NativeKeyException(NativeKeyFailure.Other, "The keychain returned something that isn't a key.");
         (DeviceKeyAccess access, DateTimeOffset created) = ParseLabel(record.Label);
         return new NativeKeyMaterial(PublicPoint(key), NativePublicKeyFormat.UncompressedPoint, DeviceKeyProtection.Hardware, access, created);
@@ -85,11 +83,10 @@ internal sealed class SecureEnclavePlatform : INativeKeyPlatform
     {
         SecRecord query = new SecRecord(SecKind.Key) { KeyClass = SecKeyClass.Private, TokenID = SecTokenID.SecureEnclave };
         SecRecord[]? records = SecKeyChain.QueryAsRecord(query, int.MaxValue, out SecStatusCode status);
-        if (status == SecStatusCode.ItemNotFound)
+        if (Absent(status))
         {
             return Array.Empty<string>();
         }
-        Check(status);
         return (records ?? Array.Empty<SecRecord>())
             .Select(record => record.ApplicationTag?.ToString(NSStringEncoding.UTF8)?.ToString())
             .Where(tag => tag is not null && tag.StartsWith(prefix, StringComparison.Ordinal))
@@ -108,11 +105,10 @@ internal sealed class SecureEnclavePlatform : INativeKeyPlatform
         }
         using CancellationTokenRegistration registration = cancellationToken.Register(() => context.Invalidate());
         object? found = SecKeyChain.QueryAsConcreteType(Query(name, context), out SecStatusCode status);
-        if (status == SecStatusCode.ItemNotFound)
+        if (Absent(status))
         {
             throw new NativeKeyException(NativeKeyFailure.KeyNotFound, "No key under that name.");
         }
-        Check(status);
         SecKey key = found as SecKey ?? throw new NativeKeyException(NativeKeyFailure.Other, "The keychain returned something that isn't a key.");
         // The system prompt runs inside CreateSignature, on this thread; keep it off the UI thread.
         return await Task.Run(() =>
@@ -241,6 +237,21 @@ internal sealed class SecureEnclavePlatform : INativeKeyPlatform
             return NativeKeyErrors.FromLocalAuthentication(error.Code);
         }
         return NativeKeyErrors.FromOSStatus((int)error.Code);
+    }
+
+    // A lookup's status: true for no such item, false for found, and a throw for anything else (a failure to look).
+    private static bool Absent(SecStatusCode status)
+    {
+        NativeKeyFailure? failure = NativeKeyErrors.FromLookupStatus((int)status);
+        if (failure == NativeKeyFailure.KeyNotFound)
+        {
+            return true;
+        }
+        if (failure is NativeKeyFailure lookupFailure)
+        {
+            throw new NativeKeyException(lookupFailure, "The keychain lookup failed: " + status);
+        }
+        return false;
     }
 
     private static void Check(SecStatusCode status)
