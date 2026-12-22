@@ -58,14 +58,25 @@ internal sealed class SecureEnclavePlatform : INativeKeyPlatform
 
     public NativeKeyMaterial? Find(string name)
     {
+        // The binding returns null for every status but success: only ItemNotFound means "no key"; any other status is a
+        // failure to look (a locked keychain, say), never a removed key (bam.maui#47 review).
         SecRecord? record = SecKeyChain.QueryAsRecord(Query(name, null), out SecStatusCode status);
-        if (status == SecStatusCode.ItemNotFound || record is null)
+        if (status == SecStatusCode.ItemNotFound)
         {
             return null;
         }
         Check(status);
-        SecKey key = SecKeyChain.QueryAsConcreteType(Query(name, null), out status) as SecKey
-            ?? throw new NativeKeyException(NativeKeyErrors.FromOSStatus((int)status), "The key can't be read: " + status);
+        if (record is null)
+        {
+            throw new NativeKeyException(NativeKeyFailure.Other, "The keychain reported the key but returned no record.");
+        }
+        object? found = SecKeyChain.QueryAsConcreteType(Query(name, null), out status);
+        if (status == SecStatusCode.ItemNotFound)
+        {
+            return null;
+        }
+        Check(status);
+        SecKey key = found as SecKey ?? throw new NativeKeyException(NativeKeyFailure.Other, "The keychain returned something that isn't a key.");
         (DeviceKeyAccess access, DateTimeOffset created) = ParseLabel(record.Label);
         return new NativeKeyMaterial(PublicPoint(key), NativePublicKeyFormat.UncompressedPoint, DeviceKeyProtection.Hardware, access, created);
     }
@@ -74,12 +85,12 @@ internal sealed class SecureEnclavePlatform : INativeKeyPlatform
     {
         SecRecord query = new SecRecord(SecKind.Key) { KeyClass = SecKeyClass.Private, TokenID = SecTokenID.SecureEnclave };
         SecRecord[]? records = SecKeyChain.QueryAsRecord(query, int.MaxValue, out SecStatusCode status);
-        if (status == SecStatusCode.ItemNotFound || records is null)
+        if (status == SecStatusCode.ItemNotFound)
         {
             return Array.Empty<string>();
         }
         Check(status);
-        return records
+        return (records ?? Array.Empty<SecRecord>())
             .Select(record => record.ApplicationTag?.ToString(NSStringEncoding.UTF8)?.ToString())
             .Where(tag => tag is not null && tag.StartsWith(prefix, StringComparison.Ordinal))
             .Select(tag => tag!)
@@ -96,8 +107,13 @@ internal sealed class SecureEnclavePlatform : INativeKeyPlatform
             context.LocalizedReason = promptReason;
         }
         using CancellationTokenRegistration registration = cancellationToken.Register(() => context.Invalidate());
-        SecKey key = SecKeyChain.QueryAsConcreteType(Query(name, context), out SecStatusCode status) as SecKey
-            ?? throw new NativeKeyException(status == SecStatusCode.ItemNotFound ? NativeKeyFailure.KeyNotFound : NativeKeyErrors.FromOSStatus((int)status), "No key under that name: " + status);
+        object? found = SecKeyChain.QueryAsConcreteType(Query(name, context), out SecStatusCode status);
+        if (status == SecStatusCode.ItemNotFound)
+        {
+            throw new NativeKeyException(NativeKeyFailure.KeyNotFound, "No key under that name.");
+        }
+        Check(status);
+        SecKey key = found as SecKey ?? throw new NativeKeyException(NativeKeyFailure.Other, "The keychain returned something that isn't a key.");
         // The system prompt runs inside CreateSignature, on this thread; keep it off the UI thread.
         return await Task.Run(() =>
         {
@@ -182,7 +198,6 @@ internal sealed class SecureEnclavePlatform : INativeKeyPlatform
         SecAccessControlCreateFlags flags = SecAccessControlCreateFlags.PrivateKeyUsage;
         return policy.Access switch
         {
-            DeviceKeyAccess.UserPresence => flags | SecAccessControlCreateFlags.UserPresence,
             DeviceKeyAccess.Biometry => flags | SecAccessControlCreateFlags.BiometryAny,
             DeviceKeyAccess.BiometryOrDevicePasscode => flags | SecAccessControlCreateFlags.BiometryAny | SecAccessControlCreateFlags.Or | SecAccessControlCreateFlags.DevicePasscode,
             DeviceKeyAccess.BiometryCurrentSet => flags | SecAccessControlCreateFlags.BiometryCurrentSet,
@@ -219,16 +234,11 @@ internal sealed class SecureEnclavePlatform : INativeKeyPlatform
         {
             return NativeKeyFailure.Other;
         }
-        // LocalAuthentication's own codes when the prompt failed; otherwise an OSStatus.
+        // LocalAuthentication's own codes when the prompt failed; otherwise an OSStatus.  A CryptoTokenKit error after a
+        // biometric change (reported as -3) is not yet told apart from other failures: that needs a device (bam.maui#49).
         if (error.Domain == "com.apple.LocalAuthentication")
         {
-            return error.Code switch
-            {
-                -2 or -4 or -9 => NativeKeyFailure.Cancelled,       // user, system, app cancel
-                -1 or -8 => NativeKeyFailure.AuthenticationFailed,   // failed, biometry lockout
-                -5 or -6 or -7 => NativeKeyFailure.NotAvailable,     // no passcode, no biometry, none enrolled
-                _ => NativeKeyFailure.Other
-            };
+            return NativeKeyErrors.FromLocalAuthentication(error.Code);
         }
         return NativeKeyErrors.FromOSStatus((int)error.Code);
     }

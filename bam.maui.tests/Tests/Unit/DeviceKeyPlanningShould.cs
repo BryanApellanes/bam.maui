@@ -169,6 +169,38 @@ public class DeviceKeyPlanningShould : UnitTestMenuContainer
         .UnlessItFailed();
     }
 
+    [UnitTest]
+    public void TellAnInvalidatedKeyFromAFailureToLook()
+    {
+        After.Setup(reg => reg.Set(new[] { 0, -25300, -25308, -25293, -34018, -50 }))
+        .When<int[]>("reads Android's UnrecoverableKeyException, keychain lookup statuses and LocalAuthentication codes", (statuses, reg) =>
+        {
+            string unrecoverable = string.Join(" ", new[]
+            {
+                NativeKeyErrors.FromUnrecoverableKey(true, true, "x"),
+                NativeKeyErrors.FromUnrecoverableKey(false, false, "Failed to obtain information about key"),
+                NativeKeyErrors.FromUnrecoverableKey(false, false, null),
+                NativeKeyErrors.FromUnrecoverableKey(false, false, "Key algorithm unknown"),
+                NativeKeyErrors.FromUnrecoverableKey(false, true, "Failed to obtain information about key"),
+            });
+            string lookup = string.Join(" ", statuses.Select(status => status + ":" + (NativeKeyErrors.FromLookupStatus(status)?.ToString() ?? "found")));
+            string local = string.Join(" ", new long[] { -1, -2, -3, -4, -5, -6, -7, -8, -9, -10 }.Select(code => code + ":" + NativeKeyErrors.FromLocalAuthentication(code)));
+            return new LookupOutcome(unrecoverable, lookup, local);
+        })
+        .TheTest
+        .ShouldPass<LookupOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("Android's causeless UnrecoverableKeyException is an invalidated key, the unknown algorithm and a caused one aren't: " + outcome.Unrecoverable,
+                outcome.Unrecoverable == "KeyInvalidated KeyInvalidated KeyInvalidated Other Other");
+            because.ItsTrue("only ItemNotFound means no key; a locked or failing keychain is a failure to look: " + outcome.Lookup,
+                outcome.Lookup == "0:found -25300:KeyNotFound -25308:AuthenticationFailed -25293:AuthenticationFailed -34018:Other -50:Other");
+            because.ItsTrue("LocalAuthentication codes: " + outcome.Local,
+                outcome.Local == "-1:AuthenticationFailed -2:Cancelled -3:Other -4:Cancelled -5:NotAvailable -6:NotAvailable -7:NotAvailable -8:AuthenticationFailed -9:Cancelled -10:Other");
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
     private static string Flag(bool value)
     {
         return value ? "1" : "0";
@@ -223,4 +255,6 @@ public class DeviceKeyPlanningShould : UnitTestMenuContainer
     private sealed record SignatureOutcome(bool RealAccepted, bool EdgeAccepted, string WronglyAccepted);
 
     private sealed record ErrorOutcome(string Categories, string Biometric, string Apple);
+
+    private sealed record LookupOutcome(string Unrecoverable, string Lookup, string Local);
 }

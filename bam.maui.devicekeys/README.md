@@ -16,7 +16,11 @@ DeviceKeyResult<DeviceKeySignature> signed = await store.SignAsync(created.Value
 
 - Keys are P-256; signatures are DER ECDSA over SHA-256, checked before they are returned.
 - `DeviceKeyInfo.Fingerprint` and `PublicKeySpki` come from `CanonicalSpki`, so the same key gives the same fingerprint on every platform.
-- A key the OS removed or disabled (a new fingerprint for `BiometryCurrentSet`, the lock screen turned off) signs and reads as `KeyInvalidated`: delete it and make a new one. The store keeps a small non-secret note that it made each key, so it can tell a removed key from one that never existed.
+- A key the OS removed or disabled signs and reads as `KeyInvalidated`: delete it and make a new one. The store keeps a small non-secret note that it made each key, so it can tell a removed key from one that never existed. A failure to look a key up is `PlatformFailure`, never `KeyInvalidated`. Where this has been checked:
+  - Android, lock screen removed: checked on an API 35 emulator.
+  - Android, a new fingerprint under `BiometryCurrentSet`: by the platform's documented behaviour, not yet run on a device.
+  - Apple, passcode removed: the key item goes, the note stays, so `KeyInvalidated`; not yet run on a device.
+  - **Apple, a biometric change under `BiometryCurrentSet`: not detected yet.** The key can't sign, but the error may come back as `PlatformFailure` or `UserVerificationFailed` rather than `KeyInvalidated`. bam.maui#49 tracks it, with the other device-only checks.
 - `UserPresence` is refused with `NotSupported`: neither platform has a presence-only check for a key. Ask for `BiometryOrDevicePasscode` for a prompt on every platform.
 - Android: the store needs Android 6; per-use authentication needs Android 11; StrongBox needs Android 9 and the hardware. Attestation (`android-key`) when the request carries a challenge. The library declares `USE_BIOMETRIC` itself.
 - Apple: the Secure Enclave doesn't attest, so a challenge is ignored and `Attestation` is null, as the contract says. The simulator has no Secure Enclave (`IsSupported` is false there). An iOS app must set `NSFaceIDUsageDescription` in `Info.plist` for Face ID to be offered.

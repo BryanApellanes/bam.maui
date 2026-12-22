@@ -367,6 +367,59 @@ public class NativeDeviceKeyStoreShould : UnitTestMenuContainer
         .UnlessItFailed();
     }
 
+    [UnitTest]
+    public void KeepTheTruthAboutAKeyWhenItsNoteOrLookupFails()
+    {
+        After.Setup(reg => reg.Set(new FakeNativeKeyPlatform()))
+        .When<FakeNativeKeyPlatform>("fails a remake, a note write, a note read and a lookup", (platform, reg) =>
+        {
+            NativeDeviceKeyStore store = Store(platform);
+            DeviceKeyId id = new DeviceKeyId("radix", "k");
+            string name = NativeKeyAlias.For(id);
+            Wait(store.CreateAsync(new DeviceKeyCreateRequest { Scope = "radix", Alias = "k" }));
+            platform.Drop(name);
+            platform.FailAfterGenerate = new NativeKeyException(NativeKeyFailure.NotAvailable, "no lock screen");
+            DeviceKeyErrorCategory? remake = Wait(store.CreateAsync(new DeviceKeyCreateRequest { Scope = "radix", Alias = "k" })).Error?.Category;
+            platform.FailAfterGenerate = null;
+            DeviceKeyErrorCategory? afterFailedRemake = Wait(store.SignAsync(id, new byte[] { 1 })).Error?.Category;
+            bool remakeLeftKey = platform.Find(name) is not null;
+
+            DeviceKeyId fresh = new DeviceKeyId("radix", "fresh");
+            string freshName = NativeKeyAlias.For(fresh);
+            platform.Failures["remember"] = new NativeKeyException(NativeKeyFailure.Other, "disk full");
+            DeviceKeyErrorCategory? unnoted = Wait(store.CreateAsync(new DeviceKeyCreateRequest { Scope = "radix", Alias = "fresh" })).Error?.Category;
+            platform.Failures.Remove("remember");
+            bool orphan = platform.Find(freshName) is not null;
+            bool retried = Wait(store.CreateAsync(new DeviceKeyCreateRequest { Scope = "radix", Alias = "fresh" })).Succeeded;
+
+            platform.Failures["remembers"] = new NativeKeyException(NativeKeyFailure.Other, "can't read");
+            DeviceKeyResult<DeviceKeySignature> unreadable = Wait(store.SignAsync(new DeviceKeyId("radix", "gone"), new byte[] { 1 }));
+            platform.Failures.Remove("remembers");
+
+            platform.Failures["find"] = new NativeKeyException(NativeKeyFailure.Other, "keystore down");
+            DeviceKeyErrorCategory? lookupFailed = Wait(store.GetAsync(fresh)).Error?.Category;
+            DeviceKeyErrorCategory? createLookupFailed = Wait(store.CreateAsync(new DeviceKeyCreateRequest { Scope = "radix", Alias = "fresh" })).Error?.Category;
+            platform.Failures.Remove("find");
+            bool freshSurvives = platform.Find(freshName) is not null;
+            return new NoteOutcome(remake, afterFailedRemake, remakeLeftKey, unnoted, orphan, retried, unreadable.Error?.Category, lookupFailed, createLookupFailed, freshSurvives);
+        })
+        .TheTest
+        .ShouldPass<NoteOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("a remake that fails says why", outcome.Remake == DeviceKeyErrorCategory.NotSupported);
+            because.ItsTrue("and the earlier key still reads as invalidated: " + outcome.AfterFailedRemake, outcome.AfterFailedRemake == DeviceKeyErrorCategory.KeyInvalidated);
+            because.ItsTrue("and the failed remake leaves no key", !outcome.RemakeLeftKey);
+            because.ItsTrue("a key that can't be noted is a failure", outcome.Unnoted == DeviceKeyErrorCategory.PlatformFailure);
+            because.ItsTrue("and is removed, not orphaned", !outcome.Orphan && outcome.Retried);
+            because.ItsTrue("an unreadable note is a platform failure, not a throw or a guess", outcome.Unreadable == DeviceKeyErrorCategory.PlatformFailure);
+            because.ItsTrue("a failed lookup of a noted key is a platform failure, never invalidated", outcome.LookupFailed == DeviceKeyErrorCategory.PlatformFailure);
+            because.ItsTrue("a create whose lookup fails stops there", outcome.CreateLookupFailed == DeviceKeyErrorCategory.PlatformFailure);
+            because.ItsTrue("and doesn't delete the live key", outcome.FreshSurvives);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
     private static NativeDeviceKeyStore Store(FakeNativeKeyPlatform platform)
     {
         return new NativeDeviceKeyStore(platform, new ManualClock(Now));
@@ -401,6 +454,9 @@ public class NativeDeviceKeyStoreShould : UnitTestMenuContainer
 
     private sealed record FailureOutcome(string Categories, DeviceKeyErrorCategory? Malformed, DeviceKeyErrorCategory? Cancelled, DeviceKeyErrorCategory? Missing, DeviceKeyErrorCategory? Empty,
         bool DeleteGoneQuiet, bool ProbeSupported, string? ProbeReason);
+
+    private sealed record NoteOutcome(DeviceKeyErrorCategory? Remake, DeviceKeyErrorCategory? AfterFailedRemake, bool RemakeLeftKey, DeviceKeyErrorCategory? Unnoted, bool Orphan, bool Retried,
+        DeviceKeyErrorCategory? Unreadable, DeviceKeyErrorCategory? LookupFailed, DeviceKeyErrorCategory? CreateLookupFailed, bool FreshSurvives);
 
     private sealed record InvalidatedOutcome(bool NotedOnCreate, DeviceKeyErrorCategory? Sign, DeviceKeyErrorCategory? Get, DeviceKeyErrorCategory? Never, bool DeletedQuietly, bool NoteCleared,
         DeviceKeyErrorCategory? AfterDelete, bool Remade, string Listed, DeviceKeyErrorCategory? ReadInvalidated);

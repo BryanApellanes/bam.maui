@@ -72,6 +72,14 @@ public sealed class DeviceKeyDemo
             return;
         }
         DeviceKeyResult<DeviceKeyInfo> found = await _store.GetAsync(Id);
+        if (found.Error?.Category == DeviceKeyErrorCategory.KeyInvalidated)
+        {
+            // Cleared here, as after a failed signature, so "Make a key" works.
+            await _store.DeleteAsync(Id);
+            Key = null;
+            Status = Failed("read the key", found.Error);
+            return;
+        }
         Key = found.Succeeded ? found.Value : null;
         Status = Key is null
             ? "No key yet. The best this device offers is " + Describe(capabilities.Protection) + "."

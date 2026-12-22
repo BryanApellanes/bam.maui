@@ -88,6 +88,57 @@ internal static class NativeKeyErrors
         };
     }
 
+    /// <summary>
+    /// The failure for an Android <c>UnrecoverableKeyException</c> from <c>KeyStore.getKey</c>.  Android 11-14 rethrow a
+    /// key the OS invalidated as <c>new UnrecoverableKeyException(e.getMessage())</c>, with no cause; the platform's other
+    /// failure there carries a cause, except "Key algorithm unknown", which is excluded by message (bam.maui#47 review).
+    /// </summary>
+    /// <param name="causeIsInvalidation">Whether the cause is a <c>KeyPermanentlyInvalidatedException</c>.</param>
+    /// <param name="hasCause">Whether the exception has a cause at all.</param>
+    /// <param name="message">The exception's message.</param>
+    /// <returns>The failure.</returns>
+    internal static NativeKeyFailure FromUnrecoverableKey(bool causeIsInvalidation, bool hasCause, string? message)
+    {
+        if (causeIsInvalidation)
+        {
+            return NativeKeyFailure.KeyInvalidated;
+        }
+        if (!hasCause && (message is null || !message.Contains("Key algorithm unknown", StringComparison.OrdinalIgnoreCase)))
+        {
+            return NativeKeyFailure.KeyInvalidated;
+        }
+        return NativeKeyFailure.Other;
+    }
+
+    /// <summary>
+    /// What a keychain lookup's status means: no key only for <c>errSecItemNotFound</c>; success is a key; anything else is
+    /// a failure to look, never "absent", so a locked or failing keychain is not mistaken for a removed key.
+    /// </summary>
+    /// <param name="status">The <c>OSStatus</c>.</param>
+    /// <returns>Null when the lookup succeeded; <see cref="NativeKeyFailure.KeyNotFound"/> when there is no such item;
+    /// otherwise the failure to raise.</returns>
+    internal static NativeKeyFailure? FromLookupStatus(int status)
+    {
+        return status == 0 ? null : FromOSStatus(status);
+    }
+
+    /// <summary>
+    /// The failure for a LocalAuthentication error (<c>LAError</c>, domain <c>com.apple.LocalAuthentication</c>), written
+    /// out so it is tested off Apple platforms.
+    /// </summary>
+    /// <param name="code">The error code.</param>
+    /// <returns>The failure.</returns>
+    internal static NativeKeyFailure FromLocalAuthentication(long code)
+    {
+        return code switch
+        {
+            -2 or -4 or -9 => NativeKeyFailure.Cancelled,            // user, system, app cancel
+            -1 or -8 => NativeKeyFailure.AuthenticationFailed,       // failed, biometry lockout
+            -5 or -6 or -7 => NativeKeyFailure.NotAvailable,         // no passcode, no biometry, none enrolled
+            _ => NativeKeyFailure.Other
+        };
+    }
+
     /// <summary><c>BiometricPrompt.BIOMETRIC_ERROR_*</c>.</summary>
     internal static class BiometricError
     {

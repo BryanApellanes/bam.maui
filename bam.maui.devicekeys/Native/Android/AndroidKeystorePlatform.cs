@@ -19,7 +19,10 @@ namespace Bam.Maui.DeviceKeys;
 /// The Android Keystore under <see cref="NativeDeviceKeyStore"/>: P-256 keys in StrongBox or the TEE, user
 /// authentication through <c>setUserAuthenticationParameters</c> (Android 11+) and BiometricPrompt, key attestation
 /// through <c>setAttestationChallenge</c>.  The access policy is read back from the key's <c>KeyInfo</c>.  Every Java
-/// exception is translated into a <see cref="NativeKeyException"/> here, so none reaches the app.
+/// exception is translated into a <see cref="NativeKeyException"/> here, so none reaches the app.  Whether a key exists
+/// is decided by <c>KeyStore.getKey</c>, which returns null only when there is none and throws on a keystore error;
+/// <c>containsAlias</c> answers false for both.  The store's notes live under <c>Context.NoBackupFilesDir</c>, which Auto
+/// Backup never copies, so a restore onto another phone can't bring back a note without its key.
 /// Hardware-backed keys with a purpose and digest need Android 6 (API 23); <see cref="NativeDeviceKeyStore.ForThisDevice"/>
 /// gives no store below that.
 /// </summary>
@@ -27,9 +30,9 @@ namespace Bam.Maui.DeviceKeys;
 internal sealed class AndroidKeystorePlatform : INativeKeyPlatform
 {
     private const string Provider = "AndroidKeyStore";
-    private const string Preferences = "bam.devicekeys";
-    private const string MadeNote = "made:";
-    private const string StrongBoxNote = "strongbox:";
+    private const string NotesFolder = "bam.devicekeys";
+    private const string MadeNote = "made.";
+    private const string StrongBoxNote = "strongbox.";
 
     // KeyProperties.AUTH_DEVICE_CREDENTIAL and AUTH_BIOMETRIC_STRONG.
     private const int AuthDeviceCredential = 1;
@@ -113,14 +116,15 @@ internal sealed class AndroidKeystorePlatform : INativeKeyPlatform
         return Guard(() =>
         {
             KeyStore store = Open();
-            if (!store.ContainsAlias(name))
+            IPrivateKey? key = PrivateKey(store, name);
+            if (key is null)
             {
                 return null;
             }
             byte[] spki = store.GetCertificate(name)?.PublicKey?.GetEncoded()
                 ?? throw new NativeKeyException(NativeKeyFailure.Other, "The key has no public half.");
             DateTimeOffset created = store.GetCreationDate(name) is { } date ? DateTimeOffset.FromUnixTimeMilliseconds(date.Time) : DateTimeOffset.MinValue;
-            KeyInfo? info = InfoOf(PrivateKey(store, name));
+            KeyInfo? info = InfoOf(key);
             return new NativeKeyMaterial(spki, NativePublicKeyFormat.Spki, ProtectionOf(info, name), AccessOf(info), created);
         });
     }
@@ -147,11 +151,7 @@ internal sealed class AndroidKeystorePlatform : INativeKeyPlatform
         (Signature signature, DeviceKeyAccess access) = Guard(() =>
         {
             KeyStore store = Open();
-            if (!store.ContainsAlias(name))
-            {
-                throw new NativeKeyException(NativeKeyFailure.KeyNotFound, "No key under that name.");
-            }
-            IPrivateKey key = PrivateKey(store, name) ?? throw new NativeKeyException(NativeKeyFailure.KeyNotFound, "No private key under that name.");
+            IPrivateKey key = PrivateKey(store, name) ?? throw new NativeKeyException(NativeKeyFailure.KeyNotFound, "No key under that name.");
             DeviceKeyAccess keyAccess = AccessOf(InfoOf(key));
             Signature prepared = Signature.GetInstance("SHA256withECDSA")!;
             try
@@ -191,11 +191,19 @@ internal sealed class AndroidKeystorePlatform : INativeKeyPlatform
         return Guard(() =>
         {
             KeyStore store = Open();
-            bool held = store.ContainsAlias(name);
-            if (held)
+            bool held;
+            try
             {
-                store.DeleteEntry(name);
+                held = PrivateKey(store, name) is not null;
             }
+            catch (UnrecoverableKeyException)
+            {
+                // A key the OS invalidated is still there to delete.
+                held = true;
+            }
+            // Always asked: deleting an alias that isn't there is a no-op, and a keystore error throws rather than
+            // leaving a live key behind a "deleted" answer.
+            store.DeleteEntry(name);
             Note(StrongBoxNote + name, false);
             return held;
         });
@@ -208,7 +216,7 @@ internal sealed class AndroidKeystorePlatform : INativeKeyPlatform
 
     public bool Remembers(string name)
     {
-        return Guard(() => Prefs().GetBoolean(MadeNote + name, false));
+        return Guard(() => File.Exists(NotePath(MadeNote + name)));
     }
 
     public void Forget(string name)
@@ -229,8 +237,8 @@ internal sealed class AndroidKeystorePlatform : INativeKeyPlatform
         }
         catch (UnrecoverableKeyException ex)
         {
-            // Android 11+ reports a key the OS invalidated this way from KeyStore.getKey.
-            NativeKeyFailure failure = ex.Cause is KeyPermanentlyInvalidatedException ? NativeKeyFailure.KeyInvalidated : NativeKeyFailure.Other;
+            // Android 11-14 report a key the OS invalidated this way from KeyStore.getKey, with no cause.
+            NativeKeyFailure failure = NativeKeyErrors.FromUnrecoverableKey(ex.Cause is KeyPermanentlyInvalidatedException, ex.Cause is not null, ex.Message);
             throw new NativeKeyException(failure, "The Keystore can't load the key: " + ex.Message, ex);
         }
         catch (KeyPermanentlyInvalidatedException ex)
@@ -302,7 +310,7 @@ internal sealed class AndroidKeystorePlatform : INativeKeyPlatform
             return DeviceKeyProtection.Software;
         }
 #pragma warning restore CA1422
-        return Prefs().GetBoolean(StrongBoxNote + name, false) ? DeviceKeyProtection.StrongBox : DeviceKeyProtection.Hardware;
+        return File.Exists(NotePath(StrongBoxNote + name)) ? DeviceKeyProtection.StrongBox : DeviceKeyProtection.Hardware;
     }
 
     // The policy as the key itself records it; every policy this store makes is told apart by these three answers.
@@ -389,23 +397,27 @@ internal sealed class AndroidKeystorePlatform : INativeKeyPlatform
         return chain.Select(certificate => certificate.GetEncoded() ?? Array.Empty<byte>()).ToList();
     }
 
-    private static ISharedPreferences Prefs()
+    // One empty file per note, named by the hex of the note key (key names hold '/').  A failed write throws, so the
+    // store never believes a note it doesn't have.
+    private static string NotePath(string key)
     {
-        return Android.App.Application.Context.GetSharedPreferences(Preferences, FileCreationMode.Private)!;
+        string root = Android.App.Application.Context.NoBackupFilesDir?.AbsolutePath
+            ?? throw new NativeKeyException(NativeKeyFailure.Other, "The app has no no-backup files directory.");
+        return Path.Combine(root, NotesFolder, Convert.ToHexString(System.Text.Encoding.UTF8.GetBytes(key)));
     }
 
     private static void Note(string key, bool value)
     {
-        ISharedPreferencesEditor editor = Prefs().Edit()!;
+        string path = NotePath(key);
         if (value)
         {
-            editor.PutBoolean(key, true);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllBytes(path, Array.Empty<byte>());
         }
         else
         {
-            editor.Remove(key);
+            File.Delete(path);
         }
-        editor.Commit();
     }
 
     [System.Runtime.Versioning.SupportedOSPlatform("android28.0")]

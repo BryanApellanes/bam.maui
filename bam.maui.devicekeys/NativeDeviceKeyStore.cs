@@ -258,35 +258,39 @@ public sealed class NativeDeviceKeyStore : IDeviceKeyStore
     private DeviceKeyResult<DeviceKeyInfo> CreateLocked(DeviceKeyId id, DeviceKeyCreateRequest request, NativeKeyPlatformCapabilities probe, byte[]? challenge)
     {
         string name = NativeKeyAlias.For(id);
+        // Find throws on a failed lookup rather than answering "none", so past this point there is no key under the name
+        // and anything there after a failure is this create's to remove.
         if (_platform.Find(name) is not null)
         {
             return DeviceKeyResult<DeviceKeyInfo>.Failure(DeviceKeyErrorCategory.AlreadyExists, $"A key '{id.Alias}' already exists in scope '{id.Scope}'.");
         }
-        NativeKeyMaterial material;
+        // A note left by an earlier key the OS removed stays if this create fails, so that key still reads as invalidated.
+        bool earlierNote = _platform.Remembers(name);
         try
         {
-            material = Generate(name, request, probe, challenge);
+            NativeKeyMaterial material = Generate(name, request, probe, challenge);
+            if (!NativeProtection.Meets(material.Protection, request.MinimumProtection))
+            {
+                // The platform made the key somewhere weaker than it said it would: never hand that key out.
+                Discard(name, earlierNote);
+                return DeviceKeyResult<DeviceKeyInfo>.Failure(DeviceKeyErrorCategory.NotSupported, $"The key was made with {material.Protection} protection; the request needs at least {request.MinimumProtection}.");
+            }
+            DeviceKeyResult<DeviceKeyInfo> described = Describe(id, material, challenge);
+            if (!described.Succeeded)
+            {
+                Discard(name, earlierNote);
+                return described;
+            }
+            // Noted before it's handed out: a key the store can't note is removed rather than left as an orphan.
+            _platform.Remember(name);
+            return described;
         }
         catch (Exception)
         {
             // Whatever the platform made before it failed is not handed out, and not left behind under the name.
-            Discard(name);
+            Discard(name, earlierNote);
             throw;
         }
-        if (!NativeProtection.Meets(material.Protection, request.MinimumProtection))
-        {
-            // The platform made the key somewhere weaker than it said it would: never hand that key out.
-            Discard(name);
-            return DeviceKeyResult<DeviceKeyInfo>.Failure(DeviceKeyErrorCategory.NotSupported, $"The key was made with {material.Protection} protection; the request needs at least {request.MinimumProtection}.");
-        }
-        DeviceKeyResult<DeviceKeyInfo> described = Describe(id, material, challenge);
-        if (!described.Succeeded)
-        {
-            Discard(name);
-            return described;
-        }
-        _platform.Remember(name);
-        return described;
     }
 
     // StrongBox first, then the TEE, unless the request needs StrongBox; never below what it asks for.
@@ -314,23 +318,47 @@ public sealed class NativeDeviceKeyStore : IDeviceKeyStore
         throw last ?? new NativeKeyException(NativeKeyFailure.Other, "No key was made.");
     }
 
-    private void Discard(string name)
+    private void Discard(string name, bool earlierNote)
     {
         try
         {
             _platform.Delete(name);
-            _platform.Forget(name);
         }
         catch (Exception)
         {
             // Best effort: the caller already gets the failure that brought it here.
         }
+        try
+        {
+            if (earlierNote)
+            {
+                _platform.Remember(name);
+            }
+            else
+            {
+                _platform.Forget(name);
+            }
+        }
+        catch (Exception)
+        {
+            // As above.
+        }
     }
 
-    // A key this store made that the OS has since removed is invalidated, not missing.
+    // A key this store made that the OS has since removed is invalidated, not missing.  Called from catch blocks, so it
+    // never throws: a note that can't be read is a platform failure, not a guess either way.
     private DeviceKeyResult<T> Missing<T>(DeviceKeyId id, string name)
     {
-        return _platform.Remembers(name)
+        bool noted;
+        try
+        {
+            noted = _platform.Remembers(name);
+        }
+        catch (Exception ex)
+        {
+            return ex is NativeKeyException native ? Failed<T>(native) : Unexpected<T>(ex);
+        }
+        return noted
             ? DeviceKeyResult<T>.Failure(DeviceKeyErrorCategory.KeyInvalidated, $"The OS removed key '{id.Alias}' in scope '{id.Scope}' (the lock screen or biometrics changed). Delete it and make a new one.")
             : DeviceKeyRequests.NotFound<T>(id);
     }

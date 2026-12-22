@@ -47,7 +47,18 @@ public class DeviceKeyDemoShould : UnitTestMenuContainer
             bool remade = demo.Key is not null && demo.Status.StartsWith("Key made", StringComparison.Ordinal);
 
             Wait(reopened.DeleteAsync());
-            return new DemoOutcome(before, created, access, signed, signedStatus, prompt, reopenedHasKey, wrongVerified, invalidated, keyDropped && remade, reopened.Key is null, reopened.Status);
+
+            // The OS removes the key while the page is closed: opening it again clears the key and lets a new one be made.
+            DeviceKeyDemo earlier = new DeviceKeyDemo(new NativeDeviceKeyStore(platform, TimeProvider.System));
+            Wait(earlier.LoadAsync());
+            Wait(earlier.CreateAsync());
+            platform.Drop(NativeKeyAlias.For(new DeviceKeyId(DeviceKeyDemo.Scope, DeviceKeyDemo.Alias)));
+            DeviceKeyDemo after = new DeviceKeyDemo(new NativeDeviceKeyStore(platform, TimeProvider.System));
+            Wait(after.LoadAsync());
+            string loadStatus = after.Status;
+            Wait(after.CreateAsync());
+            bool remadeAfterLoad = after.Key is not null;
+            return new DemoOutcome(before, created, access, signed, signedStatus, prompt, reopenedHasKey, wrongVerified, invalidated, keyDropped && remade, reopened.Key is null, reopened.Status, loadStatus, remadeAfterLoad);
         })
         .TheTest
         .ShouldPass<DemoOutcome>((because, outcome) =>
@@ -61,6 +72,7 @@ public class DeviceKeyDemoShould : UnitTestMenuContainer
             because.ItsTrue("a signature over something else doesn't check out", !outcome.WrongVerified);
             because.ItsTrue("an invalidated key says to make a new one, is dropped, and a new one can be made", outcome.Invalidated.Contains("Make a new one", StringComparison.Ordinal) && outcome.KeyDropped);
             because.ItsTrue("delete removes it", outcome.Deleted && outcome.DeletedStatus == "Key deleted.");
+            because.ItsTrue("a key removed while the page was closed is reported and cleared: " + outcome.LoadStatus, outcome.LoadStatus.Contains("Make a new one", StringComparison.Ordinal) && outcome.RemadeAfterLoad);
         })
         .SoBeHappy()
         .UnlessItFailed();
@@ -104,7 +116,7 @@ public class DeviceKeyDemoShould : UnitTestMenuContainer
     private static void Wait(Task task) => task.GetAwaiter().GetResult();
 
     private sealed record DemoOutcome(string Before, string Created, DeviceKeyAccess Access, bool Signed, string SignedStatus, string Prompt, bool ReopenedHasKey, bool WrongVerified,
-        string Invalidated, bool KeyDropped, bool Deleted, string DeletedStatus);
+        string Invalidated, bool KeyDropped, bool Deleted, string DeletedStatus, string LoadStatus, bool RemadeAfterLoad);
 
     private sealed record FallbackOutcome(DeviceKeyAccess? Access, int Attempts, bool Signed, bool NoneSupported, string NoneStatus, bool NoneSigned, bool NoneKeyless, bool UnsupportedSupported, string UnsupportedStatus);
 }
