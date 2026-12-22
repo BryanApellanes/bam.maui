@@ -1,0 +1,106 @@
+# Restores and tests bam.maui on a bare .NET SDK, with no workload installed, on Linux and Windows (bam.maui#14).
+# bam.maui#12 made a net10.0-only build restore without the MAUI workload; this keeps a later csproj edit from
+# bringing NETSDK1147 back. sample.yml covers the full build with the workload.
+# Like sample.yml, it checks bamtk out and puts this repository at submodules/bam.maui; the framework repositories
+# are public and read over anonymous https.
+name: bare-sdk
+
+on:
+  pull_request:
+    branches: [ "main" ]
+    paths-ignore:
+      - "**.md"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bare-sdk-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BAM_ARG_STYLE: Posix
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  # Only the SDK installed below is used: no machine-wide install, and so no workload the image may carry.
+  DOTNET_MULTILEVEL_LOOKUP: "0"
+
+jobs:
+  bare:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, windows-latest ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - name: Check out bamtk
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: BryanApellanes/bamtk
+          ref: bamtk
+          path: bamtk
+          submodules: false
+          persist-credentials: false
+
+      - name: Check out this repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: bamtk/submodules/bam.maui
+          persist-credentials: false
+
+      - name: Check out the framework bam.maui uses
+        working-directory: bamtk
+        shell: bash
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          bash submodules/bam.maui/build/init-framework.sh --depth 1
+
+      - name: Install a bare .NET 10 SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/dotnet"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            curl -sSL https://dot.net/v1/dotnet-install.ps1 -o "$RUNNER_TEMP/dotnet-install.ps1"
+            pwsh -NoProfile -File "$RUNNER_TEMP/dotnet-install.ps1" -Channel 10.0 -InstallDir "$root"
+          else
+            curl -sSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
+            bash "$RUNNER_TEMP/dotnet-install.sh" --channel 10.0 --install-dir "$root"
+          fi
+          echo "DOTNET_ROOT=$root" >> "$GITHUB_ENV"
+          echo "$root" >> "$GITHUB_PATH"
+
+      - name: Confirm no workload is installed
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet --info | head -20
+          dotnet workload list | tee "$RUNNER_TEMP/workloads.txt"
+          if grep -qiE "^ *(maui|android|ios|maccatalyst|wasm)" "$RUNNER_TEMP/workloads.txt"; then
+            echo "::error::a workload is installed, so this run doesn't show a bare SDK works"
+            exit 1
+          fi
+
+      - name: Restore and run the unit tests without the platform targets
+        working-directory: bamtk/submodules/bam.maui
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet restore bam.maui.tests/bam.maui.tests.csproj -p:BamPlatformTargets=false
+          dotnet build bam.maui.tests/bam.maui.tests.csproj --no-restore -c Debug -nologo -p:BamPlatformTargets=false
+          dotnet run --no-build --project bam.maui.tests/bam.maui.tests.csproj -- --ut < /dev/null | tee "$RUNNER_TEMP/tests.txt"
+          # bamtest ends with "Test Summary: <n> passed, <n> failed, <n> skipped".
+          grep -q -E "Test Summary: [0-9]+ passed, 0 failed" "$RUNNER_TEMP/tests.txt"
+
+      - name: Restore the library as bamtk.sln does
+        working-directory: bamtk/submodules/bam.maui
+        shell: bash
+        run: dotnet restore bam.maui/bam.maui.csproj -p:SolutionFileName=bamtk.sln
+
+      - name: Restore the library with no switch (Linux has no platform targets)
+        if: runner.os == 'Linux'
+        working-directory: bamtk/submodules/bam.maui
+        shell: bash
+        run: dotnet restore bam.maui/bam.maui.csproj
