@@ -89,6 +89,12 @@ while read -r id range; do
     continue
   fi
   versions=$(curl -fsS "https://api.nuget.org/v3-flatcontainer/$lower/index.json" 2>/dev/null || true)
+  if [ -z "$owners" ] && [ -n "$versions" ]; then
+    # nuget.org holds the id but search names no owner (unlisted, or not indexed yet): nobody can say who controls it.
+    echo "::error::nuget.org has $id but its search shows no owner, so who controls it can't be checked; re-run once it's indexed, or find out who holds the id"
+    failed=1
+    continue
+  fi
   if [ -z "$owners" ] || ! printf '%s' "$versions" | grep -qiF "\"$wanted\""; then
     problem "dependency $id $wanted isn't on nuget.org: publish it first"
     continue
