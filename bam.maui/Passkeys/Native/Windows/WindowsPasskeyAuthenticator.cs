@@ -123,7 +123,7 @@ public sealed class WindowsPasskeyAuthenticator : PlatformPasskeyAuthenticator
 
         // The call blocks until the prompt closes, so it runs off the caller's thread.
         WindowsAttestation attestation = await Task.Run(() => Call(() => _api.MakeCredential(window, call, cancellationToken)), CancellationToken.None).ConfigureAwait(false);
-        ThrowUnlessSucceeded(attestation.Result, true);
+        ThrowUnlessSucceeded(ResultUnlessCancelled(attestation.Result, cancellationToken), true);
         return WebAuthnResponseJson.Registration(attestation.CredentialId, clientData, attestation.AttestationObject, TransportsOf(attestation.UsedTransport), AttachmentOf(attestation.UsedTransport));
     }
 
@@ -142,7 +142,7 @@ public sealed class WindowsPasskeyAuthenticator : PlatformPasskeyAuthenticator
         };
 
         WindowsAssertion assertion = await Task.Run(() => Call(() => _api.GetAssertion(window, call, cancellationToken)), CancellationToken.None).ConfigureAwait(false);
-        ThrowUnlessSucceeded(assertion.Result, false);
+        ThrowUnlessSucceeded(ResultUnlessCancelled(assertion.Result, cancellationToken), false);
         // The library does not say which transport answered a sign-in at this structure version, so no attachment is claimed.
         return WebAuthnResponseJson.Assertion(assertion.CredentialId, clientData, assertion.AuthenticatorData, assertion.Signature, assertion.UserId, null);
     }
@@ -167,6 +167,15 @@ public sealed class WindowsPasskeyAuthenticator : PlatformPasskeyAuthenticator
         {
             throw new PasskeyException(PasskeyErrorCategory.UnsupportedOperatingSystem, "This version of Windows has no WebAuthn API.", exception);
         }
+    }
+
+    // A cancel that lands after the token check but before the blocking call starts cancels an operation that doesn't exist
+    // yet, and webauthn.h doesn't say whether a cancel issued in advance is honoured, so the prompt may still open and run
+    // to the end (bam.maui#8).  Whatever it returns then, the caller asked to cancel, so it's told it was cancelled: a
+    // credential made or a sign-in signed after that is discarded, never reported as a success.
+    private static int ResultUnlessCancelled(int result, CancellationToken cancellationToken)
+    {
+        return cancellationToken.IsCancellationRequested ? WindowsPasskeyErrors.Win32Cancelled : result;
     }
 
     private static void ThrowUnlessSucceeded(int result, bool creating)

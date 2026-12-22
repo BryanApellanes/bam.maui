@@ -85,7 +85,7 @@ public class KeySetRecoveryShould : UnitTestMenuContainer
     public void ForgetTheSessionWhenAnEndingReplyIsMalformed()
     {
         After.Setup(reg => reg.Set(new FakeAccountEndpoints()))
-        .When<FakeAccountEndpoints>("three times signs in, gets a reply that ends the session but is malformed (a recovery with no date, a recovery with a numeric nextUrl, a removal with a numeric nextUrl), then sends one more request", (fake, reg) =>
+        .When<FakeAccountEndpoints>("four times signs in, gets a reply that ends the session but is malformed (a recovery with no date, a recovery with a numeric nextUrl, a removal with a numeric nextUrl, a handover with a numeric nextUrl), then sends one more request", (fake, reg) =>
         {
             fake.Respond(HttpStatusCode.OK, "{\"handle\":\"ada\"}", SessionCookie)
                 .Respond(HttpStatusCode.Accepted, "{\"signedOut\":true,\"nextUrl\":\"/account/signedout\"}")
@@ -95,24 +95,29 @@ public class KeySetRecoveryShould : UnitTestMenuContainer
                 .Respond(HttpStatusCode.NoContent, null)
                 .Respond(HttpStatusCode.OK, "{\"handle\":\"ada\"}", SessionCookie)
                 .Respond(HttpStatusCode.OK, "{\"signedOut\":true,\"nextUrl\":5}")
+                .Respond(HttpStatusCode.NoContent, null)
+                .Respond(HttpStatusCode.OK, "{\"handle\":\"ada\"}", SessionCookie)
+                .Respond(HttpStatusCode.OK, "{\"signedOut\":true,\"nextUrl\":5}")
                 .Respond(HttpStatusCode.NoContent, null);
             using HttpPasskeyBackend backend = HttpPasskeyBackend.Create(PasskeyClientFixture.ValidConfiguration(), null, fake);
             PasskeyRecoveryChallenge challenge = new PasskeyRecoveryChallenge { Options = new WebAuthnRequestOptions("{}"), RecoveryId = "cmVj" };
             string undated = Ending(backend, () => backend.CompleteKeySetRecoveryAsync(challenge, new WebAuthnAssertionResponse(Credential)));
             string recoveryNext = Ending(backend, () => backend.CompleteKeySetRecoveryAsync(challenge, new WebAuthnAssertionResponse(Credential)));
             string removalNext = Ending(backend, () => backend.DeletePasskeyAsync("BAUG"));
+            PasskeyHandoverChallenge handover = new PasskeyHandoverChallenge { Options = new WebAuthnRequestOptions("{}"), HandoverId = "handover-1" };
+            string handoverNext = Ending(backend, () => backend.CompleteKeySetHandoverAsync("BAUG", handover, new WebAuthnAssertionResponse(Credential)));
             List<RecordedRequest> requests = fake.Requests;
-            string sent = string.Join("|", new[] { 1, 4, 7 }.Select(index => requests[index].Cookie is not null));
-            string after = string.Join("|", new[] { 2, 5, 8 }.Select(index => requests[index].Cookie ?? "none"));
-            return new EndingOutcome(undated, recoveryNext, removalNext, sent, after);
+            string sent = string.Join("|", new[] { 1, 4, 7, 10 }.Select(index => requests[index].Cookie is not null));
+            string after = string.Join("|", new[] { 2, 5, 8, 11 }.Select(index => requests[index].Cookie ?? "none"));
+            return new EndingOutcome(undated, recoveryNext, removalNext, handoverNext, sent, after);
         })
         .TheTest
         .ShouldPass<EndingOutcome>((because, outcome) =>
         {
-            because.ItsTrue("each malformed reply is refused: " + outcome.Undated + ", " + outcome.RecoveryNextUrl + ", " + outcome.RemovalNextUrl,
-                outcome.Undated != "accepted" && outcome.RecoveryNextUrl != "accepted" && outcome.RemovalNextUrl != "accepted");
-            because.ItsTrue("each ending call carried the session: " + outcome.SentWithCookie, outcome.SentWithCookie == "True|True|True");
-            because.ItsTrue("but the session it ended isn't sent again, whatever else was wrong with the reply (bam.maui#24): " + outcome.CookieAfter, outcome.CookieAfter == "none|none|none");
+            because.ItsTrue("each malformed reply is refused: " + outcome.Undated + ", " + outcome.RecoveryNextUrl + ", " + outcome.RemovalNextUrl + ", " + outcome.HandoverNextUrl,
+                outcome.Undated != "accepted" && outcome.RecoveryNextUrl != "accepted" && outcome.RemovalNextUrl != "accepted" && outcome.HandoverNextUrl != "accepted");
+            because.ItsTrue("each ending call carried the session: " + outcome.SentWithCookie, outcome.SentWithCookie == "True|True|True|True");
+            because.ItsTrue("but the session it ended isn't sent again, whatever else was wrong with the reply (bam.maui#24): " + outcome.CookieAfter, outcome.CookieAfter == "none|none|none|none");
         })
         .SoBeHappy()
         .UnlessItFailed();
@@ -379,7 +384,7 @@ public class KeySetRecoveryShould : UnitTestMenuContainer
         return task.GetAwaiter().GetResult();
     }
 
-    private sealed record EndingOutcome(string Undated, string RecoveryNextUrl, string RemovalNextUrl, string SentWithCookie, string CookieAfter);
+    private sealed record EndingOutcome(string Undated, string RecoveryNextUrl, string RemovalNextUrl, string HandoverNextUrl, string SentWithCookie, string CookieAfter);
 
     private sealed record ContractOutcome(string Waiting, string Recoverable, string Older, string NamedBegin, string HeirOnlyBody, string Challenges, string Complete, string Started, string Cancel, string? CookieAfter, string Headers, bool AnyOrigin, string Printed);
 

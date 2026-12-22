@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### A Windows cancel that lands before the prompt opens is reported as a cancel (bam.maui#8)
+
+Fixed
+- `WindowsPasskeyAuthenticator`: when the caller's token has fired by the time the Windows WebAuthn call returns, the result is `UserCancelled`, whatever the call returned. A cancel that lands between the token check and the blocking call cancels an operation that hasn't started yet, so the prompt may still open and finish. Before, a passkey created or a sign-in signed after the cancel came back as a success. Whether Windows honours a cancel issued in advance still needs a check at a Windows Hello prompt, which #8 keeps open.
+
 ### Two sign-in hold edges (bam.maui#24)
 
 Fixed
