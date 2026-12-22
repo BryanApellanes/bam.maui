@@ -8,7 +8,7 @@ A small app built on `Bam.Maui.Passkeys` to show the white-label passkey screens
 Its brand comes from one settings file per deployment level: the sign-in domain, the account endpoint, the name and the colours. A second brand is a second settings file, not a code change.
 
 ## Install
-- **Android 9 (API 28) or later, with Google Play services:**
+- **Android 14 (API 34) or later for passkeys.** The app also installs on Android 9 to 13 (API 28 to 33) and shows passkeys as unavailable there (bam.maui#64 is the follow-up):
   1. Download `passkey-sample-<version>.apk` from the repository's Releases page. For the test or dev level, take `passkey-sample-<version>-test.apk` or `-dev.apk`; all three install side by side.
   2. Check it against the SHA-256 in the release notes.
   3. Open it on the phone and allow installs from that source.

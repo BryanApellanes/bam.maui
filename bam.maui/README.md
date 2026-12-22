@@ -12,7 +12,7 @@ Apps use it to register an account with a passkey, sign in (with or without a us
 
 ### Status
 
-Phases 1 to 5 of 7 are in place. Tracking issue: BryanApellanes/bam.maui#1.
+Phases 1 to 6 of 7 are in place for 1.0, and phase 7 is in progress. Tracking issues: BryanApellanes/bam.maui#1, and BryanApellanes/bam.maui#32 for 1.0.
 
 | Phase | What | State |
 |---|---|---|
@@ -21,20 +21,40 @@ Phases 1 to 5 of 7 are in place. Tracking issue: BryanApellanes/bam.maui#1.
 | 3 | HTTP backend for bam.useraccounts.web | Done. Tested against fake endpoints; not yet run against a live host |
 | 4 | White-label views and theming | Done. View models, recovery and theme unit tested; the views compile for every target but haven't been rendered on a device yet |
 | 5 | Passkey management UI | Done. List, add, rename, remove, sign out and the profile step, unit tested through the view models; not yet rendered on a device |
-| 6 | Older Android, platform matrix | Not started |
-| 7 | Hardening, docs, sample app | Not started |
+| 6 | Older Android, platform matrix | Done for 1.0: the matrix and the unsupported platforms under Platform support. Android below 14 comes after 1.0 (BryanApellanes/bam.maui#64). The unavailable screen on Android 13 or earlier hasn't been seen on a device yet |
+| 7 | Hardening, docs, sample app | In progress: the sample app, bare-SDK CI and the 1.0 list on BryanApellanes/bam.maui#32 |
 
 The library never reports support it can't deliver: `IsSupportedAsync` is true only when the platform's authenticator says a ceremony can run. `HttpPasskeyBackend` talks to a bam host's account endpoints; an app with another server binds its own `IPasskeyBackend`.
 
 ### Platform support
 
-| Platform | Native API | Authenticator | Notes |
-|---|---|---|---|
-| Android 14+ (API 34) | AndroidX Credential Manager | `AndroidPasskeyAuthenticator` | Older Android reports `UnsupportedOperatingSystem` until Phase 6 |
-| iOS 16+ | AuthenticationServices | `ApplePasskeyAuthenticator` | Device passkeys only; no security keys yet |
-| Mac Catalyst 16+ | AuthenticationServices | `ApplePasskeyAuthenticator` | Same as iOS |
-| Windows 10 1903+ | `webauthn.dll` | `WindowsPasskeyAuthenticator` | Windows Hello, security keys and phones. The library loads on 1809, the MAUI minimum, and reports passkeys as not supported there |
-| Tizen | None | `UnsupportedPasskeyAuthenticator` | Not targeted |
+An app built with bam.maui installs on every platform below. Where passkeys can't run, the library says so: `GetCapabilitiesAsync` returns the reason, and the screens show "unavailable" rather than failing a ceremony, with Back or the app's other way in.
+
+| Platform | App installs from | Passkeys from | Below that | Native API | Authenticator |
+|---|---|---|---|---|---|
+| Android | API 21 (the library); API 28, Android 9, for the sample app | Android 14 (API 34) | `UnsupportedOperatingSystem` | AndroidX Credential Manager | `AndroidPasskeyAuthenticator` |
+| iOS | 15 | 16 | `UnsupportedOperatingSystem` | AuthenticationServices | `ApplePasskeyAuthenticator` |
+| Mac Catalyst | 15 | 16 | `UnsupportedOperatingSystem` | AuthenticationServices | `ApplePasskeyAuthenticator` |
+| Windows | 10 1809 (build 17763), the MAUI minimum | 10 1903, the first whose `webauthn.dll` reports an API version | `UnsupportedOperatingSystem` | `webauthn.dll` | `WindowsPasskeyAuthenticator` |
+
+On a supported version, a device can still be unable to run a ceremony:
+- **No screen lock, passcode or PIN:** `DeviceSecurityNotConfigured` (Android, iOS, Mac Catalyst).
+- **No password manager (Android):** `MissingCredentialProvider` when creating a passkey is tried. A sign-in on such a device usually comes back as `NoCredentials`.
+- **Windows without Hello:** passkeys are still `Available`, through a security key or a phone. `SupportsDiscoverableCredentials` is false.
+
+What each platform supports:
+- **Android:** passkeys in the device's password manager, security keys, and a phone nearby.
+- **iOS and Mac Catalyst:** passkeys held by the device, in iCloud Keychain or another credential provider; no security keys yet.
+- **Windows:** Windows Hello, security keys, and a phone nearby.
+
+Not supported, and named so nobody has to guess:
+
+| Platform | What happens |
+|---|---|
+| Android 13 and earlier (API 21 to 33) | The app installs; passkeys report `UnsupportedOperatingSystem`. Android 14 is the floor for 1.0. On Android 9 to 13 (API 28 to 33), Jetpack Credential Manager could serve passkeys with Google's Play services provider, but that would make every app depend on Play services, so it comes after 1.0: bam.maui#64. Android 8.1 and earlier has no Credential Manager passkey support at all. |
+| Tizen | Not targeted; there is no Tizen build of the library. |
+| macOS as an AppKit app | No such build; use Mac Catalyst. |
+| Linux, and any plain `net10.0` host | `UnsupportedPasskeyAuthenticator`, which reports `NotSupported`. A `net10.0` host on Windows that has a window can construct `WindowsPasskeyAuthenticator` itself. |
 
 MAUI's own passkey API in Essentials arrives with .NET 11. bamtk is on .NET 10 / MAUI 10.0.20, which doesn't have it, so the platform integrations are the library's own behind `IPasskeyAuthenticator`. An Essentials-backed authenticator can be added as one more implementation later.
 
@@ -42,7 +62,7 @@ What each platform can and can't tell the app before a ceremony:
 
 | | Android | iOS / Mac Catalyst | Windows |
 |---|---|---|---|
-| OS too old | Yes | Yes | Yes (no `webauthn.dll`) |
+| OS too old | Yes | Yes | Yes (`webauthn.dll` missing or without an API version) |
 | No screen lock or passcode | Yes | Yes | Not asked; a security key works without one |
 | No credential provider | Only when a ceremony fails (`MissingCredentialProvider`) | No; the system tells the user itself | Not applicable |
 | Security keys | Yes | Not in this phase | Yes |
