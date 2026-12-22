@@ -109,16 +109,12 @@ jobs:
           else
             cat "$RUNNER_TEMP/pack-allowed.txt"; echo "::error::the BamAllowPartialPack opt-in didn't pack net10.0 alone with BAMMAUI003"; failed=1
           fi
-          if pack bam.maui/bam.maui.csproj full > "$RUNNER_TEMP/pack-full.txt" 2>&1; then
-            got=$(libs "$RUNNER_TEMP"/packages-full/bam.maui.*.nupkg)
-            # NuGet names the folders with the platform version (net10.0-android36.0), so match the platform prefix.
-            case " $got" in *" net10.0 "*) ;; *) echo "::error::the plain pack has no lib/net10.0 (it has: $got)"; failed=1;; esac
-            for platform in android ios maccatalyst windows; do
-              case " $got" in *" net10.0-$platform"*) ;; *) echo "::error::the plain pack has no lib/net10.0-$platform (it has: $got)"; failed=1;; esac
-            done
-            echo "full: $got"
+          # A plain pack, through the same script and checks the nuget workflow uses (bam.maui#33): every platform, the
+          # README, the bam.base dependency. bam.base isn't on nuget.org yet, so its absence is only a warning here.
+          if bash build/pack-nuget.sh 0.0.0-preview.0 "$RUNNER_TEMP/packages-full" --allow-missing-dependencies > "$RUNNER_TEMP/pack-full.txt" 2>&1; then
+            grep -E "^lib:|^dependency|::warning::dependency" "$RUNNER_TEMP/pack-full.txt" | sed 's/^/full: /'
           else
-            cat "$RUNNER_TEMP/pack-full.txt"; echo "::error::a plain pack failed"; failed=1
+            cat "$RUNNER_TEMP/pack-full.txt"; echo "::error::a plain pack failed its checks"; failed=1
           fi
           exit $failed
 
