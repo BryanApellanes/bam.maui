@@ -22,7 +22,7 @@ public class HttpPasskeyManagementShould : UnitTestMenuContainer
         .When<FakeAccountEndpoints>("signs up without a profile, lists, adds a named passkey, renames and clears a name, saves the profile, then removes the session's passkey", (fake, reg) =>
         {
             fake.Respond(HttpStatusCode.OK, "{\"handle\":\"ada\",\"displayName\":\"ada\",\"nextUrl\":\"/\",\"profileCreated\":false}", SessionCookie)
-                .Respond(HttpStatusCode.OK, "{\"passkeys\":[{\"id\":\"AQID\",\"name\":null,\"createdUtc\":\"2026-11-01T10:00:00Z\",\"current\":true,\"registeredKeySet\":true},{\"id\":\"BAUG\",\"name\":\"Laptop\",\"createdUtc\":\"2026-11-02T10:00:00Z\",\"current\":false,\"registeredKeySet\":false},{\"id\":\"BwgJ\"}]}")
+                .Respond(HttpStatusCode.OK, "{\"passkeys\":[{\"id\":\"AQID\",\"name\":null,\"createdUtc\":\"2026-11-01T10:00:00Z\",\"current\":true,\"registeredKeySet\":true,\"device\":null,\"backedUp\":null},{\"id\":\"BAUG\",\"name\":\"Laptop\",\"createdUtc\":\"2026-11-02T10:00:00Z\",\"current\":false,\"registeredKeySet\":false,\"device\":\"" + LongestDevice + "\",\"backedUp\":false},{\"id\":\"BwgJ\",\"backedUp\":true}]}")
                 .Respond(HttpStatusCode.OK, "{\"options\":{\"rp\":{\"id\":\"example.com\"}}}")
                 .Respond(HttpStatusCode.OK, "{\"credentialId\":\"CgsM\"}")
                 .Respond(HttpStatusCode.NoContent, null)
@@ -66,7 +66,7 @@ public class HttpPasskeyManagementShould : UnitTestMenuContainer
         {
             because.ItsTrue("a sign-up without its profile says so", !outcome.ProfileCreated);
             because.ItsTrue("the list carries the session and key-set flags, and leaves unreported ones null: " + outcome.Passkeys,
-                outcome.Passkeys == "AQID|-|current=True|keyset=True;BAUG|Laptop|current=False|keyset=False;BwgJ|-|current=null|keyset=null");
+                outcome.Passkeys == "AQID|-|current=True|keyset=True|device=null|backedUp=null;BAUG|Laptop|current=False|keyset=False|device=" + LongestDevice + "|backedUp=False;BwgJ|-|current=null|keyset=null|device=null|backedUp=True");
             because.ItsTrue("adding sends the credential and the name: " + outcome.AddMembers, outcome.AddMembers == "credential,name|My phone");
             because.ItsTrue("and returns the new id", outcome.Added == "CgsM");
             because.ItsTrue("a rename posts the name to the passkey: " + outcome.Rename, outcome.Rename == "POST https://example.com/account/passkeys/BAUG/name {\"name\":\"Work laptop\"}");
@@ -174,6 +174,9 @@ public class HttpPasskeyManagementShould : UnitTestMenuContainer
             Check(wrong, "delete with a string signedOut", "{\"signedOut\":\"yes\"}", backend => backend.DeletePasskeyAsync("AQID"), PasskeyErrorCategory.InvalidServerResponse);
             Check(wrong, "sign-out without a body", null, backend => backend.SignOutAsync(), PasskeyErrorCategory.InvalidServerResponse);
             Check(wrong, "a current that isn't true or false", "{\"passkeys\":[{\"id\":\"AQID\",\"current\":1}]}", backend => backend.GetPasskeysAsync(), PasskeyErrorCategory.InvalidServerResponse);
+            Check(wrong, "a backedUp that isn't true or false", "{\"passkeys\":[{\"id\":\"AQID\",\"backedUp\":\"yes\"}]}", backend => backend.GetPasskeysAsync(), PasskeyErrorCategory.InvalidServerResponse);
+            Check(wrong, "a device that isn't a string", "{\"passkeys\":[{\"id\":\"AQID\",\"device\":7}]}", backend => backend.GetPasskeysAsync(), PasskeyErrorCategory.InvalidServerResponse);
+            Check(wrong, "a device over 128 characters", "{\"passkeys\":[{\"id\":\"AQID\",\"device\":\"" + new string('d', HttpDeviceLinkBackend.MaxDeviceTextLength + 1) + "\"}]}", backend => backend.GetPasskeysAsync(), PasskeyErrorCategory.InvalidServerResponse);
             Check(wrong, "an added id that isn't base64url", "{\"credentialId\":\"../signout\"}", backend => backend.CompleteAdditionalRegistrationAsync(new WebAuthnRegistrationResponse(Credential)), PasskeyErrorCategory.InvalidServerResponse);
             string longName = new string('n', 257);
             Check(wrong, "a passkey name over 256 characters", "{\"passkeys\":[{\"id\":\"AQID\",\"name\":\"" + longName + "\"}]}", backend => backend.GetPasskeysAsync(), PasskeyErrorCategory.InvalidServerResponse);
@@ -226,9 +229,13 @@ public class HttpPasskeyManagementShould : UnitTestMenuContainer
         }
     }
 
+    // A device name at exactly the client's limit, which must still be accepted.
+    private static readonly string LongestDevice = new string('d', HttpDeviceLinkBackend.MaxDeviceTextLength);
+
     private static string Describe(PasskeyCredential credential)
     {
-        return credential.CredentialId + "|" + (credential.Name ?? "-") + "|current=" + (credential.IsCurrent?.ToString() ?? "null") + "|keyset=" + (credential.IsRegisteredKeySet?.ToString() ?? "null");
+        return credential.CredentialId + "|" + (credential.Name ?? "-") + "|current=" + (credential.IsCurrent?.ToString() ?? "null") + "|keyset=" + (credential.IsRegisteredKeySet?.ToString() ?? "null")
+            + "|device=" + (credential.Device ?? "null") + "|backedUp=" + (credential.BackedUp?.ToString() ?? "null");
     }
 
     private static string Members(JsonElement element)

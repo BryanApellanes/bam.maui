@@ -286,6 +286,8 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
                 Name = OptionalString(passkey, "name", Routes.Passkeys, MaxNameLength),
                 CreatedUtc = OptionalDate(passkey, "createdUtc", Routes.Passkeys),
                 LastUsedUtc = OptionalDate(passkey, "lastUsedUtc", Routes.Passkeys),
+                Device = OptionalString(passkey, "device", Routes.Passkeys, HttpDeviceLinkBackend.MaxDeviceTextLength),
+                BackedUp = OptionalBool(passkey, "backedUp", Routes.Passkeys),
                 IsCurrent = OptionalBool(passkey, "current", Routes.Passkeys),
                 IsRegisteredKeySet = OptionalBool(passkey, "registeredKeySet", Routes.Passkeys)
             });

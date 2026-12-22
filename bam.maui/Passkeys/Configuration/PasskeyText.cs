@@ -170,6 +170,12 @@ public sealed class PasskeyText
     /// <summary>The tag on the passkey this session was opened with.</summary>
     public string CurrentPasskey { get; set; } = "You signed in with this one";
 
+    /// <summary>The line on a passkey the backend reports as backed up (synced by a password manager to the person's other devices).</summary>
+    public string SyncedPasskey { get; set; } = "Synced by your password manager";
+
+    /// <summary>The line on a passkey the backend reports as not backed up: it lives on one device and is lost with it.</summary>
+    public string DeviceBoundPasskey { get; set; } = "Saved on one device only";
+
     /// <summary>The button that renames a passkey.</summary>
     public string Rename { get; set; } = "Rename";
 

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Synced or one device (bam.maui#66)
+
+Added
+- `HttpPasskeyBackend` reads each listed passkey's optional `device` (at most 128 characters) and `backedUp`, so `PasskeyCredential.Device` and `BackedUp` are filled when the server sends them. A malformed one fails the response like any other field.
+- The management rows show `PasskeyText.SyncedPasskey` or `PasskeyText.DeviceBoundPasskey` when the backend reports `backedUp` (`PasskeyItem.BackupText`, `HasBackupText`).
+
 ### Docs for integrators (bam.maui#32)
 
 Added
