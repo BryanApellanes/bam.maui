@@ -229,6 +229,10 @@ public class DeviceLinkClientShould : UnitTestMenuContainer
             endpoints.Respond(HttpStatusCode.OK, Opened("https://example.com:443" + Padded(HttpDeviceLinkBackend.MaxAddressLength - 2)["https://example.com".Length..], 5));
             // Under the cap as sent but longer once parsed (each space becomes %20): refused as it would be shown.
             endpoints.Respond(HttpStatusCode.OK, Opened(Padded(HttpDeviceLinkBackend.MaxAddressLength - 10).Insert("https://example.com/account/manage?c=".Length, new string(' ', 10)), 5));
+            endpoints.Respond(HttpStatusCode.OK, Opened("https://login.bank.example:x@example.com/account/manage", 5));
+            endpoints.Respond(HttpStatusCode.OK, Opened("https://login.bank.example@example.com/account/manage", 5));
+            endpoints.Respond(HttpStatusCode.OK, Opened("https://example.com:8443/account/manage", 5));
+            endpoints.Respond(HttpStatusCode.OK, Opened("https://example.com:443/account/manage", 5));
             endpoints.Respond(HttpStatusCode.OK, "{\"linkId\":\"l1\",\"requestedUtc\":\"2026-12-22T00:00:00Z\",\"deviceName\":\"" + new string('d', HttpDeviceLinkBackend.MaxDeviceTextLength) + "\",\"platform\":\"Android\",\"warning\":\"" + new string('w', HttpDeviceLinkBackend.MaxWarningLength) + "\"}");
             endpoints.Respond(HttpStatusCode.OK, "{\"linkId\":\"l1\",\"requestedUtc\":\"2026-12-22T00:00:00Z\",\"deviceName\":\"" + new string('d', HttpDeviceLinkBackend.MaxDeviceTextLength + 1) + "\",\"platform\":\"Android\"}");
             endpoints.Respond(HttpStatusCode.OK, "{\"linkId\":\"l1\",\"requestedUtc\":\"2026-12-22T00:00:00Z\",\"deviceName\":\"Pixel\",\"platform\":\"" + new string('p', HttpDeviceLinkBackend.MaxDeviceTextLength + 1) + "\"}");
@@ -243,8 +247,9 @@ public class DeviceLinkClientShould : UnitTestMenuContainer
             string? overCap = links.RequestAsync(request).GetAwaiter().GetResult().VerificationUri;
             string? sentLong = links.RequestAsync(request).GetAwaiter().GetResult().VerificationUri;
             string? grewLong = links.RequestAsync(request).GetAwaiter().GetResult().VerificationUri;
+            string others = string.Join(",", Enumerable.Range(0, 4).Select(_ => links.RequestAsync(request).GetAwaiter().GetResult().VerificationUri ?? "dropped"));
             string previews = string.Join(",", Enumerable.Range(0, 4).Select(_ => Thrown(() => links.PreviewAsync("ABCD-EFGH").GetAwaiter().GetResult())?.Category.ToString() ?? "kept"));
-            return new AddressOutcome(https.VerificationUri, http.VerificationUri, tooSlow?.Category, atCapKept, overCap, sentLong, grewLong, previews);
+            return new AddressOutcome(https.VerificationUri, http.VerificationUri, tooSlow?.Category, atCapKept, overCap, sentLong, grewLong, previews, others);
         })
         .TheTest
         .ShouldPass<AddressOutcome>((because, outcome) =>
@@ -256,7 +261,35 @@ public class DeviceLinkClientShould : UnitTestMenuContainer
             because.ItsTrue("one of 2049 is dropped, not laid out: " + outcome.OverCap?.Length, outcome.OverCap is null);
             because.ItsTrue("one over the cap as sent is dropped even if parsing shortens it: " + outcome.SentLong?.Length, outcome.SentLong is null);
             because.ItsTrue("one that parsing lengthens past the cap is dropped: " + outcome.GrewLong?.Length, outcome.GrewLong is null);
+            because.ItsTrue("user info or another port is dropped; the site's own port written out is kept: " + outcome.Others,
+                outcome.Others == "dropped,dropped,dropped,https://example.com/account/manage");
             because.ItsTrue("a preview at the caps is kept; an over-long device name, platform or warning is a bad answer: " + outcome.Previews, outcome.Previews == "kept,InvalidServerResponse,InvalidServerResponse,InvalidServerResponse");
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void KeepAnAddressOnTheAccountSitesOwnNonDefaultPort()
+    {
+        After.Setup(reg => reg.Set(new FakeAccountEndpoints()))
+        .When<FakeAccountEndpoints>("requests against an account endpoint on :8443, with an address on :8443 and one on the default port", (endpoints, reg) =>
+        {
+            endpoints.Respond(HttpStatusCode.OK, Opened("https://example.com:8443/account/manage", 5));
+            endpoints.Respond(HttpStatusCode.OK, Opened("https://example.com/account/manage", 5));
+            PasskeyHttpBackendOptions options = new PasskeyHttpBackendOptions { AccountEndpoint = new Uri("https://example.com:8443/account/") };
+            using HttpPasskeyBackend passkeys = HttpPasskeyBackend.Create(PasskeyClientFixture.ValidConfiguration(), options, endpoints);
+            HttpDeviceLinkBackend links = new HttpDeviceLinkBackend(passkeys);
+            DeviceLinkRequest request = new DeviceLinkRequest { DeviceName = "Pixel", Platform = "Android" };
+            string? samePort = links.RequestAsync(request).GetAwaiter().GetResult().VerificationUri;
+            string? defaultPort = links.RequestAsync(request).GetAwaiter().GetResult().VerificationUri;
+            return new PortOutcome(samePort, defaultPort);
+        })
+        .TheTest
+        .ShouldPass<PortOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("the account site's own port is kept: " + outcome.SamePort, outcome.SamePort == "https://example.com:8443/account/manage");
+            because.ItsTrue("the same host on the default port is another server: " + outcome.DefaultPort, outcome.DefaultPort is null);
         })
         .SoBeHappy()
         .UnlessItFailed();
@@ -403,7 +436,9 @@ public class DeviceLinkClientShould : UnitTestMenuContainer
 
     private sealed record LateOutcome(string? OptionsJson, string? Code, int LastWait, bool ClaimedAtExpiry);
 
-    private sealed record AddressOutcome(string? Https, string? Http, PasskeyErrorCategory? OutOfBounds, bool AtCapKept, string? OverCap, string? SentLong, string? GrewLong, string Previews);
+    private sealed record PortOutcome(string? SamePort, string? DefaultPort);
+
+    private sealed record AddressOutcome(string? Https, string? Http, PasskeyErrorCategory? OutOfBounds, bool AtCapKept, string? OverCap, string? SentLong, string? GrewLong, string Previews, string Others);
 
     private sealed record WireOutcome(string UserCode, bool ExpiresFromNow, string? VerificationUri, bool Approved, string RequestUri, string RequestBody, string ApproveUri, string? ApproveCookie, string? WrongCode, PasskeyErrorCategory? OffCategory, string? OffCode);
 }

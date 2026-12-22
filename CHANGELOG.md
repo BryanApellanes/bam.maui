@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### The device-link address must be the account site's own (bam.maui#53)
+
+Changed
+- `HttpDeviceLinkBackend` also drops a `verificationUri` with user info (`https://other.example@account.example/…`, which would read as another site on the link screen) or on another port of the account host.
+
 ### The device-link address is capped (bam.maui#51)
 
 Changed
