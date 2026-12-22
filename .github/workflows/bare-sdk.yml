@@ -90,6 +90,10 @@ jobs:
           set -euo pipefail
           dotnet workload list | tr -d '\r' | tee "$RUNNER_TEMP/workloads.txt"
           # The rows between the dashed rule and the first blank line are the installed workloads; there must be none.
+          if ! grep -qE '^-+$' "$RUNNER_TEMP/workloads.txt"; then
+            echo "::error::dotnet workload list printed no table, so the guard can't tell what is installed"
+            exit 1
+          fi
           installed=$(awk '/^-+$/{rows=1; next} rows && /^[[:space:]]*$/{exit} rows{print}' "$RUNNER_TEMP/workloads.txt")
           if [ -n "$installed" ]; then
             echo "::error::a workload is installed, so this run doesn't show a bare SDK works: $installed"
@@ -118,6 +122,26 @@ jobs:
           if [ "$RUNNER_OS" = "Linux" ]; then
             check "no switch (Linux)"
           fi
+
+      - name: Negative control - android can't restore (Windows)
+        if: runner.os == 'Windows'
+        working-directory: bamtk/submodules/bam.maui
+        shell: bash
+        run: |
+          set +e -uo pipefail
+          # Restores the android target alone. If this SDK could use Visual Studio's android workload, this succeeds.
+          dotnet restore bam.maui/bam.maui.csproj -p:TargetFrameworks=net10.0-android > "$RUNNER_TEMP/control.txt" 2>&1
+          code=$?
+          grep -E "NETSDK|error" "$RUNNER_TEMP/control.txt" | head -10
+          if [ "$code" -eq 0 ]; then
+            echo "::error::a net10.0-android restore succeeded, so this SDK has the android workload and isn't bare"
+            exit 1
+          fi
+          if ! grep -E "NETSDK1147" "$RUNNER_TEMP/control.txt" | grep -qi "android"; then
+            echo "::error::the net10.0-android restore failed, but not with NETSDK1147 naming an android workload, so it proves nothing"
+            exit 1
+          fi
+          echo "control: a net10.0-android restore fails with NETSDK1147 naming android, so this SDK has no android workload"
 
       - name: Restore and run the unit tests without the platform targets
         working-directory: bamtk/submodules/bam.maui
