@@ -223,6 +223,44 @@ public class WindowsPasskeyAuthenticatorShould : UnitTestMenuContainer
     }
 
     [UnitTest]
+    public void ReportACancelThatLandedBeforeThePromptAsCancelled()
+    {
+        After.Setup(reg => reg.Set(new List<string>()))
+        .When<List<string>>("cancels while each call runs but the library still returns success, as when the cancel came before the prompt opened; then lets one finish uncancelled", (unused, reg) =>
+        {
+            FakeWindowsWebAuthnApi created = new FakeWindowsWebAuthnApi();
+            using CancellationTokenSource createSource = new CancellationTokenSource();
+            created.DuringCall = createSource.Cancel;
+            PasskeyErrorCategory? create = Category(() => Wait(Authenticator(created).CreateAsync(new WebAuthnCreationOptions(WebAuthnSamples.CreationOptions()), createSource.Token)));
+
+            FakeWindowsWebAuthnApi asserted = new FakeWindowsWebAuthnApi();
+            using CancellationTokenSource assertSource = new CancellationTokenSource();
+            asserted.DuringCall = assertSource.Cancel;
+            PasskeyErrorCategory? assert = Category(() => Wait(Authenticator(asserted).AssertAsync(new WebAuthnRequestOptions(WebAuthnSamples.RequestOptions()), assertSource.Token)));
+
+            FakeWindowsWebAuthnApi failedAfterCancel = new FakeWindowsWebAuthnApi { Assertion = new WindowsAssertion { Result = WindowsPasskeyErrors.InvalidParameter } };
+            using CancellationTokenSource failedSource = new CancellationTokenSource();
+            failedAfterCancel.DuringCall = failedSource.Cancel;
+            PasskeyErrorCategory? failed = Category(() => Wait(Authenticator(failedAfterCancel).AssertAsync(new WebAuthnRequestOptions(WebAuthnSamples.RequestOptions()), failedSource.Token)));
+
+            using CancellationTokenSource untouched = new CancellationTokenSource();
+            PasskeyErrorCategory? uncancelled = Category(() => Wait(Authenticator(new FakeWindowsWebAuthnApi()).AssertAsync(new WebAuthnRequestOptions(WebAuthnSamples.RequestOptions()), untouched.Token)));
+            return new LateCancelOutcome(create, created.TokenWasCancelledDuringCall, assert, asserted.TokenWasCancelledDuringCall, failed, uncancelled);
+        })
+        .TheTest
+        .ShouldPass<LateCancelOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("the token was cancelled while each call ran", outcome.CreateTokenCancelled && outcome.AssertTokenCancelled);
+            because.ItsTrue("a credential made after the cancel is reported as cancelled, not returned (bam.maui#8): " + outcome.Create, outcome.Create == PasskeyErrorCategory.UserCancelled);
+            because.ItsTrue("and so is a sign-in: " + outcome.Assert, outcome.Assert == PasskeyErrorCategory.UserCancelled);
+            because.ItsTrue("a failure after the cancel is reported as the cancel the caller asked for: " + outcome.FailedAfterCancel, outcome.FailedAfterCancel == PasskeyErrorCategory.UserCancelled);
+            because.ItsTrue("an uncancelled token still gets its success: " + outcome.Uncancelled, outcome.Uncancelled is null);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
     public void ReportCapabilities()
     {
         After.Setup(reg => reg.Set(new FakeWindowsWebAuthnApi()))
@@ -373,6 +411,8 @@ public class WindowsPasskeyAuthenticatorShould : UnitTestMenuContainer
     private sealed record AssertOutcome(string RpId, string ClientData, int Timeout, string Allowed, int UserVerification, string Response, bool ClaimsAttachment);
 
     private sealed record RefusalOutcome(PasskeyErrorCategory? OtherCreate, PasskeyErrorCategory? OtherGet, PasskeyErrorCategory? Malformed, int CallsAfterRefusals, bool PreCancelledThrows, int CallsAfterCancel, PasskeyErrorCategory? NoWindow, int CallsAtEnd);
+
+    private sealed record LateCancelOutcome(PasskeyErrorCategory? Create, bool CreateTokenCancelled, PasskeyErrorCategory? Assert, bool AssertTokenCancelled, PasskeyErrorCategory? FailedAfterCancel, PasskeyErrorCategory? Uncancelled);
 
     private sealed record ResultOutcome(string Wrong, PasskeyErrorCategory? EmptySuccess, PasskeyErrorCategory? MissingLibrary, bool UnknownTransportClaimsAttachment, int UnknownTransportCount, string Usb, PasskeyErrorCategory? Cancelled, bool TokenReachedCall);
 
