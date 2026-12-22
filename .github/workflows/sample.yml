@@ -80,7 +80,8 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
-          # Every way of turning the platform targets off must fail the pack with BAMMAUI002; the opt-in packs net10.0 only.
+          # Every way of turning the platform targets off must fail the pack with BAMMAUI002; only a command-line opt-in
+          # packs net10.0 alone, with BAMMAUI003; a plain pack holds every platform.
           refused() {
             local name=$1; shift
             if "$@" > "$RUNNER_TEMP/pack-$name.txt" 2>&1; then echo "::error::$name packed without platform targets"; return 1; fi
@@ -95,10 +96,26 @@ jobs:
           printf '%s\n' '-p:BamPlatformTargets=false' > Directory.Build.rsp
           refused rsp pack bam.maui/bam.maui.csproj rsp || failed=1
           rm -f Directory.Build.rsp
-          if pack bam.maui/bam.maui.csproj allowed -p:BamPlatformTargets=false -p:BamAllowPartialPack=true > "$RUNNER_TEMP/pack-allowed.txt" 2>&1; then
-            echo "allowed: packed net10.0 only on purpose"
+          BamMauiPlatformTargets=false BamAllowPartialPack=true refused exported-opt-in pack bam.maui/bam.maui.csproj exported-opt-in || failed=1
+          # The lib folders in a package, one per line.
+          libs() { unzip -Z1 "$1" | sed -n 's#^lib/\([^/]*\)/.*#\1#p' | sort -u | tr '\n' ' '; }
+          if pack bam.maui/bam.maui.csproj allowed -p:BamPlatformTargets=false -p:BamAllowPartialPack=true > "$RUNNER_TEMP/pack-allowed.txt" 2>&1 \
+            && grep -q BAMMAUI003 "$RUNNER_TEMP/pack-allowed.txt" \
+            && [ "$(libs "$RUNNER_TEMP"/packages-allowed/bam.maui.*.nupkg)" = "net10.0 " ]; then
+            echo "allowed: packed net10.0 only, with BAMMAUI003"
           else
-            cat "$RUNNER_TEMP/pack-allowed.txt"; echo "::error::the BamAllowPartialPack opt-in didn't pack"; failed=1
+            cat "$RUNNER_TEMP/pack-allowed.txt"; echo "::error::the BamAllowPartialPack opt-in didn't pack net10.0 alone with BAMMAUI003"; failed=1
+          fi
+          if pack bam.maui/bam.maui.csproj full > "$RUNNER_TEMP/pack-full.txt" 2>&1; then
+            got=$(libs "$RUNNER_TEMP"/packages-full/bam.maui.*.nupkg)
+            # NuGet names the folders with the platform version (net10.0-android36.0), so match the platform prefix.
+            case " $got" in *" net10.0 "*) ;; *) echo "::error::the plain pack has no lib/net10.0 (it has: $got)"; failed=1;; esac
+            for platform in android ios maccatalyst windows; do
+              case " $got" in *" net10.0-$platform"*) ;; *) echo "::error::the plain pack has no lib/net10.0-$platform (it has: $got)"; failed=1;; esac
+            done
+            echo "full: $got"
+          else
+            cat "$RUNNER_TEMP/pack-full.txt"; echo "::error::a plain pack failed"; failed=1
           fi
           exit $failed
 

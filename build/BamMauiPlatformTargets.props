@@ -26,6 +26,13 @@
 		<BamPlatformTargets>$(_BamPlatformTargetsValue)</BamPlatformTargets>
 		<_BamPlatformTargetsIgnored Condition="'$(_BamPlatformTargetsValue)' != '' And '$(_BamPlatformTargetsValue)' != 'true' And '$(_BamPlatformTargetsIsGlobal)' != 'true'">$(_BamPlatformTargetsValue)</_BamPlatformTargetsIgnored>
 		<BamMauiPlatformTargets Condition="'$(BamMauiPlatformTargets)' == '' And '$(_BamPlatformTargetsIsGlobal)' == 'true' And '$(BamPlatformTargets)' == 'false'">false</BamMauiPlatformTargets>
+		<!-- The same probe for the pack opt-in (BAMMAUI002 below): only -p:BamAllowPartialPack=true counts, never one from
+		     the environment, so a thin package can't be let through by a variable left exported in a shell. -->
+		<_BamAllowPartialPackValue>$(BamAllowPartialPack)</_BamAllowPartialPackValue>
+		<BamAllowPartialPack>__bam_global_probe__</BamAllowPartialPack>
+		<_BamAllowPartialPackIsGlobal Condition="'$(BamAllowPartialPack)' != '__bam_global_probe__'">true</_BamAllowPartialPackIsGlobal>
+		<BamAllowPartialPack>$(_BamAllowPartialPackValue)</BamAllowPartialPack>
+		<_BamPartialPackAllowed Condition="'$(_BamAllowPartialPackIsGlobal)' == 'true' And '$(BamAllowPartialPack)' == 'true'">true</_BamPartialPackAllowed>
 		<BamMauiPlatformTargets Condition="'$(BamMauiPlatformTargets)' == '' And '$(SolutionFileName)' == 'bamtk.sln'">false</BamMauiPlatformTargets>
 		<BamMauiPlatformTargets Condition="'$(BamMauiPlatformTargets)' == ''">true</BamMauiPlatformTargets>
 		<!-- The Apple and Android workloads do not restore on Linux, so platform targets are added everywhere else. -->
@@ -42,13 +49,24 @@
 	<!-- An initial target, so it runs before the SDK's workload check (NETSDK1147) and in restore, where the ignored
 	     value matters most.  It runs in every build of the project, inner ones included, because an app's or a test
 	     project's ProjectReference builds only an inner one. -->
-	<!-- A package with no platform target installs fine but leaves every app on the net10.0 asset, which reports passkeys
-	     as unsupported (bam.maui#15).  This checks the outcome, the TargetFrameworks the pack is about to use, so every
-	     way of getting there (bamtk.sln, -p:, Directory.Build.rsp, an exported BamMauiPlatformTargets, a Linux host) is
-	     caught.  -p:BamAllowPartialPack=true lets a deliberate net10.0-only pack through. -->
-	<Target Name="BamMauiRefusePartialPack" BeforeTargets="GenerateNuspec"
-	        Condition="'$(BamAllowPartialPack)' != 'true' And !$(TargetFrameworks.Contains('-')) And !$(TargetFramework.Contains('-'))">
-		<Error Code="BAMMAUI002" Text="$(MSBuildProjectName) would be packed with no platform target (TargetFrameworks='$(TargetFrameworks)$(TargetFramework)'), so every app would get the net10.0 build and no native authenticator. Pack it on Windows or macOS without BamPlatformTargets=false or BamMauiPlatformTargets=false, outside bamtk.sln. Pass -p:BamAllowPartialPack=true to pack net10.0 only on purpose." />
+	<!-- A package missing a platform target installs fine but leaves the apps on that platform with the net10.0 asset,
+	     which reports passkeys as unsupported (bam.maui#15).  So a pack needs all four: android, ios, maccatalyst and
+	     windows.  Only a Windows host builds all four (macOS has no windows target, Linux none at all).  This checks the
+	     outcome, the TargetFrameworks the pack is about to use, so every way of getting there (bamtk.sln, -p:,
+	     Directory.Build.rsp, an exported BamMauiPlatformTargets, a macOS or Linux host) is caught.  A global
+	     -p:BamAllowPartialPack=true lets a deliberate partial pack through, with warning BAMMAUI003. -->
+	<PropertyGroup>
+		<_BamMissingPlatformTargets></_BamMissingPlatformTargets>
+		<_BamMissingPlatformTargets Condition="!$(TargetFrameworks.Contains('-android'))">$(_BamMissingPlatformTargets) android</_BamMissingPlatformTargets>
+		<_BamMissingPlatformTargets Condition="!$(TargetFrameworks.Contains('-ios'))">$(_BamMissingPlatformTargets) ios</_BamMissingPlatformTargets>
+		<_BamMissingPlatformTargets Condition="!$(TargetFrameworks.Contains('-maccatalyst'))">$(_BamMissingPlatformTargets) maccatalyst</_BamMissingPlatformTargets>
+		<_BamMissingPlatformTargets Condition="!$(TargetFrameworks.Contains('-windows'))">$(_BamMissingPlatformTargets) windows</_BamMissingPlatformTargets>
+		<_BamMissingPlatformTargets>$(_BamMissingPlatformTargets.Trim())</_BamMissingPlatformTargets>
+	</PropertyGroup>
+
+	<Target Name="BamMauiRefusePartialPack" BeforeTargets="GenerateNuspec" Condition="'$(_BamMissingPlatformTargets)' != ''">
+		<Error Code="BAMMAUI002" Condition="'$(_BamPartialPackAllowed)' != 'true'" Text="$(MSBuildProjectName) would be packed without its $(_BamMissingPlatformTargets) target(s) (TargetFrameworks='$(TargetFrameworks)'), so apps on those platforms would get the net10.0 build and no native authenticator. Pack it on Windows, outside bamtk.sln, without BamPlatformTargets=false or BamMauiPlatformTargets=false. Pass -p:BamAllowPartialPack=true to pack a partial package on purpose." />
+		<Warning Code="BAMMAUI003" Condition="'$(_BamPartialPackAllowed)' == 'true'" Text="$(MSBuildProjectName) is packed without its $(_BamMissingPlatformTargets) target(s) because -p:BamAllowPartialPack=true: apps on those platforms will get the net10.0 build and no native authenticator. Don't publish this package." />
 	</Target>
 
 	<Target Name="BamMauiWarnPlatformTargetsNotGlobal" Condition="'$(_BamPlatformTargetsIgnored)' != ''">
