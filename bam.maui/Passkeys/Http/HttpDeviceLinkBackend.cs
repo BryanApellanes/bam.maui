@@ -110,10 +110,10 @@ public sealed class HttpDeviceLinkBackend : IDeviceLinkBackend
         return new DeviceLinkPreview
         {
             LinkId = HttpPasskeyBackend.RequiredString(root, "linkId", Routes.Preview, MaxLinkIdLength),
-            DeviceName = HttpPasskeyBackend.OptionalString(root, "deviceName", Routes.Preview, MaxDeviceTextLength) ?? string.Empty,
-            Platform = HttpPasskeyBackend.OptionalString(root, "platform", Routes.Preview, MaxDeviceTextLength) ?? string.Empty,
+            DeviceName = DisplayText.Clean(HttpPasskeyBackend.OptionalString(root, "deviceName", Routes.Preview, MaxDeviceTextLength)) ?? string.Empty,
+            Platform = DisplayText.Clean(HttpPasskeyBackend.OptionalString(root, "platform", Routes.Preview, MaxDeviceTextLength)) ?? string.Empty,
             RequestedUtc = HttpPasskeyBackend.RequiredDate(root, "requestedUtc", Routes.Preview),
-            Warning = HttpPasskeyBackend.OptionalString(root, "warning", Routes.Preview, MaxWarningLength)
+            Warning = DisplayText.Clean(HttpPasskeyBackend.OptionalString(root, "warning", Routes.Preview, MaxWarningLength))
         };
     }
 

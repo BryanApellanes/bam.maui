@@ -124,7 +124,10 @@ public sealed record PasskeyCredential
     /// <summary>A description of the device or provider, if the backend reported one.</summary>
     public string? Device { get; init; }
 
-    /// <summary>Whether the passkey is synced to a credential provider, if the backend reported it.</summary>
+    /// <summary>
+    /// Whether the passkey is synced to a credential provider, if the backend reported it.  The management screen states it
+    /// as current, so a custom <see cref="IPasskeyBackend"/> that can't keep it current on each sign-in should leave it null.
+    /// </summary>
     public bool? BackedUp { get; init; }
 
     /// <summary>Whether this session was opened with the passkey, if the backend reported it.  Removing it signs this session out.</summary>
