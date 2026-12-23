@@ -20,6 +20,8 @@ public sealed class FakeDeviceLinkBackend : IDeviceLinkBackend
     public string? DeniedLinkId { get; private set; }
     public PasskeySignIn SignIn { get; set; } = new PasskeySignIn { Handle = "ada" };
 
+    public DeviceLinkPreview Preview { get; set; } = new DeviceLinkPreview { LinkId = "link-1", DeviceName = "Pixel 9", Platform = "Android phone", RequestedUtc = new DateTime(2026, 12, 21, 12, 0, 0, DateTimeKind.Utc) };
+
     public DeviceLinkTicket Ticket { get; set; } = new DeviceLinkTicket
     {
         LinkId = "link-1",
@@ -52,7 +54,7 @@ public sealed class FakeDeviceLinkBackend : IDeviceLinkBackend
     public Task<DeviceLinkPreview> PreviewAsync(string code, CancellationToken cancellationToken = default)
     {
         Enter("link.preview", cancellationToken);
-        return Task.FromResult(new DeviceLinkPreview { LinkId = "link-1", DeviceName = "Pixel 9", Platform = "Android phone", RequestedUtc = new DateTime(2026, 12, 21, 12, 0, 0, DateTimeKind.Utc) });
+        return Task.FromResult(Preview);
     }
 
     public Task<DeviceLinkApproval> BeginApprovalAsync(string code, CancellationToken cancellationToken = default)

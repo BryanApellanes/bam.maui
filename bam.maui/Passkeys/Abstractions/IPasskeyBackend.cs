@@ -18,6 +18,11 @@ namespace Bam.Maui.Passkeys;
 /// the server did.  An implementation must bound those calls itself, as <see cref="HttpPasskeyBackend"/> does with
 /// <see cref="PasskeyHttpBackendOptions.Timeout"/>; otherwise a server that never answers holds the screen in progress.
 /// </para>
+/// <para>
+/// The built-in screens clean the passkey names and devices they show (and the rename field's starting text), whatever
+/// the backend. <see cref="PasskeySignIn.DisplayName"/> is not shown by them, so a custom implementation must clean it
+/// before an app displays it; <see cref="HttpPasskeyBackend"/> does.
+/// </para>
 /// </summary>
 public interface IPasskeyBackend
 {

@@ -293,6 +293,8 @@ public class HttpPasskeyManagementShould : UnitTestMenuContainer
                 "{\"error\":\"x\",\"" + high + "\":1}",
                 "{\"error\":\"HeirTooNew\",\"" + high + "\":1," + date + "}",
                 "{\"error\":\"HeirTooNew\"," + date + ",\"" + low + "abcdefghijklmnop\":1}",
+                // Duplicates: the last readable "error" wins, as with TryGetProperty.
+                "{\"error\":\"x\",\"" + high + "\":1,\"error\":\"HeirTooNew\"," + date + "}",
             };
             foreach (string body in namedRefusals)
             {

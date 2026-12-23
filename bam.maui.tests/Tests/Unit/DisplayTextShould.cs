@@ -41,6 +41,7 @@ public class DisplayTextShould : UnitTestMenuContainer
             Expect(wrong, "tags after a flag with no cancel tag are dropped", "\U0001F3F4\U000E0067\U000E0062", "\U0001F3F4");
             Expect(wrong, "a flag tag run over 32 tags is dropped", "\U0001F3F4" + string.Concat(Enumerable.Repeat("\U000E0061", 40)) + "\U000E007F", "\U0001F3F4");
             Expect(wrong, "a flag with only a cancel tag keeps no tags", "\U0001F3F4\U000E007F", "\U0001F3F4");
+            Expect(wrong, "a flag tag run with a tag that is not a lowercase letter or digit is dropped", "\U0001F3F4\U000E0047\U000E0042\U000E007F", "\U0001F3F4");
             Expect(wrong, "the blank musical symbol is blank", "\U0001D159", null);
             string longest = new string('d', 128);
             Expect(wrong, "cleaning never lengthens", longest + "\n\n", longest);

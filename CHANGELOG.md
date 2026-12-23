@@ -2,10 +2,20 @@
 
 ## Unreleased
 
+### Names on screen (bam.maui#71)
+
+Changed
+- The screens clean server-supplied names again with the `DisplayText` rule, so a custom `IPasskeyBackend` or `IDeviceLinkBackend` gets the same treatment as the HTTP ones. This covers the passkey rows' name and device, and the device-link preview's device name, platform and warning.
+- `PasskeyText.WithIsolatedName` puts a name into a sentence between FIRST STRONG ISOLATE and POP DIRECTIONAL ISOLATE. The approval question, the approved title, the preview's platform line and the pending-recovery message use it, so a right-to-left name can't reorder the sentence's own words.
+- `DisplayText` keeps an emoji flag's tags only when they are 1 to 31 lowercase tag letters or digits followed by the cancel tag.
+
+Added
+- `PasskeyText.UnnamedDevice` ("A new device") for a preview with no device name, and `PasskeyText.ApproveDeviceAskedAt` ("Asked at {0}") for one with no platform. Before, these read "Let  sign in to your account?" and ", asked at 10:42".
+
 ### Unreadable server text is a bad answer (bam.maui#72)
 
 Fixed
-- A server string holding an escaped lone surrogate made `JsonElement.GetString()` throw `InvalidOperationException`, which surfaced as `Unknown`. Each server document (responses, refusals, WebAuthn options) is now checked right after parsing: every member name and string value must read as text (`JsonText.AllReadable`, internal), and string reads go through `JsonText.TryRead`. This covers dates and member names as well as string values. In a response it's `InvalidServerResponse`; in WebAuthn options it's `InvalidOptions`; in a refusal, an unreadable member, error code or eligibility date is ignored on its own wherever it sits (`JsonText.TryGetLastMember`, internal), so a readable code and date still count and the category comes from the status and the code. A valid surrogate pair reads as before.
+- A server string holding an escaped lone surrogate made `JsonElement.GetString()` throw `InvalidOperationException`, which surfaced as `Unknown`. Each response and each set of WebAuthn options is now checked right after parsing: every member name and string value must read as text (`JsonText.AllReadable`, internal), and string reads go through `JsonText.TryRead`. This covers dates and member names as well as string values. In a response it's `InvalidServerResponse`; in WebAuthn options it's `InvalidOptions`; in a refusal, an unreadable member, error code or eligibility date is ignored on its own wherever it sits (`JsonText.TryGetLastMember`, internal), so a readable code and date still count and the category comes from the status and the code. A valid surrogate pair reads as before.
 
 ### One cleaning rule for server text on screen (bam.maui#69)
 

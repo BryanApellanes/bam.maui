@@ -26,7 +26,7 @@ internal static class DisplayText
     /// <item>Control characters, whitespace and line or paragraph separators become one space; the result is trimmed.</item>
     /// <item>Format characters (Unicode Cf: bidi controls, zero-width spaces, the byte-order mark, tags) are dropped,
     /// except where they are part of what is written: a zero-width joiner or non-joiner between two kept characters
-    /// (emoji sequences, Persian and Indic spelling), the tags of an emoji flag sequence (U+1F3F4, then at most 32 tags ending in the cancel tag U+E007F), and
+    /// (emoji sequences, Persian and Indic spelling), the tags of an emoji flag sequence (U+1F3F4, then 1 to 31 tag letters or digits, U+E0061-E007A or U+E0030-E0039, and the cancel tag U+E007F), and
     /// the prepended concatenation marks that render visibly (U+0600-0605, U+06DD, U+070F, U+0890-0891, U+08E2,
     /// U+110BD, U+110CD).</item>
     /// <item>A result with nothing visible in it (only marks, or only blank-looking letters such as the Hangul fillers
@@ -101,7 +101,7 @@ internal static class DisplayText
         return value is (>= 0x0600 and <= 0x0605) or 0x06DD or 0x070F or 0x0890 or 0x0891 or 0x08E2 or 0x110BD or 0x110CD;
     }
 
-    // Whether the tags from index on form a flag sequence's tail: 1 to MaxFlagTags tags, the last the cancel tag.
+    // Whether the tags from index on form a flag sequence's tail: 1 to MaxFlagTags - 1 tag letters or digits, then the cancel tag.
     private static bool EndsFlag(List<Rune> runes, int index)
     {
         for (int next = index; next < runes.Count && next - index < MaxFlagTags; next++)
@@ -111,7 +111,7 @@ internal static class DisplayText
             {
                 return next > index;
             }
-            if (value is < FirstTag or > CancelTag)
+            if (value is not ((>= 0xE0061 and <= 0xE007A) or (>= 0xE0030 and <= 0xE0039)))
             {
                 return false;
             }

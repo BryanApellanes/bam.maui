@@ -259,7 +259,7 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
             }
             string heir = Passkeys.FirstOrDefault(item => string.Equals(item.CredentialId, pending.HeirCredentialId, StringComparison.Ordinal))?.Title ?? Text.UnlistedHeir;
             // {1} first: the date has no braces, and the passkey's name, which the person chose, is never scanned again.
-            return PasskeyText.WithName(Text.PendingRecoveryMessage.Replace("{1}", MomentText(pending.EffectiveUtc), StringComparison.Ordinal), heir);
+            return PasskeyText.WithIsolatedName(Text.PendingRecoveryMessage.Replace("{1}", MomentText(pending.EffectiveUtc), StringComparison.Ordinal), heir);
         }
     }
 
@@ -786,7 +786,9 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
         PendingRemoval = null;
         CloseHandover();
         CloseRecovery();
-        EditName = item.Name ?? string.Empty;
+        // Cleaned like the row: a custom backend may send a name with a bidi override or a line break, and saving it unchanged
+        // would send that back (bam.maui#71).
+        EditName = DisplayText.Clean(item.Name) ?? string.Empty;
         Editing = item;
     }
 
@@ -854,10 +856,11 @@ public sealed class PasskeyItem
         ArgumentNullException.ThrowIfNull(text);
         Credential = credential;
         CanRemove = canRemove;
-        Title = string.IsNullOrWhiteSpace(credential.Name) ? text.UnnamedPasskey : credential.Name;
+        // Cleaned here too, not only in HttpPasskeyBackend: a custom IPasskeyBackend may not have (bam.maui#71).
+        Title = DisplayText.Clean(credential.Name) ?? text.UnnamedPasskey;
         AddedText = credential.CreatedUtc is DateTime created ? PasskeyText.WithName(text.AddedOn, DateText(created)) : string.Empty;
         LastUsedText = credential.LastUsedUtc is DateTime used ? PasskeyText.WithName(text.LastUsedOn, DateText(used)) : string.Empty;
-        DeviceText = string.IsNullOrWhiteSpace(credential.Device) ? string.Empty : credential.Device;
+        DeviceText = DisplayText.Clean(credential.Device) ?? string.Empty;
         BackupText = credential.BackedUp switch
         {
             true => text.SyncedPasskey,

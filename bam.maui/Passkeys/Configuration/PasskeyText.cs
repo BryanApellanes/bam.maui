@@ -390,6 +390,12 @@ public sealed class PasskeyText
     /// <summary>Under the preview's heading.  <c>{0}</c> is the platform, <c>{1}</c> when it asked, in local time.</summary>
     public string ApproveDeviceDetail { get; set; } = "{0}, asked at {1}";
 
+    /// <summary>Under the preview's heading when the new device sent no platform.  <c>{0}</c> is when it asked, in local time.</summary>
+    public string ApproveDeviceAskedAt { get; set; } = "Asked at {0}";
+
+    /// <summary>What the preview calls a device that sent no name.</summary>
+    public string UnnamedDevice { get; set; } = "A new device";
+
     /// <summary>The preview's warning when the server sent none.</summary>
     public string ApproveDeviceWarning { get; set; } = "Only approve a device you're holding. Anyone you approve can sign in to your account.";
 
@@ -447,6 +453,19 @@ public sealed class PasskeyText
         ArgumentNullException.ThrowIfNull(template);
         // Not string.Format: a translation with a stray brace must not throw on screen.
         return template.Replace("{0}", applicationName ?? string.Empty, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Puts a name that came from a server or another device (a device's name, a passkey's name) into
+    /// <paramref name="template"/> in place of <c>{0}</c>, wrapped in FIRST STRONG ISOLATE and POP DIRECTIONAL ISOLATE
+    /// (U+2068, U+2069), so a right-to-left name can't reorder the template's own words and punctuation (bam.maui#71).
+    /// </summary>
+    /// <param name="template">The text with <c>{0}</c> where the name goes.</param>
+    /// <param name="name">The name, already cleaned for display.</param>
+    /// <returns>The text with the isolated name.</returns>
+    public static string WithIsolatedName(string template, string name)
+    {
+        return WithName(template, "\u2068" + name + "\u2069");
     }
 
     /// <summary>Checks every member has text.</summary>

@@ -37,6 +37,31 @@ public class PasskeyManagementViewModelShould : UnitTestMenuContainer
     }
 
     [UnitTest]
+    public void CleanTheRowsWhateverTheBackend()
+    {
+        After.Setup(reg => reg.Set(new ScriptedPasskeyClient()))
+        .When<ScriptedPasskeyClient>("lists, from a custom backend, a passkey with a bidi override and a line feed in its name and a zero-width space in its device, and one whose name has nothing visible, then renames the first", (client, reg) =>
+        {
+            client.ListResults.Enqueue(ScriptedPasskeyClient.Listed(
+                new PasskeyCredential { CredentialId = "AQID", Name = "Phone\u202E\n", Device = "Pixel\u200B 9" },
+                new PasskeyCredential { CredentialId = "BAUG", Name = "\u3164" }));
+            PasskeyManagementViewModel screen = Screen(client, new FakePasskeyNavigator());
+            Wait(screen.LoadAsync());
+            string rows = string.Join(";", screen.Passkeys.Select(item => item.Title + "|" + (item.HasDeviceText ? item.DeviceText : "no device")));
+            Wait(screen.Passkeys[0].RenameCommand.ExecuteAsync());
+            return rows + "#" + screen.EditName;
+        })
+        .TheTest
+        .ShouldPass<string>((because, shown) =>
+        {
+            because.ItsTrue("the rows are cleaned, a name with nothing visible falls back, and the rename field starts from the cleaned name: " + shown,
+                shown == "Phone|Pixel 9;" + new PasskeyText().UnnamedPasskey + "|no device#Phone");
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
     public void ListWhatTheBackendReports()
     {
         After.Setup(reg => reg.Set(new ScriptedPasskeyClient()))
