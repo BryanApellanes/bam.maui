@@ -100,6 +100,38 @@ public class DeviceLinkScreensShould : UnitTestMenuContainer
     }
 
     [UnitTest]
+    public void ShowTheRequestingDeviceSafely()
+    {
+        After.Setup(reg => reg.Set(new DeviceLinkFixture()))
+        .When<DeviceLinkFixture>("previews a request from a custom backend with a bidi-tricked name, then one with no name, platform or readable warning", (fixture, reg) =>
+        {
+            DateTime asked = new DateTime(2026, 12, 21, 12, 0, 0, DateTimeKind.Utc);
+            fixture.Backend.Preview = new DeviceLinkPreview { LinkId = "link-1", DeviceName = "Ada's \u202Eenohp\n", Platform = "Android\u200B phone", Warning = "New\r\ndevice", RequestedUtc = asked };
+            ApproveDeviceViewModel screen = new ApproveDeviceViewModel(new ScriptedPasskeyClient(), fixture.Client(), fixture.Configuration, new FakePasskeyNavigator());
+            screen.Code = "abcd-efgh";
+            Wait(screen.CheckCodeCommand.ExecuteAsync());
+            string named = screen.PreviewTitle + "|" + screen.PreviewDetail + "|" + screen.PreviewWarning;
+            fixture.Backend.Preview = new DeviceLinkPreview { LinkId = "link-1", DeviceName = " ", Platform = "\u200B", Warning = "\n", RequestedUtc = asked };
+            screen.Code = "wxyz-0000";
+            Wait(screen.CheckCodeCommand.ExecuteAsync());
+            string unnamed = screen.PreviewTitle + "|" + screen.PreviewDetail + "|" + screen.PreviewWarning;
+            return named + "#" + unnamed;
+        })
+        .TheTest
+        .ShouldPass<string>((because, shown) =>
+        {
+            PasskeyText text = new PasskeyText();
+            string at = new DateTimeOffset(new DateTime(2026, 12, 21, 12, 0, 0, DateTimeKind.Utc)).ToLocalTime().ToString("t", System.Globalization.CultureInfo.CurrentCulture);
+            string named = "Let \u2068Ada's enohp\u2069 sign in to your account?|\u2068Android phone\u2069, asked at " + at + "|New device";
+            string unnamed = "Let \u2068" + text.UnnamedDevice + "\u2069 sign in to your account?|" + PasskeyText.WithName(text.ApproveDeviceAskedAt, at) + "|" + text.ApproveDeviceWarning;
+            because.ItsTrue("the name is cleaned and isolated, the platform too, and the warning is one line; with nothing usable sent, the fallbacks show: " + shown,
+                shown == named + "#" + unnamed);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
     public void ApproveOnlyThePreviewedDevice()
     {
         After.Setup(reg => reg.Set(new DeviceLinkFixture()))
@@ -132,13 +164,13 @@ public class DeviceLinkScreensShould : UnitTestMenuContainer
         .ShouldPass<ApprovedOutcome>((because, outcome) =>
         {
             because.ItsTrue("nothing runs without a code", !outcome.CheckBlank && !outcome.ApproveBlank);
-            because.ItsTrue("the preview names the device: " + outcome.Title, outcome.Previewed && outcome.Title == "Let Pixel 9 sign in to your account?");
+            because.ItsTrue("the preview names the device: " + outcome.Title, outcome.Previewed && outcome.Title == "Let \u2068Pixel 9\u2069 sign in to your account?");
             because.ItsTrue("the app's warning shows when the site sent none", outcome.Warning == new PasskeyText().ApproveDeviceWarning);
             because.ItsTrue("approve is offered once previewed", outcome.ApproveAfterPreview);
             because.ItsTrue("editing the code clears the preview and approve", !outcome.PreviewAfterEdit && !outcome.ApproveAfterEdit);
             because.ItsTrue("typing the old code back doesn't bring a preview back unseen", !outcome.PreviewRestoredByTyping);
             because.ItsTrue("preview, preview, then approve with a passkey: " + outcome.Log, outcome.Log == "link.preview,link.preview,link.approveBegin,authenticator.assert,link.approveComplete");
-            because.ItsTrue("the outcome names the device: " + outcome.OutcomeTitle, outcome.HasOutcome && outcome.OutcomeTitle == "Pixel 9 can finish signing in");
+            because.ItsTrue("the outcome names the device: " + outcome.OutcomeTitle, outcome.HasOutcome && outcome.OutcomeTitle == "\u2068Pixel 9\u2069 can finish signing in");
             because.ItsTrue("no code check on the outcome", !outcome.CheckAfter);
             because.ItsTrue("link another clears the screen", !outcome.OutcomeAfterReset && outcome.CodeAfterReset.Length == 0 && outcome.FormAfterReset);
         })

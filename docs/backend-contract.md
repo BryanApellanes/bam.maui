@@ -82,9 +82,9 @@ Text the screens show is cleaned after its length is checked: a passkey's `name`
 - turns control characters and line or paragraph separators into a space;
 - drops format characters (Unicode Cf: bidi overrides and isolates, zero-width spaces, the byte-order mark, tags). It keeps the ones that are part of what is written: a zero-width joiner or non-joiner between two kept characters (emoji sequences, Persian and Indic spelling), the tags of an emoji flag sequence, and the prepended concatenation marks that render, such as the Arabic number sign;
 - collapses runs of whitespace and trims;
-- treats a value with nothing visible left as absent: only combining marks, or only blank-looking letters (the Hangul fillers and the blank braille pattern).
+- treats a value with nothing visible left as absent: only combining marks, or only blank-looking characters, such as the Hangul fillers, the blank braille pattern and U+1D159.
 
-Combining marks on a letter and look-alike letters are not cleaned, and a right-to-left name can still reorder the punctuation next to it in a sentence. Identifiers (`handle`, ids, URLs) are never cleaned; they have to match exactly.
+Combining marks on a letter and look-alike letters are not cleaned. The built-in screens clean these fields again (for a custom `IPasskeyBackend` or `IDeviceLinkBackend` that doesn't), and isolate a name they put into a sentence (U+2068 ... U+2069), so a right-to-left name can't reorder the sentence's own words. Identifiers (`handle`, ids, URLs) are never cleaned; they have to match exactly.
 
 ## Sign-up
 

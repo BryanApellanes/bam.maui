@@ -53,7 +53,7 @@ public class PasskeyRecoveryScreenShould : UnitTestMenuContainer
             because.ItsTrue("the panel opens naming the lost passkey: " + outcome.Opened, outcome.Opened.Shows && outcome.Opened.Removes == "laptop" && !outcome.Opened.Add);
             because.ItsTrue("offering the others, with this session's passkey chosen: " + outcome.Opened.Choices + " " + outcome.Opened.Selected, outcome.Opened.Choices == "phone,tablet" && outcome.Opened.Selected == "phone" && outcome.Opened.StartEnabled && outcome.Opened.KeepEnabled);
             because.ItsTrue("the recovery names the heir and the lost passkey: " + outcome.Sent, outcome.Sent == "phone|laptop");
-            string expected = new PasskeyText().PendingRecoveryMessage.Replace("{1}", Effective.ToLocalTime().ToString("g", CultureInfo.CurrentCulture)).Replace("{0}", "Phone");
+            string expected = new PasskeyText().PendingRecoveryMessage.Replace("{1}", Effective.ToLocalTime().ToString("g", CultureInfo.CurrentCulture)).Replace("{0}", "\u2068Phone\u2069");
             because.ItsTrue("the list then shows the waiting move with the heir's name and date: " + outcome.Notice, outcome.Notice == "True|" + expected);
             because.ItsTrue("and no other recovery can start while it waits: " + outcome.Blocked, outcome.Blocked == "False|False");
             because.ItsTrue("the panel closed", outcome.PanelGone);

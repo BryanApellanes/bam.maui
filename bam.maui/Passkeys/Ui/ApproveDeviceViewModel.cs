@@ -67,18 +67,18 @@ public sealed class ApproveDeviceViewModel : PasskeyFlowViewModel
     public bool ShowsForm => IsReady && !HasOutcome;
 
     /// <summary>The preview's heading, naming the device.</summary>
-    public string PreviewTitle => _preview is null ? string.Empty : PasskeyText.WithName(Text.ApproveDeviceQuestion, _preview.DeviceName);
+    public string PreviewTitle => _preview is null ? string.Empty : PasskeyText.WithIsolatedName(Text.ApproveDeviceQuestion, DeviceNameOf(_preview));
 
     /// <summary>The preview's platform and when it asked.</summary>
     public string PreviewDetail => _preview is null
         ? string.Empty
         // The time goes in first: the platform is the new device's own text, so nothing is substituted into it.
-        : Text.ApproveDeviceDetail
-            .Replace("{1}", new DateTimeOffset(DateTime.SpecifyKind(_preview.RequestedUtc, DateTimeKind.Utc)).ToLocalTime().ToString("t", CultureInfo.CurrentCulture), StringComparison.Ordinal)
-            .Replace("{0}", _preview.Platform, StringComparison.Ordinal);
+        : DisplayText.Clean(_preview.Platform) is string platform
+            ? PasskeyText.WithIsolatedName(Text.ApproveDeviceDetail.Replace("{1}", AskedAt(_preview), StringComparison.Ordinal), platform)
+            : PasskeyText.WithName(Text.ApproveDeviceAskedAt, AskedAt(_preview));
 
     /// <summary>The site's warning, or the app's own when the site sent none.</summary>
-    public string PreviewWarning => string.IsNullOrWhiteSpace(_preview?.Warning) ? Text.ApproveDeviceWarning : _preview!.Warning!;
+    public string PreviewWarning => DisplayText.Clean(_preview?.Warning) ?? Text.ApproveDeviceWarning;
 
     /// <summary>True once the request was approved or denied.</summary>
     public bool HasOutcome => _outcomeTitle is not null;
@@ -140,7 +140,7 @@ public sealed class ApproveDeviceViewModel : PasskeyFlowViewModel
         {
             PasskeyResult approved = await _links.ApproveAsync(code, preview.LinkId, token);
             return approved.Succeeded ? PasskeyResult<bool>.Success(true) : PasskeyResult<bool>.Failure(approved.Error!);
-        }, _ => Decided(PasskeyText.WithName(Text.DeviceApprovedTitle, preview.DeviceName)), typedInput: true);
+        }, _ => Decided(PasskeyText.WithIsolatedName(Text.DeviceApprovedTitle, DeviceNameOf(preview))), typedInput: true);
         // typedInput: an approval refused for its code (a request the code no longer names) fails the same way again,
         // so the plan offers Back to a fresh code rather than Try again.
     }
@@ -209,5 +209,16 @@ public sealed class ApproveDeviceViewModel : PasskeyFlowViewModel
         OnPropertyChanged(nameof(HasOutcome));
         OnPropertyChanged(nameof(OutcomeTitle));
         RaiseCommands();
+    }
+
+    // The device's name cleaned for display (a custom IDeviceLinkBackend may not have), or the fallback when it sent none.
+    private string DeviceNameOf(DeviceLinkPreview preview)
+    {
+        return DisplayText.Clean(preview.DeviceName) ?? Text.UnnamedDevice;
+    }
+
+    private static string AskedAt(DeviceLinkPreview preview)
+    {
+        return new DateTimeOffset(DateTime.SpecifyKind(preview.RequestedUtc, DateTimeKind.Utc)).ToLocalTime().ToString("t", CultureInfo.CurrentCulture);
     }
 }

@@ -166,8 +166,8 @@ public class PasskeySignInRecoveryShould : UnitTestMenuContainer
         {
             PasskeyText text = new PasskeyText();
             string date = Effective.ToLocalTime().ToString("g", CultureInfo.CurrentCulture);
-            because.ItsTrue("a heir named with braces is shown as typed, never expanded: " + outcome.Named, outcome.Named == text.PendingRecoveryMessage.Replace("{1}", date).Replace("{0}", "{1} {0}"));
-            because.ItsTrue("a heir not in the list doesn't look like an ordinary passkey: " + outcome.Unlisted, outcome.Unlisted == text.PendingRecoveryMessage.Replace("{1}", date).Replace("{0}", text.UnlistedHeir));
+            because.ItsTrue("a heir named with braces is shown as typed, never expanded: " + outcome.Named, outcome.Named == text.PendingRecoveryMessage.Replace("{1}", date).Replace("{0}", "\u2068{1} {0}\u2069"));
+            because.ItsTrue("a heir not in the list doesn't look like an ordinary passkey: " + outcome.Unlisted, outcome.Unlisted == text.PendingRecoveryMessage.Replace("{1}", date).Replace("{0}", "\u2068" + text.UnlistedHeir + "\u2069"));
             because.ItsTrue("a rate-limited cancel is rate limited", outcome.Limited == PasskeyErrorCategory.RateLimited);
         })
         .SoBeHappy()
