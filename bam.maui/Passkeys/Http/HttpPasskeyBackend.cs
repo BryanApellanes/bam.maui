@@ -729,6 +729,10 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
             {
                 throw Invalid(route, "is not a JSON object");
             }
+            if (!JsonText.AllReadable(document.RootElement))
+            {
+                throw Invalid(route, "holds text that is not valid");
+            }
             return document.RootElement.Clone();
         }
         catch (JsonException)
@@ -795,6 +799,12 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
         {
             return null;
         }
+        catch (InvalidOperationException)
+        {
+            // A lone surrogate in a member name scanned past, or in the value read (bam.maui#72): ignored like any other
+            // unreadable part of a refusal, so the status still decides the category and the other reader still runs.
+            return null;
+        }
     }
 
     // When a HeirTooNew refusal says the heir becomes old enough; anything that isn't a date is ignored, not an error.
@@ -814,6 +824,12 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
         }
         catch (JsonException)
         {
+            return null;
+        }
+        catch (InvalidOperationException)
+        {
+            // A lone surrogate in a member name scanned past, or in the value read (bam.maui#72): ignored like any other
+            // unreadable part of a refusal, so the status still decides the category and the other reader still runs.
             return null;
         }
     }

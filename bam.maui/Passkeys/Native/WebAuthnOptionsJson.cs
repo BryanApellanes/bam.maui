@@ -28,12 +28,23 @@ internal static class WebAuthnOptionsJson
                 document.Dispose();
                 throw Invalid($"{what} must be a JSON object.");
             }
+            if (!JsonText.AllReadable(document.RootElement))
+            {
+                document.Dispose();
+                throw Invalid($"{what} holds text that is not valid.");
+            }
             return document;
         }
         catch (JsonException exception)
         {
             // The parser's message quotes the input; only its type travels on.
             throw new PasskeyException(PasskeyErrorCategory.InvalidOptions, $"{what} is not valid JSON.", new FormatException(exception.GetType().Name));
+        }
+        catch (InvalidOperationException)
+        {
+            // The duplicate-member check reads every member name, so a name holding a lone surrogate throws here, in the
+            // parse, before AllReadable sees it (bam.maui#72).
+            throw Invalid($"{what} holds text that is not valid.");
         }
     }
 

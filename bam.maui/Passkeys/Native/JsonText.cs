@@ -13,7 +13,8 @@ internal static class JsonText
     /// <summary>Reads <paramref name="value"/>, a JSON string, as text.</summary>
     /// <param name="value">An element whose <see cref="JsonElement.ValueKind"/> is <see cref="JsonValueKind.String"/>.</param>
     /// <param name="text">The text, or empty when it can't be read.</param>
-    /// <returns>False when the string isn't valid UTF-16 text (a lone surrogate).</returns>
+    /// <returns>False when the string isn't valid text (a lone surrogate or invalid UTF-8). Also false for an element that
+    /// isn't a string or whose document is disposed; every caller checks <see cref="JsonElement.ValueKind"/> first.</returns>
     public static bool TryRead(JsonElement value, out string text)
     {
         try
@@ -25,6 +26,52 @@ internal static class JsonText
         {
             text = string.Empty;
             return false;
+        }
+    }
+
+    /// <summary>
+    /// Whether every member name and string value in <paramref name="element"/> reads as text. A member name holding a
+    /// lone surrogate makes <see cref="JsonElement.TryGetProperty(string, out JsonElement)"/> throw when it scans past it, and
+    /// a date string holding one makes <see cref="JsonElement.TryGetDateTime(out DateTime)"/> throw, so a document is
+    /// checked once, right after it's parsed, before anything reads it (bam.maui#72). Depth is bounded by the parser's
+    /// limit (64) and size by the caller's read cap.
+    /// </summary>
+    /// <param name="element">The parsed root.</param>
+    /// <returns>False when any name or string isn't valid text.</returns>
+    public static bool AllReadable(JsonElement element)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                foreach (JsonProperty property in element.EnumerateObject())
+                {
+                    try
+                    {
+                        _ = property.Name;
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        return false;
+                    }
+                    if (!AllReadable(property.Value))
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            case JsonValueKind.Array:
+                foreach (JsonElement item in element.EnumerateArray())
+                {
+                    if (!AllReadable(item))
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            case JsonValueKind.String:
+                return TryRead(element, out _);
+            default:
+                return true;
         }
     }
 }

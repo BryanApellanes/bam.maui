@@ -5,7 +5,7 @@
 ### Unreadable server text is a bad answer (bam.maui#72)
 
 Fixed
-- A server string holding an escaped lone surrogate made `JsonElement.GetString()` throw `InvalidOperationException`, which surfaced as `Unknown`. Every string the client reads now goes through `JsonText.TryRead` (internal). In a response it's `InvalidServerResponse`; in WebAuthn options it's `InvalidOptions`; in a refusal's error code, the code is ignored, like an over-long one. A valid surrogate pair reads as before.
+- A server string holding an escaped lone surrogate made `JsonElement.GetString()` throw `InvalidOperationException`, which surfaced as `Unknown`. Each server document (responses, refusals, WebAuthn options) is now checked right after parsing: every member name and string value must read as text (`JsonText.AllReadable`, internal), and string reads go through `JsonText.TryRead`. This covers dates and member names as well as string values. In a response it's `InvalidServerResponse`; in WebAuthn options it's `InvalidOptions`; in a refusal, an unreadable error code or eligibility date is ignored on its own (the other is still read) and the category comes from the status and any readable code. A valid surrogate pair reads as before.
 
 ### One cleaning rule for server text on screen (bam.maui#69)
 
