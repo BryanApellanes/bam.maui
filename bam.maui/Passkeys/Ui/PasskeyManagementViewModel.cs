@@ -786,7 +786,9 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
         PendingRemoval = null;
         CloseHandover();
         CloseRecovery();
-        EditName = item.Name ?? string.Empty;
+        // Cleaned like the row: a custom backend may send a name with a bidi override or a line break, and saving it unchanged
+        // would send that back (bam.maui#71).
+        EditName = DisplayText.Clean(item.Name) ?? string.Empty;
         Editing = item;
     }
 

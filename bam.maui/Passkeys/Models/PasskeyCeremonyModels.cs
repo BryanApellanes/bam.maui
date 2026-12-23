@@ -83,7 +83,11 @@ public sealed record PasskeySignIn
     /// <summary>The signed-in account's identifier.</summary>
     public string Handle { get; init; } = string.Empty;
 
-    /// <summary>The account's display name, when the backend returned one.</summary>
+    /// <summary>
+    /// The account's display name, when the backend returned one. <see cref="HttpPasskeyBackend"/> cleans it for display
+    /// (control and format characters removed, whitespace collapsed); a custom <see cref="IPasskeyBackend"/> must clean it
+    /// itself before an app shows it. The built-in screens don't show it.
+    /// </summary>
     public string? DisplayName { get; init; }
 
     /// <summary>Where the backend suggests the app go next, when it returned a suggestion.  Server-supplied: an app must check it is a relative path or on the relying party's own origin before navigating to it.</summary>
