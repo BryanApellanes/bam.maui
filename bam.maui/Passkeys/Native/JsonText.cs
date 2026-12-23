@@ -30,6 +30,40 @@ internal static class JsonText
     }
 
     /// <summary>
+    /// Finds the member named <paramref name="name"/> in <paramref name="obj"/>, skipping members whose names don't read as
+    /// text. <see cref="JsonElement.TryGetProperty(string, out JsonElement)"/> throws when it meets such a name before the one
+    /// it wants, so a refusal reader uses this to ignore the bad member wherever it sits (bam.maui#72). Like
+    /// <c>TryGetProperty</c>, the last of duplicate members wins.
+    /// </summary>
+    /// <param name="obj">An element whose <see cref="JsonElement.ValueKind"/> is <see cref="JsonValueKind.Object"/>.</param>
+    /// <param name="name">The member's name.</param>
+    /// <param name="value">The member's value, when found.</param>
+    /// <returns>True when a readable member with that name exists.</returns>
+    public static bool TryGetLastMember(JsonElement obj, string name, out JsonElement value)
+    {
+        value = default;
+        bool found = false;
+        foreach (JsonProperty property in obj.EnumerateObject())
+        {
+            string propertyName;
+            try
+            {
+                propertyName = property.Name;
+            }
+            catch (InvalidOperationException)
+            {
+                continue;
+            }
+            if (string.Equals(propertyName, name, StringComparison.Ordinal))
+            {
+                value = property.Value;
+                found = true;
+            }
+        }
+        return found;
+    }
+
+    /// <summary>
     /// Whether every member name and string value in <paramref name="element"/> reads as text. A member name holding a
     /// lone surrogate makes <see cref="JsonElement.TryGetProperty(string, out JsonElement)"/> throw when it scans past it, and
     /// a date string holding one makes <see cref="JsonElement.TryGetDateTime(out DateTime)"/> throw, so a document is

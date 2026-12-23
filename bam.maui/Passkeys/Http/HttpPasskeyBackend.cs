@@ -777,7 +777,7 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
         {
             using JsonDocument document = JsonDocument.Parse(payload);
             if (document.RootElement.ValueKind != JsonValueKind.Object
-                || !document.RootElement.TryGetProperty("error", out JsonElement error)
+                || !JsonText.TryGetLastMember(document.RootElement, "error", out JsonElement error)
                 || error.ValueKind != JsonValueKind.String)
             {
                 return null;
@@ -799,12 +799,6 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
         {
             return null;
         }
-        catch (InvalidOperationException)
-        {
-            // A lone surrogate in a member name scanned past, or in the value read (bam.maui#72): ignored like any other
-            // unreadable part of a refusal, so the status still decides the category and the other reader still runs.
-            return null;
-        }
     }
 
     // When a HeirTooNew refusal says the heir becomes old enough; anything that isn't a date is ignored, not an error.
@@ -814,8 +808,10 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
         {
             using JsonDocument document = JsonDocument.Parse(payload);
             if (document.RootElement.ValueKind != JsonValueKind.Object
-                || !document.RootElement.TryGetProperty("eligibleUtc", out JsonElement eligible)
+                || !JsonText.TryGetLastMember(document.RootElement, "eligibleUtc", out JsonElement eligible)
                 || eligible.ValueKind != JsonValueKind.String
+                // TryGetDateTime throws on a lone surrogate rather than returning false, so the text is read first.
+                || !JsonText.TryRead(eligible, out _)
                 || !eligible.TryGetDateTime(out DateTime date))
             {
                 return null;
@@ -824,12 +820,6 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
         }
         catch (JsonException)
         {
-            return null;
-        }
-        catch (InvalidOperationException)
-        {
-            // A lone surrogate in a member name scanned past, or in the value read (bam.maui#72): ignored like any other
-            // unreadable part of a refusal, so the status still decides the category and the other reader still runs.
             return null;
         }
     }

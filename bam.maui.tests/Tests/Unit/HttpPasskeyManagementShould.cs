@@ -285,11 +285,24 @@ public class HttpPasskeyManagementShould : UnitTestMenuContainer
             {
                 wrong.Add("a HeirTooNew refusal whose date has a lone surrogate: " + (tooNewBadDate is null ? "no failure" : tooNewBadDate.Category + "/" + (tooNewBadDate.BackendCode ?? "no code") + "/" + (tooNewBadDate.EligibleUtc?.ToString("o") ?? "no date")));
             }
-            PasskeyException? namedRefusal = Refused("{\"" + high + "\":1,\"error\":\"x\"}");
-            // The bad name is ignored, not the refusal: the readable code still counts.
-            if (namedRefusal is null || namedRefusal.Category != PasskeyErrorCategory.ServerVerificationFailed || namedRefusal.BackendCode != "x")
+            // A bad member name is ignored wherever it sits: the readable code and date still count.
+            string date = "\"eligibleUtc\":\"2026-12-03T08:00:00Z\"";
+            string[] namedRefusals =
             {
-                wrong.Add("a refusal with a lone-surrogate member name: " + (namedRefusal is null ? "no failure" : namedRefusal.Category + "/" + (namedRefusal.BackendCode ?? "no code")));
+                "{\"" + high + "\":1,\"error\":\"x\"}",
+                "{\"error\":\"x\",\"" + high + "\":1}",
+                "{\"error\":\"HeirTooNew\",\"" + high + "\":1," + date + "}",
+                "{\"error\":\"HeirTooNew\"," + date + ",\"" + low + "abcdefghijklmnop\":1}",
+            };
+            foreach (string body in namedRefusals)
+            {
+                PasskeyException? refusedByName = Refused(body);
+                bool heir = body.Contains("HeirTooNew", StringComparison.Ordinal);
+                PasskeyErrorCategory expectedCategory = heir ? tooNew!.Category : PasskeyErrorCategory.ServerVerificationFailed;
+                if (refusedByName is null || refusedByName.Category != expectedCategory || refusedByName.BackendCode != (heir ? "HeirTooNew" : "x") || (refusedByName.EligibleUtc is null) == heir)
+                {
+                    wrong.Add("a refusal with a lone-surrogate member name (" + body.Replace("\\", "/", StringComparison.Ordinal) + "): " + (refusedByName is null ? "no failure" : refusedByName.Category + "/" + (refusedByName.BackendCode ?? "no code") + "/" + (refusedByName.EligibleUtc?.ToString("o") ?? "no date")));
+                }
             }
 
             PasskeyErrorCategory? openedValue = Caught(() => { WebAuthnOptionsJson.Open("{\"challenge\":\"AQID\",\"note\":\"" + low + "\"}", "The options").Dispose(); return Task.CompletedTask; })?.Category;
