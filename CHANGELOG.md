@@ -12,6 +12,11 @@ Changed
 Added
 - `PasskeyText.UnnamedDevice` ("A new device") for a preview with no device name, and `PasskeyText.ApproveDeviceAskedAt` ("Asked at {0}") for one with no platform. Before, these read "Let  sign in to your account?" and ", asked at 10:42".
 
+### Unreadable server text is a bad answer (bam.maui#72)
+
+Fixed
+- A server string holding an escaped lone surrogate made `JsonElement.GetString()` throw `InvalidOperationException`, which surfaced as `Unknown`. Each response and each set of WebAuthn options is now checked right after parsing: every member name and string value must read as text (`JsonText.AllReadable`, internal), and string reads go through `JsonText.TryRead`. This covers dates and member names as well as string values. In a response it's `InvalidServerResponse`; in WebAuthn options it's `InvalidOptions`; in a refusal, an unreadable member, error code or eligibility date is ignored on its own wherever it sits (`JsonText.TryGetLastMember`, internal), so a readable code and date still count and the category comes from the status and the code. A valid surrogate pair reads as before.
+
 ### One cleaning rule for server text on screen (bam.maui#69)
 
 Changed
