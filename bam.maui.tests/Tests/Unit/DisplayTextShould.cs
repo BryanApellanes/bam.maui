@@ -36,6 +36,12 @@ public class DisplayTextShould : UnitTestMenuContainer
             Expect(wrong, "only combining marks is absent", "\u0301\u0336", null);
             Expect(wrong, "only blank-looking letters is absent", "\u3164 \uFFA0\u115F\u1160\u2800", null);
             Expect(wrong, "combining marks on a letter are not cleaned", "Z\u0336\u0336", "Z\u0336\u0336");
+            Expect(wrong, "a joiner before a stray tag is dropped with it", "Ada\u200D\U000E0041", "Ada");
+            Expect(wrong, "a joiner before a stray tag and a space is dropped", "Ada\u200C\U000E0041 Lovelace", "Ada Lovelace");
+            Expect(wrong, "tags after a flag with no cancel tag are dropped", "\U0001F3F4\U000E0067\U000E0062", "\U0001F3F4");
+            Expect(wrong, "a flag tag run over 32 tags is dropped", "\U0001F3F4" + string.Concat(Enumerable.Repeat("\U000E0061", 40)) + "\U000E007F", "\U0001F3F4");
+            Expect(wrong, "a flag with only a cancel tag keeps no tags", "\U0001F3F4\U000E007F", "\U0001F3F4");
+            Expect(wrong, "the blank musical symbol is blank", "\U0001D159", null);
             string longest = new string('d', 128);
             Expect(wrong, "cleaning never lengthens", longest + "\n\n", longest);
             return string.Join("; ", wrong);
@@ -55,6 +61,11 @@ public class DisplayTextShould : UnitTestMenuContainer
         if (!string.Equals(actual, expected, StringComparison.Ordinal))
         {
             wrong.Add(name + " gave " + (actual is null ? "null" : "\"" + actual + "\""));
+        }
+        string? again = DisplayText.Clean(actual);
+        if (!string.Equals(again, actual, StringComparison.Ordinal))
+        {
+            wrong.Add(name + " changed when cleaned twice");
         }
     }
 }

@@ -18,6 +18,7 @@ internal static class DisplayText
     private const int WavingBlackFlag = 0x1F3F4;
     private const int FirstTag = 0xE0020;
     private const int CancelTag = 0xE007F;
+    private const int MaxFlagTags = 32;
 
     /// <summary>
     /// Cleans <paramref name="text"/> for display.
@@ -25,11 +26,11 @@ internal static class DisplayText
     /// <item>Control characters, whitespace and line or paragraph separators become one space; the result is trimmed.</item>
     /// <item>Format characters (Unicode Cf: bidi controls, zero-width spaces, the byte-order mark, tags) are dropped,
     /// except where they are part of what is written: a zero-width joiner or non-joiner between two kept characters
-    /// (emoji sequences, Persian and Indic spelling), the tags of an emoji flag sequence (U+1F3F4 followed by tags), and
+    /// (emoji sequences, Persian and Indic spelling), the tags of an emoji flag sequence (U+1F3F4, then at most 32 tags ending in the cancel tag U+E007F), and
     /// the prepended concatenation marks that render visibly (U+0600-0605, U+06DD, U+070F, U+0890-0891, U+08E2,
     /// U+110BD, U+110CD).</item>
     /// <item>A result with nothing visible in it (only marks, or only blank-looking letters such as the Hangul fillers
-    /// U+115F, U+1160, U+3164, U+FFA0 or the blank braille pattern U+2800) is absent.</item>
+    /// U+115F, U+1160, U+3164, U+FFA0, the blank braille pattern U+2800 or U+1D159) is absent.</item>
     /// </list>
     /// Cleaning only ever shortens the text, so a length limit checked on the raw value still holds.
     /// </summary>
@@ -88,13 +89,34 @@ internal static class DisplayText
         int value = runes[index].Value;
         if (value is ZeroWidthJoiner or ZeroWidthNonJoiner)
         {
-            return last is Rune before && IsJoinable(before) && NextKept(runes, index) is Rune after && IsJoinable(after);
+            return last is Rune before && IsJoinable(before) && NextKept(runes, index) is Rune after
+                && Rune.GetUnicodeCategory(after) != UnicodeCategory.Format;
         }
         if (value is >= FirstTag and <= CancelTag)
         {
-            return last is Rune before && (before.Value == WavingBlackFlag || before.Value is >= FirstTag and < CancelTag);
+            // Contiguous only: the rune right before must be the flag (and the run must end it) or a tag that was kept.
+            return index > 0 && last is Rune before && before.Equals(runes[index - 1])
+                && (before.Value is >= FirstTag and < CancelTag || (before.Value == WavingBlackFlag && EndsFlag(runes, index)));
         }
         return value is (>= 0x0600 and <= 0x0605) or 0x06DD or 0x070F or 0x0890 or 0x0891 or 0x08E2 or 0x110BD or 0x110CD;
+    }
+
+    // Whether the tags from index on form a flag sequence's tail: 1 to MaxFlagTags tags, the last the cancel tag.
+    private static bool EndsFlag(List<Rune> runes, int index)
+    {
+        for (int next = index; next < runes.Count && next - index < MaxFlagTags; next++)
+        {
+            int value = runes[next].Value;
+            if (value == CancelTag)
+            {
+                return next > index;
+            }
+            if (value is < FirstTag or > CancelTag)
+            {
+                return false;
+            }
+        }
+        return false;
     }
 
     // The next rune after index that isn't a joiner, or null at the end or a space: what a joiner would join to.
@@ -123,7 +145,7 @@ internal static class DisplayText
 
     private static bool IsVisible(Rune rune)
     {
-        if (rune.Value is 0x115F or 0x1160 or 0x3164 or 0xFFA0 or 0x2800)
+        if (rune.Value is 0x115F or 0x1160 or 0x3164 or 0xFFA0 or 0x2800 or 0x1D159)
         {
             return false;
         }
