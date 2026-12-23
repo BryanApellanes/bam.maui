@@ -230,6 +230,62 @@ public class HttpPasskeyManagementShould : UnitTestMenuContainer
     }
 
     [UnitTest]
+    public void ReportUnreadableTextAsABadAnswer()
+    {
+        After.Setup(reg => reg.Set(new List<string>()))
+        .When<List<string>>("answers with strings holding an escaped lone surrogate on every kind of route, then a valid pair", (wrong, reg) =>
+        {
+            string high = "\\" + "uD800";
+            string low = "\\" + "uDC00";
+            string pair = "\\" + "uD83D" + "\\" + "uDCF1";
+            Check(wrong, "a passkey name with a lone high surrogate", "{\"passkeys\":[{\"id\":\"AQID\",\"name\":\"Lap" + high + "\"}]}", backend => backend.GetPasskeysAsync(), PasskeyErrorCategory.InvalidServerResponse);
+            Check(wrong, "a passkey id with a lone low surrogate", "{\"passkeys\":[{\"id\":\"" + low + "\"}]}", backend => backend.GetPasskeysAsync(), PasskeyErrorCategory.InvalidServerResponse);
+            Check(wrong, "a display name with a lone surrogate", "{\"handle\":\"ada\",\"displayName\":\"" + high + "\"}", backend => backend.CompleteRegistrationAsync(new PasskeyRegistrationRequest { Handle = "ada", DisplayName = "Ada" }, new WebAuthnRegistrationResponse(Credential)), PasskeyErrorCategory.InvalidServerResponse);
+            using (JsonDocument options = JsonDocument.Parse("{\"rp\":{\"id\":\"" + high + "\"},\"transports\":[\"usb\",\"" + low + "\"]}"))
+            {
+                PasskeyErrorCategory? rpId = Caught(() => Task.FromResult(WebAuthnOptionsJson.OptionalString(options.RootElement.GetProperty("rp"), "id", "rp.id")))?.Category;
+                PasskeyErrorCategory? transports = Caught(() => Task.FromResult(WebAuthnOptionsJson.Strings(options.RootElement, "transports", "transports")))?.Category;
+                if (rpId != PasskeyErrorCategory.InvalidOptions || transports != PasskeyErrorCategory.InvalidOptions)
+                {
+                    wrong.Add("WebAuthn options with a lone surrogate: rp.id " + (rpId?.ToString() ?? "no failure") + ", transports " + (transports?.ToString() ?? "no failure"));
+                }
+            }
+
+            FakeAccountEndpoints preview = new FakeAccountEndpoints().Respond(HttpStatusCode.OK, "{\"linkId\":\"l1\",\"requestedUtc\":\"2026-12-22T00:00:00Z\",\"deviceName\":\"" + low + "\"}");
+            using HttpPasskeyBackend previewBackend = HttpPasskeyBackend.Create(PasskeyClientFixture.ValidConfiguration(), null, preview);
+            PasskeyErrorCategory? previewed = Caught(() => new HttpDeviceLinkBackend(previewBackend).PreviewAsync("ABCD-EFGH"))?.Category;
+            if (previewed != PasskeyErrorCategory.InvalidServerResponse)
+            {
+                wrong.Add("a preview device name with a lone surrogate: " + (previewed?.ToString() ?? "no failure"));
+            }
+
+            FakeAccountEndpoints refusal = new FakeAccountEndpoints().Respond(HttpStatusCode.Conflict, "{\"error\":\"" + high + "\",\"message\":\"x\"}");
+            using HttpPasskeyBackend refusalBackend = HttpPasskeyBackend.Create(PasskeyClientFixture.ValidConfiguration(), null, refusal);
+            PasskeyException? refused = Caught(() => refusalBackend.RenamePasskeyAsync("AQID", "x"));
+            if (refused is null || refused.Category == PasskeyErrorCategory.Unknown || refused.BackendCode is not null)
+            {
+                wrong.Add("a refusal whose code has a lone surrogate: " + (refused is null ? "no failure" : refused.Category + "/" + (refused.BackendCode ?? "no code")));
+            }
+
+            FakeAccountEndpoints valid = new FakeAccountEndpoints().Respond(HttpStatusCode.OK, "{\"passkeys\":[{\"id\":\"AQID\",\"name\":\"Phone " + pair + "\"}]}");
+            using HttpPasskeyBackend validBackend = HttpPasskeyBackend.Create(PasskeyClientFixture.ValidConfiguration(), null, valid);
+            string? named = validBackend.GetPasskeysAsync().GetAwaiter().GetResult()[0].Name;
+            if (named != "Phone " + char.ConvertFromUtf32(0x1F4F1))
+            {
+                wrong.Add("a valid surrogate pair: " + (named ?? "null"));
+            }
+            return string.Join("; ", wrong);
+        })
+        .TheTest
+        .ShouldPass<string>((because, wrong) =>
+        {
+            because.ItsTrue("unreadable text is a bad answer on every route, a refusal's unreadable code is ignored, and a valid pair reads: " + wrong, wrong.Length == 0);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
     public void CleanTheSignedInDisplayName()
     {
         After.Setup(reg => reg.Set(new FakeAccountEndpoints()))

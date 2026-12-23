@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Unreadable server text is a bad answer (bam.maui#72)
+
+Fixed
+- A server string holding an escaped lone surrogate made `JsonElement.GetString()` throw `InvalidOperationException`, which surfaced as `Unknown`. Every string the client reads now goes through `JsonText.TryRead` (internal). In a response it's `InvalidServerResponse`; in WebAuthn options it's `InvalidOptions`; in a refusal's error code, the code is ignored, like an over-long one. A valid surrogate pair reads as before.
+
 ### One cleaning rule for server text on screen (bam.maui#69)
 
 Changed

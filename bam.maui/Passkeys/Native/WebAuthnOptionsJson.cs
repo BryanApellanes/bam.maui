@@ -71,7 +71,11 @@ internal static class WebAuthnOptionsJson
         {
             throw Invalid($"'{path}' must be a string.");
         }
-        return value.GetString();
+        if (!JsonText.TryRead(value, out string text))
+        {
+            throw Invalid($"'{path}' is not valid text.");
+        }
+        return text;
     }
 
     internal static byte[] RequiredBytes(JsonElement parent, string name, string path, int maxLength)
@@ -147,7 +151,11 @@ internal static class WebAuthnOptionsJson
             {
                 throw Invalid($"'{path}' must hold strings.");
             }
-            values.Add(item.GetString() ?? string.Empty);
+            if (!JsonText.TryRead(item, out string text))
+            {
+                throw Invalid($"'{path}' holds a string that is not valid text.");
+            }
+            values.Add(text);
         }
         return values;
     }

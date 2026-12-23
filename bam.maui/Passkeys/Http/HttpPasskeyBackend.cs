@@ -778,8 +778,7 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
             {
                 return null;
             }
-            string? code = error.GetString();
-            if (string.IsNullOrEmpty(code) || code.Length > MaxBackendCodeLength)
+            if (!JsonText.TryRead(error, out string code) || code.Length == 0 || code.Length > MaxBackendCodeLength)
             {
                 return null;
             }
@@ -887,8 +886,7 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
         {
             throw Invalid(route, "has no " + name);
         }
-        string text = value.GetString() ?? string.Empty;
-        if (string.IsNullOrWhiteSpace(text) || text.Length > maxLength)
+        if (!JsonText.TryRead(value, out string text) || string.IsNullOrWhiteSpace(text) || text.Length > maxLength)
         {
             throw Invalid(route, "has an unusable " + name);
         }
@@ -905,7 +903,11 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
         {
             throw Invalid(route, "has a " + name + " that is not a string");
         }
-        return value.GetString();
+        if (!JsonText.TryRead(value, out string text))
+        {
+            throw Invalid(route, "has a " + name + " that is not valid text");
+        }
+        return text;
     }
 
     /// <summary>An optional string that, when present, is at most <paramref name="maxLength"/> characters.</summary>
