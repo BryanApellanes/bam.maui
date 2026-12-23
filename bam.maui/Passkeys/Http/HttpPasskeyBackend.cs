@@ -729,6 +729,10 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
             {
                 throw Invalid(route, "is not a JSON object");
             }
+            if (!JsonText.AllReadable(document.RootElement))
+            {
+                throw Invalid(route, "holds text that is not valid");
+            }
             return document.RootElement.Clone();
         }
         catch (JsonException)
@@ -773,13 +777,12 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
         {
             using JsonDocument document = JsonDocument.Parse(payload);
             if (document.RootElement.ValueKind != JsonValueKind.Object
-                || !document.RootElement.TryGetProperty("error", out JsonElement error)
+                || !JsonText.TryGetLastMember(document.RootElement, "error", out JsonElement error)
                 || error.ValueKind != JsonValueKind.String)
             {
                 return null;
             }
-            string? code = error.GetString();
-            if (string.IsNullOrEmpty(code) || code.Length > MaxBackendCodeLength)
+            if (!JsonText.TryRead(error, out string code) || code.Length == 0 || code.Length > MaxBackendCodeLength)
             {
                 return null;
             }
@@ -805,8 +808,10 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
         {
             using JsonDocument document = JsonDocument.Parse(payload);
             if (document.RootElement.ValueKind != JsonValueKind.Object
-                || !document.RootElement.TryGetProperty("eligibleUtc", out JsonElement eligible)
+                || !JsonText.TryGetLastMember(document.RootElement, "eligibleUtc", out JsonElement eligible)
                 || eligible.ValueKind != JsonValueKind.String
+                // TryGetDateTime throws on a lone surrogate rather than returning false, so the text is read first.
+                || !JsonText.TryRead(eligible, out _)
                 || !eligible.TryGetDateTime(out DateTime date))
             {
                 return null;
@@ -887,8 +892,7 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
         {
             throw Invalid(route, "has no " + name);
         }
-        string text = value.GetString() ?? string.Empty;
-        if (string.IsNullOrWhiteSpace(text) || text.Length > maxLength)
+        if (!JsonText.TryRead(value, out string text) || string.IsNullOrWhiteSpace(text) || text.Length > maxLength)
         {
             throw Invalid(route, "has an unusable " + name);
         }
@@ -905,7 +909,11 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
         {
             throw Invalid(route, "has a " + name + " that is not a string");
         }
-        return value.GetString();
+        if (!JsonText.TryRead(value, out string text))
+        {
+            throw Invalid(route, "has a " + name + " that is not valid text");
+        }
+        return text;
     }
 
     /// <summary>An optional string that, when present, is at most <paramref name="maxLength"/> characters.</summary>

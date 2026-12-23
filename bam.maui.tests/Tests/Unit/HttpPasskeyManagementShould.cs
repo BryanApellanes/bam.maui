@@ -230,6 +230,107 @@ public class HttpPasskeyManagementShould : UnitTestMenuContainer
     }
 
     [UnitTest]
+    public void ReportUnreadableTextAsABadAnswer()
+    {
+        After.Setup(reg => reg.Set(new List<string>()))
+        .When<List<string>>("answers with strings holding an escaped lone surrogate on every kind of route, then a valid pair", (wrong, reg) =>
+        {
+            string high = "\\" + "uD800";
+            string low = "\\" + "uDC00";
+            string pair = "\\" + "uD83D" + "\\" + "uDCF1";
+            Check(wrong, "a passkey name with a lone high surrogate", "{\"passkeys\":[{\"id\":\"AQID\",\"name\":\"Lap" + high + "\"}]}", backend => backend.GetPasskeysAsync(), PasskeyErrorCategory.InvalidServerResponse);
+            Check(wrong, "a passkey id with a lone low surrogate", "{\"passkeys\":[{\"id\":\"" + low + "\"}]}", backend => backend.GetPasskeysAsync(), PasskeyErrorCategory.InvalidServerResponse);
+            Check(wrong, "a display name with a lone surrogate", "{\"handle\":\"ada\",\"displayName\":\"" + high + "\"}", backend => backend.CompleteRegistrationAsync(new PasskeyRegistrationRequest { Handle = "ada", DisplayName = "Ada" }, new WebAuthnRegistrationResponse(Credential)), PasskeyErrorCategory.InvalidServerResponse);
+            using (JsonDocument options = JsonDocument.Parse("{\"rp\":{\"id\":\"" + high + "\"},\"transports\":[\"usb\",\"" + low + "\"]}"))
+            {
+                PasskeyErrorCategory? rpId = Caught(() => Task.FromResult(WebAuthnOptionsJson.OptionalString(options.RootElement.GetProperty("rp"), "id", "rp.id")))?.Category;
+                PasskeyErrorCategory? transports = Caught(() => Task.FromResult(WebAuthnOptionsJson.Strings(options.RootElement, "transports", "transports")))?.Category;
+                if (rpId != PasskeyErrorCategory.InvalidOptions || transports != PasskeyErrorCategory.InvalidOptions)
+                {
+                    wrong.Add("WebAuthn options with a lone surrogate: rp.id " + (rpId?.ToString() ?? "no failure") + ", transports " + (transports?.ToString() ?? "no failure"));
+                }
+            }
+
+            FakeAccountEndpoints preview = new FakeAccountEndpoints().Respond(HttpStatusCode.OK, "{\"linkId\":\"l1\",\"requestedUtc\":\"2026-12-22T00:00:00Z\",\"deviceName\":\"" + low + "\"}");
+            using HttpPasskeyBackend previewBackend = HttpPasskeyBackend.Create(PasskeyClientFixture.ValidConfiguration(), null, preview);
+            PasskeyErrorCategory? previewed = Caught(() => new HttpDeviceLinkBackend(previewBackend).PreviewAsync("ABCD-EFGH"))?.Category;
+            if (previewed != PasskeyErrorCategory.InvalidServerResponse)
+            {
+                wrong.Add("a preview device name with a lone surrogate: " + (previewed?.ToString() ?? "no failure"));
+            }
+
+            FakeAccountEndpoints refusal = new FakeAccountEndpoints().Respond(HttpStatusCode.Conflict, "{\"error\":\"" + high + "\",\"message\":\"x\"}");
+            using HttpPasskeyBackend refusalBackend = HttpPasskeyBackend.Create(PasskeyClientFixture.ValidConfiguration(), null, refusal);
+            PasskeyException? refused = Caught(() => refusalBackend.RenamePasskeyAsync("AQID", "x"));
+            if (refused is null || refused.Category != PasskeyErrorCategory.ServerVerificationFailed || refused.BackendCode is not null)
+            {
+                wrong.Add("a refusal whose code has a lone surrogate: " + (refused is null ? "no failure" : refused.Category + "/" + (refused.BackendCode ?? "no code")));
+            }
+
+            Check(wrong, "a member name with a lone surrogate after the list", "{\"passkeys\":[],\"" + high + "\":1}", backend => backend.GetPasskeysAsync(), PasskeyErrorCategory.InvalidServerResponse);
+            Check(wrong, "a member name with a lone surrogate before the list", "{\"" + high + "\":1,\"passkeys\":[]}", backend => backend.GetPasskeysAsync(), PasskeyErrorCategory.InvalidServerResponse);
+            Check(wrong, "a nested member name with a lone surrogate", "{\"passkeys\":[{\"id\":\"AQID\",\"" + low + "\":true}]}", backend => backend.GetPasskeysAsync(), PasskeyErrorCategory.InvalidServerResponse);
+
+            FakeAccountEndpoints datedPreview = new FakeAccountEndpoints().Respond(HttpStatusCode.OK, "{\"linkId\":\"l1\",\"requestedUtc\":\"2026-12-22T00:00:00Z" + high + "\",\"deviceName\":\"Pixel\"}");
+            using HttpPasskeyBackend datedBackend = HttpPasskeyBackend.Create(PasskeyClientFixture.ValidConfiguration(), null, datedPreview);
+            PasskeyErrorCategory? dated = Caught(() => new HttpDeviceLinkBackend(datedBackend).PreviewAsync("ABCD-EFGH"))?.Category;
+            if (dated != PasskeyErrorCategory.InvalidServerResponse)
+            {
+                wrong.Add("a preview date with a lone surrogate: " + (dated?.ToString() ?? "no failure"));
+            }
+
+            PasskeyException? tooNew = Refused("{\"error\":\"HeirTooNew\",\"message\":\"x\",\"eligibleUtc\":\"2026-12-03T08:00:00Z\"}");
+            PasskeyException? tooNewBadDate = Refused("{\"error\":\"HeirTooNew\",\"message\":\"x\",\"eligibleUtc\":\"2026-12-03T08:00:00Z" + low + "\"}");
+            if (tooNew is null || tooNewBadDate is null || tooNewBadDate.Category != tooNew.Category || tooNewBadDate.BackendCode != "HeirTooNew" || tooNewBadDate.EligibleUtc is not null || tooNew.EligibleUtc is null)
+            {
+                wrong.Add("a HeirTooNew refusal whose date has a lone surrogate: " + (tooNewBadDate is null ? "no failure" : tooNewBadDate.Category + "/" + (tooNewBadDate.BackendCode ?? "no code") + "/" + (tooNewBadDate.EligibleUtc?.ToString("o") ?? "no date")));
+            }
+            // A bad member name is ignored wherever it sits: the readable code and date still count.
+            string date = "\"eligibleUtc\":\"2026-12-03T08:00:00Z\"";
+            string[] namedRefusals =
+            {
+                "{\"" + high + "\":1,\"error\":\"x\"}",
+                "{\"error\":\"x\",\"" + high + "\":1}",
+                "{\"error\":\"HeirTooNew\",\"" + high + "\":1," + date + "}",
+                "{\"error\":\"HeirTooNew\"," + date + ",\"" + low + "abcdefghijklmnop\":1}",
+            };
+            foreach (string body in namedRefusals)
+            {
+                PasskeyException? refusedByName = Refused(body);
+                bool heir = body.Contains("HeirTooNew", StringComparison.Ordinal);
+                PasskeyErrorCategory expectedCategory = heir ? tooNew!.Category : PasskeyErrorCategory.ServerVerificationFailed;
+                if (refusedByName is null || refusedByName.Category != expectedCategory || refusedByName.BackendCode != (heir ? "HeirTooNew" : "x") || (refusedByName.EligibleUtc is null) == heir)
+                {
+                    wrong.Add("a refusal with a lone-surrogate member name (" + body.Replace("\\", "/", StringComparison.Ordinal) + "): " + (refusedByName is null ? "no failure" : refusedByName.Category + "/" + (refusedByName.BackendCode ?? "no code") + "/" + (refusedByName.EligibleUtc?.ToString("o") ?? "no date")));
+                }
+            }
+
+            PasskeyErrorCategory? openedValue = Caught(() => { WebAuthnOptionsJson.Open("{\"challenge\":\"AQID\",\"note\":\"" + low + "\"}", "The options").Dispose(); return Task.CompletedTask; })?.Category;
+            PasskeyErrorCategory? openedName = Caught(() => { WebAuthnOptionsJson.Open("{\"challenge\":\"AQID\",\"" + high + "\":1}", "The options").Dispose(); return Task.CompletedTask; })?.Category;
+            if (openedValue != PasskeyErrorCategory.InvalidOptions || openedName != PasskeyErrorCategory.InvalidOptions)
+            {
+                wrong.Add("WebAuthn options parsed with a lone surrogate: value " + (openedValue?.ToString() ?? "no failure") + ", member name " + (openedName?.ToString() ?? "no failure"));
+            }
+
+            FakeAccountEndpoints valid = new FakeAccountEndpoints().Respond(HttpStatusCode.OK, "{\"passkeys\":[{\"id\":\"AQID\",\"name\":\"Phone " + pair + "\"}]}");
+            using HttpPasskeyBackend validBackend = HttpPasskeyBackend.Create(PasskeyClientFixture.ValidConfiguration(), null, valid);
+            string? named = validBackend.GetPasskeysAsync().GetAwaiter().GetResult()[0].Name;
+            if (named != "Phone " + char.ConvertFromUtf32(0x1F4F1))
+            {
+                wrong.Add("a valid surrogate pair: " + (named ?? "null"));
+            }
+            return string.Join("; ", wrong);
+        })
+        .TheTest
+        .ShouldPass<string>((because, wrong) =>
+        {
+            because.ItsTrue("unreadable text is a bad answer on every route, a refusal's unreadable code is ignored, and a valid pair reads: " + wrong, wrong.Length == 0);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
     public void CleanTheSignedInDisplayName()
     {
         After.Setup(reg => reg.Set(new FakeAccountEndpoints()))
@@ -284,6 +385,14 @@ public class HttpPasskeyManagementShould : UnitTestMenuContainer
     private static string Members(JsonElement element)
     {
         return string.Join(",", element.EnumerateObject().Select(property => property.Name));
+    }
+
+    // A 409 from the key-set recovery route, the one that reads a HeirTooNew refusal's eligibility date.
+    private static PasskeyException? Refused(string body)
+    {
+        FakeAccountEndpoints fake = new FakeAccountEndpoints().Respond(HttpStatusCode.Conflict, body);
+        using HttpPasskeyBackend backend = HttpPasskeyBackend.Create(PasskeyClientFixture.ValidConfiguration(), null, fake);
+        return Caught(() => backend.BeginKeySetRecoveryAsync(null, "BAUG"));
     }
 
     private static PasskeyException? Caught(Func<Task> call)
