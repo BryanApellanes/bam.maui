@@ -59,18 +59,11 @@ public static class DeviceLinkAddress
     private static Uri? Usable(string? value)
     {
         if (value is null || value.Length > MaxLength || !Uri.TryCreate(value, UriKind.Absolute, out Uri? uri)
-            || uri.Scheme != Uri.UriSchemeHttps || uri.UserInfo.Length > 0 || !IsPlainDnsHost(uri))
+            || uri.Scheme != Uri.UriSchemeHttps || uri.UserInfo.Length > 0 || PasskeyHostNames.PlainDnsHost(uri) is null)
         {
             return null;
         }
         return uri;
-    }
-
-    private static bool IsPlainDnsHost(Uri uri)
-    {
-        string host = uri.Host;
-        return uri.HostNameType == UriHostNameType.Dns && host.Length > 0
-            && host.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '.' or '_');
     }
 
     // Normalizing can grow the address (escaped spaces), so the limit is checked again on what is shown.

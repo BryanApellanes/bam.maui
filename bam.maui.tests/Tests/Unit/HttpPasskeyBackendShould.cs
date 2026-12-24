@@ -530,6 +530,45 @@ public class HttpPasskeyBackendShould : UnitTestMenuContainer
         return HttpPasskeyBackend.Create(PasskeyClientFixture.ValidConfiguration(), options, fake);
     }
 
+    [UnitTest]
+    public void OnlyTalkToAPlainDnsHost()
+    {
+        After.Setup(reg => reg.Set(new FakeAccountEndpoints()))
+        .When<FakeAccountEndpoints>("builds backends over endpoints whose host isn't a plain DNS name, and over an internationalized one", (fake, reg) =>
+        {
+            string[] refused =
+            {
+                "https://[2001:db8::1%25.example.com]/account/",
+                "https://[2001:db8::1%.example.com]/account/",
+                "https://evil.com" + (char)0x037E + ".example.com/account/",
+                "https://evil.com" + (char)0xFF0F + ".example.com/account/",
+                "https://exam" + (char)0x200D + "ple.com/account/",
+                "https://evil.com" + (char)0x30CE + "." + new string('a', 64) + ".example.com/account/",
+                "https://-" + (char)0x05D0 + (char)0x05D1 + (char)0x05D2 + ".example.com/account/"
+            };
+            List<string> outcomes = new List<string>();
+            foreach (string endpoint in refused)
+            {
+                outcomes.Add(Uri.TryCreate(endpoint, UriKind.Absolute, out Uri? uri) ? (Refuses(new PasskeyHttpBackendOptions { AccountEndpoint = uri }) ? "refused" : "kept") : "unparsed");
+            }
+            Uri international = new Uri("https://b" + (char)0x00FC + "cher.example.com/account/");
+            using HttpPasskeyBackend backend = Backend(new FakeAccountEndpoints(), new PasskeyHttpBackendOptions { AccountEndpoint = international });
+            return new PlainHostOutcome(outcomes, backend.AccountEndpoint.IdnHost);
+        })
+        .TheTest
+        .ShouldPass<PlainHostOutcome>((because, outcome) =>
+        {
+            for (int index = 0; index < outcome.Refused.Count; index++)
+            {
+                because.ItsTrue("endpoint " + index + " is refused: " + outcome.Refused[index], outcome.Refused[index] is "refused" or "unparsed");
+            }
+            because.ItsTrue("at least the zone ids parse, so the refusal is the check's: " + string.Join(",", outcome.Refused), outcome.Refused[0] == "refused" && outcome.Refused[1] == "refused");
+            because.ItsTrue("an internationalized subdomain is kept, in its punycode spelling: " + outcome.InternationalHost, outcome.InternationalHost == "xn--bcher-kva.example.com");
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
     private static bool Refuses(PasskeyHttpBackendOptions options)
     {
         try
@@ -603,6 +642,8 @@ public class HttpPasskeyBackendShould : UnitTestMenuContainer
     private sealed record MalformedOutcome(int Cases, string Wrong, string Leaked, PasskeyErrorCategory? CredentialNotObject, PasskeyErrorCategory? CredentialNotJson, int SentForBadCredentials);
 
     private sealed record EndpointOutcome(string Default, string Resolved, string NotRefused);
+
+    private sealed record PlainHostOutcome(List<string> Refused, string InternationalHost);
 
     private sealed record CodeOutcome(PasskeyErrorCategory? Category, string? Code, bool AppMessage, string NewMessages, bool Bound, bool KeptExisting);
 
