@@ -4,7 +4,8 @@
 # Run from the repository root (bam.maui) on a Windows host with the MAUI workload: only Windows builds all four
 # platform targets, and the pack refuses anything less (BAMMAUI002, bam.maui#15).
 # The checks: the version is X.Y.Z or X.Y.Z-preview.N; the package holds lib/net10.0 and a lib folder for android,
-# ios, maccatalyst and windows; the README is in it; it depends on bam.base; and every bam.* package it depends on is
+# ios, maccatalyst and windows; the README is in it; it depends on BamToolkit.Base; and every one of the owner's own
+# packages it depends on (BamToolkit.*, or an older bam.* ID) is
 # on nuget.org at the version it asks for, owned by the expected account (BAM_NUGET_OWNER, default bryanapellanes),
 # and built from the same commit this package compiled against, so an app restores the code that was tested.
 # --allow-missing-dependencies turns a missing or mismatched dependency into a warning, for a dry run before the
@@ -36,7 +37,9 @@ if ! dotnet pack bam.maui/bam.maui.csproj -c Release -nologo -p:Version="$versio
   exit 1
 fi
 
-package="$out/bam.maui.$version.nupkg"
+# The nuget.org ID: the BamToolkit. prefix the owner chose (owner 2026-12-24); the namespace stays Bam.Maui.Passkeys.
+package_id=BamToolkit.Maui.Passkeys
+package="$out/$package_id.$version.nupkg"
 if [ ! -f "$package" ]; then
   echo "::error::no $package (the pack wrote: $(ls "$out" | tr '\n' ' '))" >&2
   exit 1
@@ -52,15 +55,25 @@ for platform in android ios maccatalyst windows; do
 done
 printf '%s\n' "$entries" | grep -qx 'README.md' || { echo "::error::the package has no README.md"; failed=1; }
 
-nuspec=$(extract "$package" bam.maui.nuspec | tr -d '\r')
-if ! printf '%s\n' "$nuspec" | grep -q '<id>bam.maui</id>'; then
-  echo "::error::couldn't read bam.maui.nuspec from the package"
+nuspec=$(extract "$package" "$package_id.nuspec" | tr -d '\r')
+if ! printf '%s\n' "$nuspec" | grep -q "<id>$package_id</id>"; then
+  echo "::error::couldn't read $package_id.nuspec from the package"
   exit 1
 fi
-# Each bam.* dependency, once per id and version, as "id version".
-deps=$(printf '%s\n' "$nuspec" | grep -oi '<dependency id="bam\.[^"]*" version="[^"]*"' \
+# Each of the owner's own dependencies (BamToolkit.*, or an older bam.* ID), once per id and version, as "id version".
+deps=$(printf '%s\n' "$nuspec" | grep -oiE '<dependency id="(BamToolkit|bam)\.[^"]*" version="[^"]*"' \
   | sed 's/<dependency id="\([^"]*\)" version="\([^"]*\)"/\1 \2/' | sort -u)
-printf '%s\n' "$deps" | grep -q '^bam\.base ' || { echo "::error::the package doesn't depend on bam.base (its bam.* dependencies: ${deps:-none})"; failed=1; }
+printf '%s\n' "$deps" | grep -q '^BamToolkit\.Base ' || { echo "::error::the package doesn't depend on BamToolkit.Base (its own dependencies: ${deps:-none})"; failed=1; }
+
+# Where a dependency's source is checked out, by its nuget.org ID. An ID not listed has no checkout, so its
+# built-from commit can't be matched and the check below fails closed.
+source_of() {
+  case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in
+    bamtoolkit.base|bamtoolkit.base.*) echo bam.base;;
+    bam.*) echo "$1";;
+    *) echo "";;
+  esac
+}
 
 owner="${BAM_NUGET_OWNER:-bryanapellanes}"
 # The framework sources this package compiled against: bamtk's siblings, or this repo's nested submodules.
@@ -102,9 +115,10 @@ while read -r id range; do
   # The published package records the commit it was built from; it must be the one this package compiled against.
   published=$(curl -fsS "https://api.nuget.org/v3-flatcontainer/$lower/$wanted/$lower.nuspec" 2>/dev/null \
     | grep -o '<repository [^>]*commit="[0-9a-f]*"' | sed 's/.*commit="\([0-9a-f]*\)"/\1/')
-  built=$(git -C "$framework/$id" rev-parse HEAD 2>/dev/null || true)
+  src=$(source_of "$id")
+  built=$([ -n "$src" ] && git -C "$framework/$src" rev-parse HEAD 2>/dev/null || true)
   if [ -z "$published" ] || [ "$published" != "$built" ]; then
-    problem "dependency $id $wanted on nuget.org was built from ${published:-an unrecorded commit}, but this package compiled against $id ${built:-(no checkout at $framework/$id)}: publish $id from that commit under a new version"
+    problem "dependency $id $wanted on nuget.org was built from ${published:-an unrecorded commit}, but this package compiled against $id ${built:-(no checkout at $framework/${src:-?})}: publish $id from that commit under a new version"
     continue
   fi
   echo "dependency $id $wanted: on nuget.org, owned by $owner, built from $built"

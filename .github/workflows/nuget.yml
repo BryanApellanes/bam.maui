@@ -1,4 +1,4 @@
-# Packs bam.maui (Bam.Maui.Passkeys) for nuget.org (bam.maui#33). A tag maui-vX.Y.Z or maui-vX.Y.Z-preview.N packs it,
+# Packs bam.maui (BamToolkit.Maui.Passkeys) for nuget.org (bam.maui#33). A tag maui-vX.Y.Z or maui-vX.Y.Z-preview.N packs it,
 # checks it, and then, once the owner approves the run in the nuget environment, pushes exactly the package that was
 # checked. Run by hand (workflow_dispatch) it only packs and checks: a dry run, whatever ref it runs on.
 # pack hands the package to publish through the Actions cache (per repository, not the account's artifact storage),
@@ -38,7 +38,7 @@ env:
 jobs:
   pack:
     # Packs and checks, with no secrets and a read-only token. On a tag the checks are strict; a dry run reports a
-    # missing or mismatched bam.* dependency as a warning.
+    # missing or mismatched BamToolkit.* (or older bam.*) dependency as a warning.
     runs-on: windows-latest
     timeout-minutes: 60
     outputs:
@@ -113,19 +113,19 @@ jobs:
           set -euo pipefail
           # From stdin: given a path with backslashes (RUNNER_TEMP is D:\a\_temp), sha256sum escapes the line and
           # prefixes the hash with a backslash.
-          sha=$(sha256sum < "$RUNNER_TEMP/nuget/bam.maui.$VERSION.nupkg" | cut -d' ' -f1)
+          sha=$(sha256sum < "$RUNNER_TEMP/nuget/BamToolkit.Maui.Passkeys.$VERSION.nupkg" | cut -d' ' -f1)
           [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::couldn't hash the package (got '$sha')"; exit 1; }
-          echo "bam.maui.$VERSION.nupkg sha256 $sha"
+          echo "BamToolkit.Maui.Passkeys.$VERSION.nupkg sha256 $sha"
           echo "sha256=$sha" >> "$GITHUB_OUTPUT"
           mkdir -p "$RUNNER_TEMP/handoff"
-          cp "$RUNNER_TEMP/nuget/bam.maui.$VERSION.nupkg" "$RUNNER_TEMP/handoff/"
+          cp "$RUNNER_TEMP/nuget/BamToolkit.Maui.Passkeys.$VERSION.nupkg" "$RUNNER_TEMP/handoff/"
 
       - name: Hand the package to publish
         if: github.event_name == 'push'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/handoff
-          key: nuget-bam.maui-${{ github.run_id }}-${{ github.run_attempt }}
+          key: nuget-BamToolkit.Maui.Passkeys-${{ github.run_id }}-${{ github.run_attempt }}
 
   publish:
     # Tag pushes only, never a dispatch, after pack passes. The nuget environment accepts maui-v* tags only, and the
@@ -158,8 +158,8 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/handoff
-          key: nuget-bam.maui-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: nuget-bam.maui-${{ github.run_id }}-
+          key: nuget-BamToolkit.Maui.Passkeys-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: nuget-BamToolkit.Maui.Passkeys-${{ github.run_id }}-
           fail-on-cache-miss: true
 
       - name: Refuse anything but that package
@@ -172,8 +172,8 @@ jobs:
           # The version comes from the tag alone, and must be the one pack built.
           v="${GITHUB_REF_NAME#maui-v}"
           [ "$v" = "$PACKED_VERSION" ] || { echo "::error::the tag says $v but pack built $PACKED_VERSION"; exit 1; }
-          package="$RUNNER_TEMP/handoff/bam.maui.$v.nupkg"
-          [ "$(ls "$RUNNER_TEMP/handoff")" = "bam.maui.$v.nupkg" ] || { echo "::error::the hand-off holds: $(ls "$RUNNER_TEMP/handoff")"; exit 1; }
+          package="$RUNNER_TEMP/handoff/BamToolkit.Maui.Passkeys.$v.nupkg"
+          [ "$(ls "$RUNNER_TEMP/handoff")" = "BamToolkit.Maui.Passkeys.$v.nupkg" ] || { echo "::error::the hand-off holds: $(ls "$RUNNER_TEMP/handoff")"; exit 1; }
           sha=$(sha256sum < "$package" | cut -d' ' -f1)
           [[ "$PACKED_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::pack's hash '$PACKED_SHA256' isn't a SHA-256"; exit 1; }
           [ "$sha" = "$PACKED_SHA256" ] || { echo "::error::$package has sha256 $sha, not the $PACKED_SHA256 pack checked"; exit 1; }
@@ -195,4 +195,4 @@ jobs:
           set -euo pipefail
           # The runner's own .NET is enough to push; nothing is built here.
           dotnet nuget push "$PACKAGE" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json
-          echo "Pushed bam.maui $VERSION: https://www.nuget.org/packages/bam.maui/$VERSION"
+          echo "Pushed BamToolkit.Maui.Passkeys $VERSION: https://www.nuget.org/packages/BamToolkit.Maui.Passkeys/$VERSION"

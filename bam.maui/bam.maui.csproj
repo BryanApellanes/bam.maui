@@ -8,8 +8,8 @@
 		<RootNamespace>Bam.Maui</RootNamespace>
 		<GenerateDocumentationFile>true</GenerateDocumentationFile>
 
-		<!-- The nuget.org package (bam.maui#33).  The version comes from the maui-v* tag; a local pack says 0.1.0-dev. -->
-		<PackageId>bam.maui</PackageId>
+		<!-- The nuget.org package (bam.maui#33), under the BamToolkit. prefix the owner chose (Bam. can't be reserved; owner 2026-12-24).  The version comes from the maui-v* tag; a local pack says 0.1.0-dev. -->
+		<PackageId>BamToolkit.Maui.Passkeys</PackageId>
 		<VersionPrefix>0.1.0</VersionPrefix>
 		<VersionSuffix>dev</VersionSuffix>
 		<Title>Bam.Maui.Passkeys</Title>

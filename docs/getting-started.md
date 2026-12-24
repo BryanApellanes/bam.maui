@@ -10,15 +10,15 @@ You need:
 
 ## 1. Add the package
 
-The package id is `bam.maui` (title `Bam.Maui.Passkeys`). Versions before 1.0 are previews, numbered `0.x.y-preview.N`.
+The package id is `BamToolkit.Maui.Passkeys` (the namespace is `Bam.Maui.Passkeys`). Versions before 1.0 are previews, numbered `0.x.y-preview.N`.
 
 The package isn't on nuget.org yet. Once it's published, add it with:
 
 ```bash
-dotnet add package bam.maui --prerelease
+dotnet add package BamToolkit.Maui.Passkeys --prerelease
 ```
 
-It depends on the `bam.base` package, so `bam.base` goes to nuget.org first. Neither `bam.base` nor `bam.maui` is on nuget.org yet; the first publish is tracked on bam.maui#33.
+It depends on the `BamToolkit.Base` package, so `BamToolkit.Base` goes to nuget.org first. Neither `BamToolkit.Base` nor `BamToolkit.Maui.Passkeys` is on nuget.org yet; the first publish is tracked on bam.maui#33.
 
 Until then, build from source inside bamtk. bam.maui references the framework as sibling submodules, so it has to sit at `submodules/bam.maui` in a bamtk checkout:
 
