@@ -471,6 +471,10 @@ public class DeviceLinkScreensShould : UnitTestMenuContainer
                 "https://example.com/account/manage?c=" + new string(' ', 10) + new string('a', DeviceLinkAddress.MaxLength - 60),
                 "not an address",
                 "javascript:alert(1)",
+                "https://evil.com" + (char)0x2215 + ".example.com/",
+                "https://" + (char)0x05D0 + (char)0x05D1 + (char)0x05D2 + ".example.com/approve",
+                "https://example" + (char)0x3002 + "com/",
+                "https://" + (char)0x0430 + (char)0x0440 + (char)0x0440 + (char)0x04CF + (char)0x0435 + ".example.com/",
                 ""
             };
             List<string> shown = new List<string>();

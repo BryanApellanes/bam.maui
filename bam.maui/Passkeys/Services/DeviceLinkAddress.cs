@@ -2,8 +2,8 @@ namespace Bam.Maui.Passkeys;
 
 /// <summary>
 /// Decides whether a device-link ticket's <see cref="DeviceLinkTicket.VerificationUri"/> may be shown as where the person
-/// approves the new device (bam.maui#51, #53, #76).  Only an https address on the app's own site is kept, with no user
-/// info and short enough to lay out; anything else is dropped, and the screen then shows the code alone.
+/// approves the new device (bam.maui#51, #53, #76).  Only an https address on the app's own site is kept, with an
+/// ASCII host, no user info and short enough to lay out; anything else is dropped, and the screen then shows the code alone.
 /// </summary>
 public static class DeviceLinkAddress
 {
@@ -47,11 +47,15 @@ public static class DeviceLinkAddress
         return onSite ? Normalized(uri) : null;
     }
 
-    // User info ("https://other.example@account.example/") would make the line start with another site's name.
+    // User info ("https://other.example@account.example/") would make the line start with another site's name.  A host
+    // that isn't all ASCII is dropped too: the check compares the punycode host, but the address is shown with the
+    // Unicode one, so a look-alike or right-to-left label (a DIVISION SLASH in "evil.com/.example.com") could read as
+    // another site.  The relying party id is ASCII by validation, so no address on its site is lost.
     private static Uri? Usable(string? value)
     {
         if (value is null || value.Length > MaxLength || !Uri.TryCreate(value, UriKind.Absolute, out Uri? uri)
-            || uri.Scheme != Uri.UriSchemeHttps || uri.UserInfo.Length > 0)
+            || uri.Scheme != Uri.UriSchemeHttps || uri.UserInfo.Length > 0
+            || !string.Equals(uri.Host, uri.IdnHost, StringComparison.OrdinalIgnoreCase))
         {
             return null;
         }

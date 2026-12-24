@@ -462,7 +462,8 @@ public sealed class PasskeyText
     /// The name is cleaned here too (cleaning twice changes nothing), so a bidi control in it can never close the isolate early.
     /// </summary>
     /// <param name="template">The text with <c>{0}</c> where the name goes.</param>
-    /// <param name="name">The name; callers clean it already, and fall back to their own text when nothing is left.</param>
+    /// <param name="name">The name; callers clean it already, and fall back to their own text when nothing is left.  That
+    /// fallback is cleaned too, so a translation's own bidi marks (LRM, RLM) in it are dropped; inside the isolate they aren't needed.</param>
     /// <returns>The text with the isolated name.</returns>
     public static string WithIsolatedName(string template, string name)
     {
