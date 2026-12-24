@@ -239,7 +239,7 @@ Returned by `signout`, `DELETE passkeys/{id}`, `handover/complete` and `keyset/r
 
 | Route | Request | Response |
 |---|---|---|
-| `devices/link/request` | `deviceName`, `platform` (each trimmed and cut to 128 characters) | `linkId` (≤ 128), `linkSecret` (≤ 256), `userCode` (≤ 32), `expiresIn` (whole seconds, 1 to 3,600), `interval` (whole seconds, 1 to 60), all required; `verificationUri` optional |
+| `devices/link/request` | `deviceName`, `platform` (each trimmed and cut to 128 characters) | `linkId` (≤ 128), `linkSecret` (≤ 256), `userCode` (ASCII letters, digits and `-`, 1 to 32 characters; any other code is refused as `InvalidServerResponse`), `expiresIn` (whole seconds, 1 to 3,600), `interval` (whole seconds, 1 to 60), all required; `verificationUri` optional |
 | `devices/link/claim` | `linkId`, `linkSecret` | `options` (creation options) once approved. A refusal with `DeviceLinkPending` means "not yet" and isn't an error. |
 | `devices/link/finish` | `linkId`, `linkSecret`, `credential`, `name` (when not blank) | A [sign-in](#the-sign-in-object) |
 | `devices/link/preview` | `code` (trimmed) | `linkId` (≤ 128) and `requestedUtc`, required; `deviceName`, `platform` (≤ 128 each) and `warning` (≤ 1,024) optional |
@@ -296,7 +296,7 @@ A server that keys registrations by ceremony id should override the three ceremo
 
 ### Device linking on another server
 
-Device linking runs over `IDeviceLinkBackend`. With your own `IPasskeyBackend`, no link backend is composed for you, and every link call reports `DeviceLinkDisabled`. To link devices, bind your own `IDeviceLinkBackend` on the registry; it is used when bound, whatever the passkey backend is. Otherwise set `PasskeyExperience.OfferDeviceLinking` to false.
+Device linking runs over `IDeviceLinkBackend`. With your own `IPasskeyBackend`, no link backend is composed for you, and every link call reports `DeviceLinkDisabled`. To link devices, bind your own `IDeviceLinkBackend` on the registry; it is used when bound, whatever the passkey backend is. Otherwise set `PasskeyExperience.OfferDeviceLinking` to false. The link screen applies the same rules to your backend's ticket as the HTTP backend does: it shows `UserCode` only when it is ASCII letters, digits and `-`, at most 32 characters (`DeviceLinkCode.IsShowable`), and otherwise ends the request as `InvalidServerResponse`; it shows `VerificationUri` only when it is an https address on the relying party or a subdomain (`DeviceLinkAddress.OnRelyingPartyOrNull`).
 
 ## See also
 

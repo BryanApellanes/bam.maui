@@ -60,7 +60,10 @@ public sealed class LinkThisDeviceViewModel : PasskeyFlowViewModel
         set => Set(ref _platform, value ?? string.Empty);
     }
 
-    /// <summary>The code to type on the signed-in device, while waiting.</summary>
+    /// <summary>
+    /// The code to type on the signed-in device, while waiting.  Only a code <see cref="DeviceLinkCode.IsShowable"/> accepts
+    /// gets here; any other ends the request as <see cref="PasskeyErrorCategory.InvalidServerResponse"/>.
+    /// </summary>
     public string Code => _ticket?.UserCode ?? string.Empty;
 
     /// <summary>True while the code is shown: requested, not yet approved, and still waiting.</summary>
@@ -136,7 +139,7 @@ public sealed class LinkThisDeviceViewModel : PasskeyFlowViewModel
         DeviceLinkRequest request = new DeviceLinkRequest { DeviceName = DeviceName.Trim(), Platform = Platform.Trim() };
         _approved = null;
         _stopped = false;
-        return RunAsync(token => _links.RequestLinkAsync(request, token), ticket =>
+        return RunAsync(token => RequestShowableAsync(request, token), ticket =>
         {
             _ticket = ticket;
             if (_stopped)
@@ -149,6 +152,20 @@ public sealed class LinkThisDeviceViewModel : PasskeyFlowViewModel
             }
             return WaitAsync(ticket);
         }, typedInput: true, workingText: Text.LinkRequesting);
+    }
+
+    // A code the person can't read out or type ends the request like a bad answer, whatever the backend (bam.maui#81).
+    private async Task<PasskeyResult<DeviceLinkTicket>> RequestShowableAsync(DeviceLinkRequest request, CancellationToken token)
+    {
+        PasskeyResult<DeviceLinkTicket> result = await _links.RequestLinkAsync(request, token);
+        if (result.Succeeded && !DeviceLinkCode.IsShowable(result.Value?.UserCode))
+        {
+            // Logged so a custom backend's author can find it; never the code itself.
+            Logger?.Warning("Passkey {0} screen: the backend's code can't be shown or typed; the request ended as a bad answer.", Flow.ToString());
+            PasskeyErrorCategory category = PasskeyErrorCategory.InvalidServerResponse;
+            return PasskeyResult<DeviceLinkTicket>.Failure(new PasskeyError(category, Configuration.Messages.For(category)));
+        }
+        return result;
     }
 
     // Try again after a wait that failed waits on the same request; a request that ended offers only Back (start again).

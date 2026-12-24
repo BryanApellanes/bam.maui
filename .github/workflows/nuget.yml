@@ -38,7 +38,7 @@ env:
 jobs:
   pack:
     # Packs and checks, with no secrets and a read-only token. On a tag the checks are strict; a dry run reports a
-    # missing or mismatched bam.* dependency as a warning.
+    # missing or mismatched BamToolkit.* (or older bam.*) dependency as a warning.
     runs-on: windows-latest
     timeout-minutes: 60
     outputs:

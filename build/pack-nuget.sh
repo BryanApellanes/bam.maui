@@ -4,7 +4,8 @@
 # Run from the repository root (bam.maui) on a Windows host with the MAUI workload: only Windows builds all four
 # platform targets, and the pack refuses anything less (BAMMAUI002, bam.maui#15).
 # The checks: the version is X.Y.Z or X.Y.Z-preview.N; the package holds lib/net10.0 and a lib folder for android,
-# ios, maccatalyst and windows; the README is in it; it depends on bam.base; and every bam.* package it depends on is
+# ios, maccatalyst and windows; the README is in it; it depends on BamToolkit.Base; and every one of the owner's own
+# packages it depends on (BamToolkit.*, or an older bam.* ID) is
 # on nuget.org at the version it asks for, owned by the expected account (BAM_NUGET_OWNER, default bryanapellanes),
 # and built from the same commit this package compiled against, so an app restores the code that was tested.
 # --allow-missing-dependencies turns a missing or mismatched dependency into a warning, for a dry run before the
@@ -37,8 +38,8 @@ if ! dotnet pack bam.maui/bam.maui.csproj -c Release -nologo -p:Version="$versio
 fi
 
 # The nuget.org ID: the BamToolkit. prefix the owner chose (owner 2026-12-24); the namespace stays Bam.Maui.Passkeys.
-id=BamToolkit.Maui.Passkeys
-package="$out/$id.$version.nupkg"
+package_id=BamToolkit.Maui.Passkeys
+package="$out/$package_id.$version.nupkg"
 if [ ! -f "$package" ]; then
   echo "::error::no $package (the pack wrote: $(ls "$out" | tr '\n' ' '))" >&2
   exit 1
@@ -54,9 +55,9 @@ for platform in android ios maccatalyst windows; do
 done
 printf '%s\n' "$entries" | grep -qx 'README.md' || { echo "::error::the package has no README.md"; failed=1; }
 
-nuspec=$(extract "$package" "$id.nuspec" | tr -d '\r')
-if ! printf '%s\n' "$nuspec" | grep -q "<id>$id</id>"; then
-  echo "::error::couldn't read $id.nuspec from the package"
+nuspec=$(extract "$package" "$package_id.nuspec" | tr -d '\r')
+if ! printf '%s\n' "$nuspec" | grep -q "<id>$package_id</id>"; then
+  echo "::error::couldn't read $package_id.nuspec from the package"
   exit 1
 fi
 # Each of the owner's own dependencies (BamToolkit.*, or an older bam.* ID), once per id and version, as "id version".

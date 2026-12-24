@@ -534,6 +534,78 @@ public class DeviceLinkScreensShould : UnitTestMenuContainer
         .UnlessItFailed();
     }
 
+    [UnitTest]
+    public void ShowOnlyACodeThePersonCanType()
+    {
+        After.Setup(reg => reg.Set(new DeviceLinkFixture()))
+        .When<DeviceLinkFixture>("a custom link backend hands the screen each kind of code", (fixture, reg) =>
+        {
+            string[] codes =
+            {
+                "ABCD-EFGH",
+                "abcd-1234",
+                new string('A', DeviceLinkCode.MaxLength),
+                "ABCD" + (char)0x202E + "EFGH",
+                (char)0x0410 + "BCD-EFGH",
+                "ABCD EFGH",
+                "ABCD_EFGH",
+                "ABCD-" + (char)0x0661 + "234",
+                new string('A', DeviceLinkCode.MaxLength + 1),
+                ""
+            };
+            List<string> seen = new List<string>();
+            foreach (string code in codes)
+            {
+                seen.Add(CodeShown(fixture, code));
+            }
+            return new CodeOutcome(seen);
+        })
+        .TheTest
+        .ShouldPass<CodeOutcome>((because, outcome) =>
+        {
+            string refused = "refused|" + new PasskeyMessages().InvalidServerResponse + "|no claim";
+            because.ItsTrue("a plain code shows: " + outcome.Seen[0], outcome.Seen[0] == "shown|ABCD-EFGH");
+            because.ItsTrue("lowercase and digits show: " + outcome.Seen[1], outcome.Seen[1] == "shown|abcd-1234");
+            because.ItsTrue("a code at the limit shows: " + outcome.Seen[2], outcome.Seen[2] == "shown|" + new string('A', DeviceLinkCode.MaxLength));
+            for (int index = 3; index < outcome.Seen.Count; index++)
+            {
+                because.ItsTrue("code " + index + " is never shown, and the request ends as a bad answer: " + outcome.Seen[index], outcome.Seen[index] == refused);
+            }
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    // Requests a code with the given user code; reports the code shown while waiting, or the failure and whether any claim was made.
+    private static string CodeShown(DeviceLinkFixture fixture, string code)
+    {
+        fixture.Backend.Ticket = new DeviceLinkTicket
+        {
+            LinkId = "link-1",
+            LinkSecret = "secret-1",
+            UserCode = code,
+            ExpiresUtc = new DateTimeOffset(2026, 12, 21, 12, 10, 0, TimeSpan.Zero),
+            Interval = TimeSpan.FromSeconds(5)
+        };
+        fixture.Backend.Claims.Clear();
+        fixture.Backend.Claims.Enqueue(() => new DeviceLinkClaim { Approved = true, Options = new WebAuthnCreationOptions("{\"challenge\":\"new\"}") });
+        LinkThisDeviceViewModel screen = new LinkThisDeviceViewModel(new ScriptedPasskeyClient(), fixture.Client(), fixture.Configuration, new FakePasskeyNavigator());
+        screen.DeviceName = "Pixel 9";
+        string? shown = null;
+        bool claimed = false;
+        fixture.Backend.BeforeCall = call =>
+        {
+            if (call == "link.claim")
+            {
+                claimed = true;
+                shown = screen.ShowsCode ? screen.Code : "not shown";
+            }
+        };
+        Wait(screen.StartCommand.ExecuteAsync());
+        fixture.Backend.BeforeCall = null;
+        return claimed ? "shown|" + shown : "refused|" + screen.ErrorMessage + "|no claim";
+    }
+
     // Hosts whose compared spelling isn't what the screen would show.  IdnHost returns the first two unchanged (a label
     // over 63 characters once encoded, a label starting with a hyphen) and throws on the next two (a FULLWIDTH SOLIDUS, a
     // ZERO WIDTH JOINER).  The next normalizes to ASCII punctuation (U+037E becomes ';').  The last two are IPv6
@@ -621,6 +693,8 @@ public class DeviceLinkScreensShould : UnitTestMenuContainer
 
     private sealed record EntryOutcome(bool SignInOffers, bool ManageOffers, string Calls, bool SignInOffOffers, bool SignInOffRuns, bool ManageOffOffers, bool ManageOffRuns,
         string OlderCalls, PasskeyViewState OlderManageState, bool OlderManageTryAgain);
+
+    private sealed record CodeOutcome(List<string> Seen);
 
     private sealed record AddressOutcome(List<string> Shown, List<string> Direct);
 
