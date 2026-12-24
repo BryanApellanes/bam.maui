@@ -318,6 +318,39 @@ public class DeviceLinkClientShould : UnitTestMenuContainer
     }
 
     [UnitTest]
+    public void DropAnAddressWhoseHostIsNotAscii()
+    {
+        After.Setup(reg => reg.Set(new FakeAccountEndpoints()))
+        .When<FakeAccountEndpoints>("requests while the server names hosts that aren't ASCII, then an xn-- host on the site", (endpoints, reg) =>
+        {
+            endpoints.Respond(HttpStatusCode.OK, Opened("https://evil.com" + (char)0xFF0F + ".example.com/", 5));
+            endpoints.Respond(HttpStatusCode.OK, Opened("https://exam" + (char)0x200D + "ple.com/", 5));
+            endpoints.Respond(HttpStatusCode.OK, Opened("https://-" + (char)0x05D0 + (char)0x05D1 + (char)0x05D2 + ".example.com/", 5));
+            endpoints.Respond(HttpStatusCode.OK, Opened("https://example.com/account/manage", 5));
+            using HttpPasskeyBackend passkeys = HttpPasskeyBackend.Create(PasskeyClientFixture.ValidConfiguration(), null, endpoints);
+            HttpDeviceLinkBackend links = new HttpDeviceLinkBackend(passkeys);
+            DeviceLinkRequest request = new DeviceLinkRequest { DeviceName = "Pixel", Platform = "Android" };
+            List<string> seen = new List<string>();
+            for (int index = 0; index < 4; index++)
+            {
+                DeviceLinkTicket ticket = links.RequestAsync(request).GetAwaiter().GetResult();
+                seen.Add(ticket.UserCode + "|" + (ticket.VerificationUri ?? "dropped"));
+            }
+            return new AsciiOutcome(seen);
+        })
+        .TheTest
+        .ShouldPass<AsciiOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("a fullwidth solidus host still gives a ticket, without the address: " + outcome.Seen[0], outcome.Seen[0] == "ABCD-EFGH|dropped");
+            because.ItsTrue("so does a host with a zero width joiner: " + outcome.Seen[1], outcome.Seen[1] == "ABCD-EFGH|dropped");
+            because.ItsTrue("and one with a hyphen-led right-to-left label: " + outcome.Seen[2], outcome.Seen[2] == "ABCD-EFGH|dropped");
+            because.ItsTrue("the site's own ASCII address is still kept: " + outcome.Seen[3], outcome.Seen[3] == "ABCD-EFGH|https://example.com/account/manage");
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
     public void SayLinkingIsOffWhenNothingCanLink()
     {
         After.Setup(reg => reg.Set(new DeviceLinkFixture()))
@@ -461,6 +494,8 @@ public class DeviceLinkClientShould : UnitTestMenuContainer
     private sealed record PortOutcome(string? SamePort, string? DefaultPort);
 
     private sealed record AddressOutcome(string? Https, string? Http, PasskeyErrorCategory? OutOfBounds, bool AtCapKept, string? OverCap, string? SentLong, string? GrewLong, string Previews, string Others);
+
+    private sealed record AsciiOutcome(List<string> Seen);
 
     private sealed record WireOutcome(string UserCode, bool ExpiresFromNow, string? VerificationUri, bool Approved, string RequestUri, string RequestBody, string ApproveUri, string? ApproveCookie, string? WrongCode, PasskeyErrorCategory? OffCategory, string? OffCode);
 }

@@ -475,6 +475,10 @@ public class DeviceLinkScreensShould : UnitTestMenuContainer
                 "https://" + (char)0x05D0 + (char)0x05D1 + (char)0x05D2 + ".example.com/approve",
                 "https://example" + (char)0x3002 + "com/",
                 "https://" + (char)0x0430 + (char)0x0440 + (char)0x0440 + (char)0x04CF + (char)0x0435 + ".example.com/",
+                HostileHosts[0],
+                HostileHosts[1],
+                HostileHosts[2],
+                HostileHosts[3],
                 ""
             };
             List<string> shown = new List<string>();
@@ -483,7 +487,9 @@ public class DeviceLinkScreensShould : UnitTestMenuContainer
                 shown.Add(Shown(fixture, candidate));
             }
             shown.Add(Shown(fixture, null));
-            return new AddressOutcome(shown);
+            Uri site = new Uri("https://example.com/account/");
+            List<string> direct = HostileHosts.Select(host => Direct(() => DeviceLinkAddress.OnRelyingPartyOrNull(host, "example.com")) + "/" + Direct(() => DeviceLinkAddress.OnSiteOrNull(host, site))).ToList();
+            return new AddressOutcome(shown, direct);
         })
         .TheTest
         .ShouldPass<AddressOutcome>((because, outcome) =>
@@ -494,6 +500,10 @@ public class DeviceLinkScreensShould : UnitTestMenuContainer
             for (int index = 3; index < outcome.Shown.Count; index++)
             {
                 because.ItsTrue("address " + index + " is not shown, and the code still is: " + outcome.Shown[index], outcome.Shown[index] == "False|");
+            }
+            for (int index = 0; index < outcome.Direct.Count; index++)
+            {
+                because.ItsTrue("both checks drop hostile host " + index + " without throwing: " + outcome.Direct[index], outcome.Direct[index] == "dropped/dropped");
             }
         })
         .SoBeHappy()
@@ -522,6 +532,28 @@ public class DeviceLinkScreensShould : UnitTestMenuContainer
         })
         .SoBeHappy()
         .UnlessItFailed();
+    }
+
+    // Hosts IdnHost can't map: the first two come back from it unchanged (a label over 63 characters once encoded, a label
+    // starting with a hyphen), the last two make it throw (a FULLWIDTH SOLIDUS, a ZERO WIDTH JOINER).
+    private static readonly string[] HostileHosts =
+    {
+        "https://evil.com" + (char)0x30CE + "." + new string('a', 64) + ".example.com/",
+        "https://-" + (char)0x05D0 + (char)0x05D1 + (char)0x05D2 + ".example.com/",
+        "https://evil.com" + (char)0xFF0F + ".example.com/",
+        "https://exam" + (char)0x200D + "ple.com/"
+    };
+
+    private static string Direct(Func<string?> check)
+    {
+        try
+        {
+            return check() is null ? "dropped" : "kept";
+        }
+        catch (Exception exception)
+        {
+            return exception.GetType().Name;
+        }
     }
 
     // Requests a code with the address on the ticket and reads the address line while the code shows.
@@ -585,7 +617,7 @@ public class DeviceLinkScreensShould : UnitTestMenuContainer
     private sealed record EntryOutcome(bool SignInOffers, bool ManageOffers, string Calls, bool SignInOffOffers, bool SignInOffRuns, bool ManageOffOffers, bool ManageOffRuns,
         string OlderCalls, PasskeyViewState OlderManageState, bool OlderManageTryAgain);
 
-    private sealed record AddressOutcome(List<string> Shown);
+    private sealed record AddressOutcome(List<string> Shown, List<string> Direct);
 
     private sealed record IsolateOutcome(string Escaping, string Blank, string Plain, string Isolated);
 }

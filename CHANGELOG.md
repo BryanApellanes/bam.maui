@@ -5,7 +5,7 @@
 ### The approval address, whatever the backend (bam.maui#76)
 
 Changed
-- The link-this-device screen checks `DeviceLinkTicket.VerificationUri` itself, so a custom `IDeviceLinkBackend` can't put another site's address on screen. It shows the address only when it is https, on the relying party id or a subdomain of it, with an ASCII host (no look-alike or right-to-left labels), no user info, and at most 2,048 characters before and after normalizing. Otherwise the screen shows the code alone. The HTTP backend keeps its stricter rule: the account endpoint's own host and port.
+- The link-this-device screen checks `DeviceLinkTicket.VerificationUri` itself, so a custom `IDeviceLinkBackend` can't put another site's address on screen. It shows the address only when it is https, on the relying party id or a subdomain of it, with an all-ASCII host (no look-alike or right-to-left labels; an `xn--` host is ASCII and kept), no user info, and at most 2,048 characters before and after normalizing. Otherwise the screen shows the code alone. The HTTP backend keeps its stricter rule: the account endpoint's own host and port.
 - `PasskeyText.WithIsolatedName` cleans the name itself (cleaning twice changes nothing), so a bidi control in a name can't close the isolate early, whoever calls it.
 - `DisplayText` (internal) moved to `Passkeys/Configuration`, next to `PasskeyText`.
 

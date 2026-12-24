@@ -48,14 +48,15 @@ public static class DeviceLinkAddress
     }
 
     // User info ("https://other.example@account.example/") would make the line start with another site's name.  A host
-    // that isn't all ASCII is dropped too: the check compares the punycode host, but the address is shown with the
-    // Unicode one, so a look-alike or right-to-left label (a DIVISION SLASH in "evil.com/.example.com") could read as
-    // another site.  The relying party id is ASCII by validation, so no address on its site is lost.
+    // that isn't all ASCII is dropped too, before anything reads IdnHost: the address is shown with the Unicode host, so a
+    // look-alike or right-to-left label (a DIVISION SLASH in "evil.com/.example.com") could read as another site.
+    // IdnHost can't decide this: for a host it can't map to punycode it returns the Unicode host unchanged, or throws.
+    // The relying party id is ASCII by validation, so no address on its site is lost; an "xn--" host is ASCII and kept.
     private static Uri? Usable(string? value)
     {
         if (value is null || value.Length > MaxLength || !Uri.TryCreate(value, UriKind.Absolute, out Uri? uri)
             || uri.Scheme != Uri.UriSchemeHttps || uri.UserInfo.Length > 0
-            || !string.Equals(uri.Host, uri.IdnHost, StringComparison.OrdinalIgnoreCase))
+            || !System.Text.Ascii.IsValid(uri.Host))
         {
             return null;
         }
