@@ -71,11 +71,17 @@ public sealed class LinkThisDeviceViewModel : PasskeyFlowViewModel
         ? string.Empty
         : PasskeyText.WithName(Text.LinkCodeExpires, _ticket.ExpiresUtc.ToLocalTime().ToString("t", CultureInfo.CurrentCulture));
 
-    /// <summary>Where else to approve, when the server named its own https address; empty otherwise.</summary>
-    public string AddressText => _ticket?.VerificationUri is { } address ? PasskeyText.WithName(Text.LinkCodeAddress, address) : string.Empty;
+    /// <summary>
+    /// Where else to approve, when the backend named an https address on the relying party's own site; empty otherwise.
+    /// The check runs here whatever <see cref="IDeviceLinkBackend"/> is in use (bam.maui#76), so a custom backend can't
+    /// put another site's address on the screen.
+    /// </summary>
+    public string AddressText => Address is { } address ? PasskeyText.WithName(Text.LinkCodeAddress, address) : string.Empty;
 
     /// <summary>True when <see cref="AddressText"/> has something to show.</summary>
-    public bool HasAddress => ShowsCode && _ticket?.VerificationUri is not null;
+    public bool HasAddress => ShowsCode && Address is not null;
+
+    private string? Address => DeviceLinkAddress.OnRelyingPartyOrNull(_ticket?.VerificationUri, Configuration.RelyingPartyId);
 
     /// <summary>True once the signed-in device approved and this device can make its passkey.</summary>
     public bool IsApproved => _approved is not null;

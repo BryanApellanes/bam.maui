@@ -93,7 +93,11 @@ public sealed record PasskeyError
     /// <summary>Why the operation failed.</summary>
     public PasskeyErrorCategory Category { get; }
 
-    /// <summary>A message that is safe to show the user.</summary>
+    /// <summary>
+    /// A message that is safe to show the user.  The screens show it as is.  The library always takes it from
+    /// <see cref="PasskeyConfiguration.Messages"/> or <see cref="PasskeyConfiguration.Text"/>, never from a server or an
+    /// exception, so a custom <see cref="IPasskeyClient"/> that builds its own errors must keep this text display-safe too.
+    /// </summary>
     public string Message { get; }
 
     /// <summary>True when the user dismissed the prompt; apps return to the previous state without an error screen.</summary>
