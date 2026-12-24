@@ -180,7 +180,7 @@ Only a definite dismissal counts: Credential Manager's cancellation exceptions o
 | `ArgumentException` naming `PasskeyConfiguration.RelyingPartyId` | Blank, or not a bare lowercase host name (a scheme, port, path, uppercase letter, trailing dot or IP address) | Use the host name only, such as `example.com` |
 | `ArgumentException` naming `PasskeyBranding`, `PasskeyText`, `PasskeyMessages` or `PasskeyExperience` | A colour that isn't hex, a blank name or string, a negative radius, an undefined mode | See [Branding](branding.md) |
 | `ArgumentException` naming `PasskeyFeatures` | Every feature off, or username-less sign-in on with authentication off | Turn on at least one; turn off `EnableUsernameLessAuthentication` with `EnableAuthentication` |
-| `ArgumentException` naming `PasskeyHttpBackendOptions` | `AccountEndpoint` not https, with user info, a query or a fragment, or on another domain; `Timeout` or `MaxResponseBytes` not positive | Put the endpoint on the RP id or a subdomain, over https |
+| `ArgumentException` naming `PasskeyHttpBackendOptions` | `AccountEndpoint` not https, with user info, a query or a fragment, on another domain, or on a host that isn't a DNS name (an IP address, an IPv6 zone id, a look-alike label, a label starting with `-` or `_`); `Timeout` or `MaxResponseBytes` not positive | Put the endpoint on the RP id or a subdomain, over https |
 | `InvalidOperationException`: "No IPasskeyBackend is registered" | `IPasskeyClient` was resolved before a backend was bound | Call `AddHttpPasskeyBackend`, or bind your own `IPasskeyBackend`, first |
 | `InvalidOperationException`: "Call AddPasskeyClient before AddPasskeyUi" | `AddBamPasskeyUi` ran before `AddBamPasskeys` | Swap the two calls |
 

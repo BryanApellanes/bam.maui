@@ -54,7 +54,7 @@ public sealed class PasskeyHttpBackendOptions
         string? host = PasskeyHostNames.PlainOrPunycodeDnsHost(endpoint);
         if (host is null)
         {
-            throw new ArgumentException("PasskeyHttpBackendOptions.AccountEndpoint must be on a DNS host name (letters, digits, '-', '.' and '_', or an internationalized name that maps to them), not an IP address.", nameof(AccountEndpoint));
+            throw new ArgumentException("PasskeyHttpBackendOptions.AccountEndpoint must be on a DNS host name: dot-separated labels of at most 63 letters, digits, '-' and '_', each starting with a letter or digit (an internationalized name is checked in its punycode spelling), not an IP address.", nameof(AccountEndpoint));
         }
         bool sameSite = string.Equals(host, relyingPartyId, StringComparison.OrdinalIgnoreCase)
             || host.EndsWith("." + relyingPartyId, StringComparison.OrdinalIgnoreCase);
