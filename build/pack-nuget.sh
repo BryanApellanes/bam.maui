@@ -36,7 +36,7 @@ if ! dotnet pack bam.maui/bam.maui.csproj -c Release -nologo -p:Version="$versio
   exit 1
 fi
 
-# The nuget.org ID: the owner's reserved BamToolkit. prefix (owner 2026-12-24); the namespace stays Bam.Maui.Passkeys.
+# The nuget.org ID: the BamToolkit. prefix the owner chose (owner 2026-12-24); the namespace stays Bam.Maui.Passkeys.
 id=BamToolkit.Maui.Passkeys
 package="$out/$id.$version.nupkg"
 if [ ! -f "$package" ]; then

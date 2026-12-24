@@ -5,7 +5,7 @@
 ### Package id (nuget prefix decision)
 
 Changed
-- The nuget.org package is `BamToolkit.Maui.Passkeys`, not `bam.maui`: nuget.org can't reserve `Bam.*` for the owner, so packages use the reserved `BamToolkit.` prefix. Nothing was published as `bam.maui`. The namespace is still `Bam.Maui.Passkeys`, and the package now depends on `BamToolkit.Base`.
+- The nuget.org package is `BamToolkit.Maui.Passkeys`, not `bam.maui`: nuget.org can't reserve `Bam.*` for the owner, so packages use the `BamToolkit.` prefix. Nothing was published as `bam.maui`. The namespace is still `Bam.Maui.Passkeys`, and the package now depends on `BamToolkit.Base`.
 
 ### Names on screen (bam.maui#71)
 
