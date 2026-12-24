@@ -1,6 +1,6 @@
 # bam.maui
 
-bam.maui is a set of .NET MAUI building blocks for the Bam toolkit. Its main library, `Bam.Maui.Passkeys` (package `bam.maui`), is a white-label passkey client: sign-up, sign-in, passkey management and device linking on Android, iOS, Mac Catalyst and Windows, over each platform's own authenticator. The operating system runs the prompt, your server verifies every ceremony, and the library handles what's in between: the calls, the errors, and branded screens around the system prompts.
+bam.maui is a set of .NET MAUI building blocks for the Bam toolkit. Its main library, `Bam.Maui.Passkeys` (package `BamToolkit.Maui.Passkeys`), is a white-label passkey client: sign-up, sign-in, passkey management and device linking on Android, iOS, Mac Catalyst and Windows, over each platform's own authenticator. The operating system runs the prompt, your server verifies every ceremony, and the library handles what's in between: the calls, the errors, and branded screens around the system prompts.
 
 ## Guides
 

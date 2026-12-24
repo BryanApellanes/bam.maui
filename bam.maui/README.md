@@ -366,4 +366,4 @@ Suites: `pkcf` configuration, branding, capabilities and what the models print; 
 
 - `Microsoft.Maui.Controls` 10.0.20
 - `Xamarin.AndroidX.Credentials` 1.5.0.3, Android target only. It is Microsoft's binding of `androidx.credentials`; bamtk has nothing that does this. 1.5.0.3 is the newest version whose AndroidX dependencies agree with MAUI 10.0.20
-- `bam.base` (`ServiceRegistry`, `Bam.Logging.ILogger`), which brings `Newtonsoft.Json`; the error normalizer recognises its exceptions
+- `BamToolkit.Base` (project `bam.base`: `ServiceRegistry`, `Bam.Logging.ILogger`), which brings `Newtonsoft.Json`; the error normalizer recognises its exceptions

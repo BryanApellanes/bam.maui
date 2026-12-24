@@ -104,13 +104,13 @@ jobs:
           libs() { /c/Windows/System32/tar.exe -tf "$1" | sed -n 's#^lib/\([^/]*\)/.*#\1#p' | sort -u | tr '\n' ' '; }
           if pack bam.maui/bam.maui.csproj allowed -p:BamPlatformTargets=false -p:BamAllowPartialPack=true > "$RUNNER_TEMP/pack-allowed.txt" 2>&1 \
             && grep -q BAMMAUI003 "$RUNNER_TEMP/pack-allowed.txt" \
-            && [ "$(libs "$RUNNER_TEMP"/packages-allowed/bam.maui.*.nupkg)" = "net10.0 " ]; then
+            && [ "$(libs "$RUNNER_TEMP"/packages-allowed/BamToolkit.Maui.Passkeys.*.nupkg)" = "net10.0 " ]; then
             echo "allowed: packed net10.0 only, with BAMMAUI003"
           else
             cat "$RUNNER_TEMP/pack-allowed.txt"; echo "::error::the BamAllowPartialPack opt-in didn't pack net10.0 alone with BAMMAUI003"; failed=1
           fi
           # A plain pack, through the same script and checks the nuget workflow uses (bam.maui#33): every platform, the
-          # README, the bam.base dependency. bam.base isn't on nuget.org yet, so its absence is only a warning here.
+          # README, the BamToolkit.Base dependency. BamToolkit.Base isn't on nuget.org yet, so its absence is only a warning here.
           if bash build/pack-nuget.sh 0.0.0-preview.0 "$RUNNER_TEMP/packages-full" --allow-missing-dependencies > "$RUNNER_TEMP/pack-full.txt" 2>&1; then
             grep -E "^lib:|^dependency|::warning::dependency" "$RUNNER_TEMP/pack-full.txt" | sed 's/^/full: /'
           else
