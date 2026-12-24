@@ -535,6 +535,71 @@ public class DeviceLinkScreensShould : UnitTestMenuContainer
     }
 
     [UnitTest]
+    public void ShowNoOldCodeWhileTheNextOneLoads()
+    {
+        After.Setup(reg => reg.Set(new DeviceLinkFixture()))
+        .When<DeviceLinkFixture>("gets a code, cancels while waiting, then asks for another", (fixture, reg) =>
+        {
+            LinkThisDeviceViewModel screen = new LinkThisDeviceViewModel(new ScriptedPasskeyClient(), fixture.Client(), fixture.Configuration, new FakePasskeyNavigator());
+            screen.DeviceName = "Pixel 9";
+            int requests = 0;
+            string whileCancelling = "never waited";
+            string whileLoading = "never asked again";
+            fixture.Backend.BeforeCall = call =>
+            {
+                if (call == "link.claim" && requests == 1)
+                {
+                    whileCancelling = screen.Code + "|" + screen.ShowsCode;
+                    screen.CancelCommand.Execute(null);
+                }
+                else if (call == "link.request")
+                {
+                    requests++;
+                    if (requests == 2)
+                    {
+                        whileLoading = screen.Code + "|" + screen.ShowsCode;
+                    }
+                }
+            };
+            Wait(screen.StartCommand.ExecuteAsync());
+            string afterCancel = screen.State + "|" + screen.ShowsForm + "|" + screen.Code;
+            fixture.Backend.Ticket = new DeviceLinkTicket
+            {
+                LinkId = "link-2",
+                LinkSecret = "secret-2",
+                UserCode = "WXYZ-2345",
+                ExpiresUtc = new DateTimeOffset(2026, 12, 21, 12, 20, 0, TimeSpan.Zero),
+                Interval = TimeSpan.FromSeconds(5)
+            };
+            fixture.Backend.Claims.Enqueue(() => new DeviceLinkClaim { Approved = true, Options = new WebAuthnCreationOptions("{\"challenge\":\"new\"}") });
+            string whileWaitingAgain = "never waited";
+            fixture.Backend.BeforeCall = call =>
+            {
+                if (call == "link.request")
+                {
+                    whileLoading = screen.Code + "|" + screen.ShowsCode;
+                }
+                else if (call == "link.claim")
+                {
+                    whileWaitingAgain = screen.Code + "|" + screen.ShowsCode;
+                }
+            };
+            Wait(screen.StartCommand.ExecuteAsync());
+            return new StaleCodeOutcome(whileCancelling, afterCancel, whileLoading, whileWaitingAgain);
+        })
+        .TheTest
+        .ShouldPass<StaleCodeOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("the first code showed while waiting: " + outcome.WhileCancelling, outcome.WhileCancelling == "ABCD-EFGH|True");
+            because.ItsTrue("cancelling goes back to the form: " + outcome.AfterCancel, outcome.AfterCancel.Contains("|True|", StringComparison.Ordinal));
+            because.ItsTrue("no old code shows while the next request loads: " + outcome.WhileLoading, outcome.WhileLoading == "|False");
+            because.ItsTrue("the new code shows while waiting again: " + outcome.WhileWaitingAgain, outcome.WhileWaitingAgain == "WXYZ-2345|True");
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
     public void ShowOnlyACodeThePersonCanType()
     {
         After.Setup(reg => reg.Set(new DeviceLinkFixture()))
@@ -695,6 +760,8 @@ public class DeviceLinkScreensShould : UnitTestMenuContainer
         string OlderCalls, PasskeyViewState OlderManageState, bool OlderManageTryAgain);
 
     private sealed record CodeOutcome(List<string> Seen);
+
+    private sealed record StaleCodeOutcome(string WhileCancelling, string AfterCancel, string WhileLoading, string WhileWaitingAgain);
 
     private sealed record AddressOutcome(List<string> Shown, List<string> Direct);
 
