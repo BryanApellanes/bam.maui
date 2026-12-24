@@ -80,6 +80,49 @@ public sealed class PasskeyConfiguration
 
 internal static class PasskeyHostNames
 {
+    /// <summary>True when <paramref name="host"/> is a plain DNS name: ASCII letters, digits, '-', '.' and '_' only.</summary>
+    internal static bool IsPlainDnsName(string host)
+    {
+        return host.Length > 0 && host.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '.' or '_');
+    }
+
+    /// <summary>
+    /// The host of <paramref name="uri"/> when it is a plain DNS name as written (<see cref="Uri.Host"/>), or null.  An IP
+    /// address, an IPv6 zone id, a Unicode label and a character that normalizes to punctuation (U+037E becomes ';') all
+    /// give null.  Read before <see cref="Uri.IdnHost"/>, which carries a zone id and returns a host it can't map unchanged, or throws.
+    /// </summary>
+    internal static string? PlainDnsHost(Uri uri)
+    {
+        return uri.HostNameType == UriHostNameType.Dns && IsPlainDnsName(uri.Host) ? uri.Host : null;
+    }
+
+    /// <summary>
+    /// Like <see cref="PlainDnsHost"/>, but an internationalized DNS name is allowed in its punycode spelling: the host when
+    /// <see cref="Uri.IdnHost"/> maps it to a plain DNS name, or null when it can't (a look-alike it returns unchanged, or one
+    /// it throws on).  For a value the app's developer sets, where refusing a real internationalized domain would be wrong.
+    /// </summary>
+    internal static string? PlainOrPunycodeDnsHost(Uri uri)
+    {
+        if (uri.HostNameType != UriHostNameType.Dns)
+        {
+            return null;
+        }
+        if (IsPlainDnsName(uri.Host))
+        {
+            return uri.Host;
+        }
+        string mapped;
+        try
+        {
+            mapped = uri.IdnHost;
+        }
+        catch (UriFormatException)
+        {
+            return null;
+        }
+        return IsPlainDnsName(mapped) ? mapped : null;
+    }
+
     // A WebAuthn RP id is a domain, never an address: a name whose last label is all digits is an IPv4 address or a bare
     // number, and URL parsers read a last label of "0x" plus hex digits (or "0x" alone) as a number too.
     internal static bool LastLabelIsNumeric(string host)

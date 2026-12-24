@@ -49,7 +49,13 @@ public sealed class PasskeyHttpBackendOptions
         {
             throw new ArgumentException("PasskeyHttpBackendOptions.AccountEndpoint must not carry user info, a query or a fragment.", nameof(AccountEndpoint));
         }
-        string host = endpoint.IdnHost;
+        // Not IdnHost alone: it carries an IPv6 zone id ("[2001:db8::1%.example.com]") and returns a look-alike host it
+        // can't map unchanged, or throws (bam.maui#80).  A real internationalized domain is kept in its punycode spelling.
+        string? host = PasskeyHostNames.PlainOrPunycodeDnsHost(endpoint);
+        if (host is null)
+        {
+            throw new ArgumentException("PasskeyHttpBackendOptions.AccountEndpoint must be on a DNS host name (letters, digits, '-', '.' and '_', or an internationalized name that maps to them), not an IP address.", nameof(AccountEndpoint));
+        }
         bool sameSite = string.Equals(host, relyingPartyId, StringComparison.OrdinalIgnoreCase)
             || host.EndsWith("." + relyingPartyId, StringComparison.OrdinalIgnoreCase);
         if (!sameSite)

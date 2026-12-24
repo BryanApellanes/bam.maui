@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### An account endpoint on a plain DNS host (bam.maui#80)
+
+Fixed
+- `PasskeyHttpBackendOptions.AccountEndpoint` is refused at startup, with an `ArgumentException` naming it, when its host isn't a DNS name: an IPv6 address with a zone id that ends in the relying party's name (`https://[2001:db8::1%25.example.com]/account/`, which used to pass the relying-party check and then fail with a `UriFormatException`), a look-alike label that can't be mapped to punycode, or a character that normalizes to punctuation (U+037E). An internationalized subdomain is still accepted and checked in its punycode spelling. The host rule is shared with `DeviceLinkAddress` (bam.maui#76).
+
 ### The approval address, whatever the backend (bam.maui#76)
 
 Changed
