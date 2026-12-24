@@ -321,7 +321,7 @@ public class DeviceLinkClientShould : UnitTestMenuContainer
     public void DropAnAddressWhoseHostIsNotAscii()
     {
         After.Setup(reg => reg.Set(new FakeAccountEndpoints()))
-        .When<FakeAccountEndpoints>("requests while the server names hosts that aren't ASCII, then an xn-- host on the site", (endpoints, reg) =>
+        .When<FakeAccountEndpoints>("requests while the server names hosts that aren't ASCII, then the site's own address", (endpoints, reg) =>
         {
             endpoints.Respond(HttpStatusCode.OK, Opened("https://evil.com" + (char)0xFF0F + ".example.com/", 5));
             endpoints.Respond(HttpStatusCode.OK, Opened("https://exam" + (char)0x200D + "ple.com/", 5));

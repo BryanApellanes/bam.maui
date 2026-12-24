@@ -2,8 +2,8 @@ namespace Bam.Maui.Passkeys;
 
 /// <summary>
 /// Decides whether a device-link ticket's <see cref="DeviceLinkTicket.VerificationUri"/> may be shown as where the person
-/// approves the new device (bam.maui#51, #53, #76).  Only an https address on the app's own site is kept, with an
-/// ASCII host, no user info and short enough to lay out; anything else is dropped, and the screen then shows the code alone.
+/// approves the new device (bam.maui#51, #53, #76).  Only an https address on the app's own site is kept, with a
+/// plain DNS host, no user info and short enough to lay out; anything else is dropped, and the screen then shows the code alone.
 /// </summary>
 public static class DeviceLinkAddress
 {
@@ -20,7 +20,7 @@ public static class DeviceLinkAddress
     {
         ArgumentNullException.ThrowIfNull(site);
         Uri? uri = Usable(value);
-        if (uri is null || !string.Equals(uri.IdnHost, site.IdnHost, StringComparison.OrdinalIgnoreCase) || uri.Port != site.Port)
+        if (uri is null || !string.Equals(uri.Host, site.IdnHost, StringComparison.OrdinalIgnoreCase) || uri.Port != site.Port)
         {
             return null;
         }
@@ -41,26 +41,36 @@ public static class DeviceLinkAddress
         {
             return null;
         }
-        string host = uri.IdnHost;
+        string host = uri.Host;
         bool onSite = string.Equals(host, relyingPartyId, StringComparison.OrdinalIgnoreCase)
             || host.EndsWith("." + relyingPartyId, StringComparison.OrdinalIgnoreCase);
         return onSite ? Normalized(uri) : null;
     }
 
-    // User info ("https://other.example@account.example/") would make the line start with another site's name.  A host
-    // that isn't all ASCII is dropped too, before anything reads IdnHost: the address is shown with the Unicode host, so a
-    // look-alike or right-to-left label (a DIVISION SLASH in "evil.com/.example.com") could read as another site.
-    // IdnHost can't decide this: for a host it can't map to punycode it returns the Unicode host unchanged, or throws.
-    // The relying party id is ASCII by validation, so no address on its site is lost; an "xn--" host is ASCII and kept.
+    // User info ("https://other.example@account.example/") would make the line start with another site's name.  The host
+    // that is compared must be the host that is shown, so only a plain DNS name is kept: letters, digits, '-', '.' and
+    // '_', checked on Host before anything reads IdnHost.
+    // - A look-alike or right-to-left label (a DIVISION SLASH in "evil.com/.example.com") is shown in Unicode, and
+    //   IdnHost can't vet it: a host it can't map comes back unchanged, or it throws.
+    // - Some characters normalize to ASCII punctuation (U+037E GREEK QUESTION MARK becomes ';').
+    // - An IPv6 address carries its zone id ("[2001:db8::1%.example.com]") in IdnHost, which can hold any text.
+    // The relying party id is plain ASCII by validation.  An "xn--" spelling of a site is kept; the same name spelled in
+    // Unicode is dropped, and the screen shows the code alone.
     private static Uri? Usable(string? value)
     {
         if (value is null || value.Length > MaxLength || !Uri.TryCreate(value, UriKind.Absolute, out Uri? uri)
-            || uri.Scheme != Uri.UriSchemeHttps || uri.UserInfo.Length > 0
-            || !System.Text.Ascii.IsValid(uri.Host))
+            || uri.Scheme != Uri.UriSchemeHttps || uri.UserInfo.Length > 0 || !IsPlainDnsHost(uri))
         {
             return null;
         }
         return uri;
+    }
+
+    private static bool IsPlainDnsHost(Uri uri)
+    {
+        string host = uri.Host;
+        return uri.HostNameType == UriHostNameType.Dns && host.Length > 0
+            && host.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '.' or '_');
     }
 
     // Normalizing can grow the address (escaped spaces), so the limit is checked again on what is shown.

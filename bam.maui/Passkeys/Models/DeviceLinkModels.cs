@@ -28,7 +28,7 @@ public sealed record DeviceLinkTicket
 
     /// <summary>
     /// Where the person approves, when the backend said.  The link screen shows it only when it is an https address on
-    /// the relying party id or a subdomain of it, with an ASCII host, no user info and at most <see cref="DeviceLinkAddress.MaxLength"/>
+    /// the relying party id or a subdomain of it, with a plain DNS host (letters, digits, '-', '.', '_'), no user info and at most <see cref="DeviceLinkAddress.MaxLength"/>
     /// characters (<see cref="DeviceLinkAddress.OnRelyingPartyOrNull"/>); otherwise the screen shows the code alone.
     /// </summary>
     public string? VerificationUri { get; init; }

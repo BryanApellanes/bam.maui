@@ -475,16 +475,16 @@ public class DeviceLinkScreensShould : UnitTestMenuContainer
                 "https://" + (char)0x05D0 + (char)0x05D1 + (char)0x05D2 + ".example.com/approve",
                 "https://example" + (char)0x3002 + "com/",
                 "https://" + (char)0x0430 + (char)0x0440 + (char)0x0440 + (char)0x04CF + (char)0x0435 + ".example.com/",
-                HostileHosts[0],
-                HostileHosts[1],
-                HostileHosts[2],
-                HostileHosts[3],
                 ""
             };
             List<string> shown = new List<string>();
             foreach (string candidate in candidates)
             {
                 shown.Add(Shown(fixture, candidate));
+            }
+            foreach (string host in HostileHosts)
+            {
+                shown.Add(Shown(fixture, host));
             }
             shown.Add(Shown(fixture, null));
             Uri site = new Uri("https://example.com/account/");
@@ -534,14 +534,19 @@ public class DeviceLinkScreensShould : UnitTestMenuContainer
         .UnlessItFailed();
     }
 
-    // Hosts IdnHost can't map: the first two come back from it unchanged (a label over 63 characters once encoded, a label
-    // starting with a hyphen), the last two make it throw (a FULLWIDTH SOLIDUS, a ZERO WIDTH JOINER).
+    // Hosts whose compared spelling isn't what the screen would show.  IdnHost returns the first two unchanged (a label
+    // over 63 characters once encoded, a label starting with a hyphen) and throws on the next two (a FULLWIDTH SOLIDUS, a
+    // ZERO WIDTH JOINER).  The next normalizes to ASCII punctuation (U+037E becomes ';').  The last two are IPv6
+    // addresses whose zone id ends with the relying party's name, which IdnHost carries.
     private static readonly string[] HostileHosts =
     {
         "https://evil.com" + (char)0x30CE + "." + new string('a', 64) + ".example.com/",
         "https://-" + (char)0x05D0 + (char)0x05D1 + (char)0x05D2 + ".example.com/",
         "https://evil.com" + (char)0xFF0F + ".example.com/",
-        "https://exam" + (char)0x200D + "ple.com/"
+        "https://exam" + (char)0x200D + "ple.com/",
+        "https://evil.com" + (char)0x037E + ".example.com/",
+        "https://[2001:db8::bad%.example.com]/approve",
+        "https://[2001:db8::bad%25.example.com]/approve"
     };
 
     private static string Direct(Func<string?> check)
