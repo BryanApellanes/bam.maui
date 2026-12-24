@@ -549,6 +549,7 @@ public class DeviceLinkScreensShould : UnitTestMenuContainer
                 (char)0x0410 + "BCD-EFGH",
                 "ABCD EFGH",
                 "ABCD_EFGH",
+                "ABCD-" + (char)0x0661 + "234",
                 new string('A', DeviceLinkCode.MaxLength + 1),
                 ""
             };

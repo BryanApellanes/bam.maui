@@ -160,6 +160,8 @@ public sealed class LinkThisDeviceViewModel : PasskeyFlowViewModel
         PasskeyResult<DeviceLinkTicket> result = await _links.RequestLinkAsync(request, token);
         if (result.Succeeded && !DeviceLinkCode.IsShowable(result.Value?.UserCode))
         {
+            // Logged so a custom backend's author can find it; never the code itself.
+            Logger?.Warning("Passkey {0} screen: the backend's code can't be shown or typed; the request ended as a bad answer.", Flow.ToString());
             PasskeyErrorCategory category = PasskeyErrorCategory.InvalidServerResponse;
             return PasskeyResult<DeviceLinkTicket>.Failure(new PasskeyError(category, Configuration.Messages.For(category)));
         }
