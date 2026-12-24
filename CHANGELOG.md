@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### A device-link code the person can type (bam.maui#81)
+
+Changed
+- The link-this-device screen shows `DeviceLinkTicket.UserCode` only when it is ASCII letters, digits and `-`, at most 32 characters, whatever the `IDeviceLinkBackend`. Any other code (a bidi control, a look-alike letter, a space, an underscore, too long, empty) ends the request as `InvalidServerResponse`, so no code that can't be read out or typed is ever shown. `HttpDeviceLinkBackend` refuses such a code the same way.
+
+Added
+- `DeviceLinkCode.IsShowable` and `DeviceLinkCode.MaxLength` (32), the shared rule.
+
 ### An account endpoint on a plain DNS host (bam.maui#80)
 
 Fixed
