@@ -36,7 +36,9 @@ if ! dotnet pack bam.maui/bam.maui.csproj -c Release -nologo -p:Version="$versio
   exit 1
 fi
 
-package="$out/bam.maui.$version.nupkg"
+# The nuget.org ID: the owner's reserved BamToolkit. prefix (owner 2026-12-24); the namespace stays Bam.Maui.Passkeys.
+id=BamToolkit.Maui.Passkeys
+package="$out/$id.$version.nupkg"
 if [ ! -f "$package" ]; then
   echo "::error::no $package (the pack wrote: $(ls "$out" | tr '\n' ' '))" >&2
   exit 1
@@ -52,15 +54,25 @@ for platform in android ios maccatalyst windows; do
 done
 printf '%s\n' "$entries" | grep -qx 'README.md' || { echo "::error::the package has no README.md"; failed=1; }
 
-nuspec=$(extract "$package" bam.maui.nuspec | tr -d '\r')
-if ! printf '%s\n' "$nuspec" | grep -q '<id>bam.maui</id>'; then
-  echo "::error::couldn't read bam.maui.nuspec from the package"
+nuspec=$(extract "$package" "$id.nuspec" | tr -d '\r')
+if ! printf '%s\n' "$nuspec" | grep -q "<id>$id</id>"; then
+  echo "::error::couldn't read $id.nuspec from the package"
   exit 1
 fi
-# Each bam.* dependency, once per id and version, as "id version".
-deps=$(printf '%s\n' "$nuspec" | grep -oi '<dependency id="bam\.[^"]*" version="[^"]*"' \
+# Each of the owner's own dependencies (BamToolkit.*, or an older bam.* ID), once per id and version, as "id version".
+deps=$(printf '%s\n' "$nuspec" | grep -oiE '<dependency id="(BamToolkit|bam)\.[^"]*" version="[^"]*"' \
   | sed 's/<dependency id="\([^"]*\)" version="\([^"]*\)"/\1 \2/' | sort -u)
-printf '%s\n' "$deps" | grep -q '^bam\.base ' || { echo "::error::the package doesn't depend on bam.base (its bam.* dependencies: ${deps:-none})"; failed=1; }
+printf '%s\n' "$deps" | grep -q '^BamToolkit\.Base ' || { echo "::error::the package doesn't depend on BamToolkit.Base (its own dependencies: ${deps:-none})"; failed=1; }
+
+# Where a dependency's source is checked out, by its nuget.org ID. An ID not listed has no checkout, so its
+# built-from commit can't be matched and the check below fails closed.
+source_of() {
+  case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in
+    bamtoolkit.base|bamtoolkit.base.*) echo bam.base;;
+    bam.*) echo "$1";;
+    *) echo "";;
+  esac
+}
 
 owner="${BAM_NUGET_OWNER:-bryanapellanes}"
 # The framework sources this package compiled against: bamtk's siblings, or this repo's nested submodules.
@@ -102,9 +114,10 @@ while read -r id range; do
   # The published package records the commit it was built from; it must be the one this package compiled against.
   published=$(curl -fsS "https://api.nuget.org/v3-flatcontainer/$lower/$wanted/$lower.nuspec" 2>/dev/null \
     | grep -o '<repository [^>]*commit="[0-9a-f]*"' | sed 's/.*commit="\([0-9a-f]*\)"/\1/')
-  built=$(git -C "$framework/$id" rev-parse HEAD 2>/dev/null || true)
+  src=$(source_of "$id")
+  built=$([ -n "$src" ] && git -C "$framework/$src" rev-parse HEAD 2>/dev/null || true)
   if [ -z "$published" ] || [ "$published" != "$built" ]; then
-    problem "dependency $id $wanted on nuget.org was built from ${published:-an unrecorded commit}, but this package compiled against $id ${built:-(no checkout at $framework/$id)}: publish $id from that commit under a new version"
+    problem "dependency $id $wanted on nuget.org was built from ${published:-an unrecorded commit}, but this package compiled against $id ${built:-(no checkout at $framework/${src:-?})}: publish $id from that commit under a new version"
     continue
   fi
   echo "dependency $id $wanted: on nuget.org, owned by $owner, built from $built"
