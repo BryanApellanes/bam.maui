@@ -451,6 +451,103 @@ public class DeviceLinkScreensShould : UnitTestMenuContainer
         .UnlessItFailed();
     }
 
+    [UnitTest]
+    public void ShowOnlyAnApprovalAddressOnTheAppsOwnSite()
+    {
+        After.Setup(reg => reg.Set(new DeviceLinkFixture()))
+        .When<DeviceLinkFixture>("a custom link backend hands the screen each kind of address", (fixture, reg) =>
+        {
+            string[] candidates =
+            {
+                "https://example.com/account/manage",
+                "https://login.example.com/approve",
+                "https://example.com:8443/account/manage",
+                "http://example.com/account/manage",
+                "https://evil.example/account/manage",
+                "https://notexample.com/account/manage",
+                "https://example.com.evil.example/account/manage",
+                "https://other.example@example.com/account/manage",
+                "https://example.com/" + new string('a', DeviceLinkAddress.MaxLength),
+                "https://example.com/account/manage?c=" + new string(' ', 10) + new string('a', DeviceLinkAddress.MaxLength - 60),
+                "not an address",
+                "javascript:alert(1)",
+                ""
+            };
+            List<string> shown = new List<string>();
+            foreach (string candidate in candidates)
+            {
+                shown.Add(Shown(fixture, candidate));
+            }
+            shown.Add(Shown(fixture, null));
+            return new AddressOutcome(shown);
+        })
+        .TheTest
+        .ShouldPass<AddressOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("the relying party's own address shows: " + outcome.Shown[0], outcome.Shown[0] == "True|Or go to https://example.com/account/manage");
+            because.ItsTrue("so does one on a subdomain, where the account endpoint may be: " + outcome.Shown[1], outcome.Shown[1] == "True|Or go to https://login.example.com/approve");
+            because.ItsTrue("and one on the relying party's host on another port: " + outcome.Shown[2], outcome.Shown[2] == "True|Or go to https://example.com:8443/account/manage");
+            for (int index = 3; index < outcome.Shown.Count; index++)
+            {
+                because.ItsTrue("address " + index + " is not shown, and the code still is: " + outcome.Shown[index], outcome.Shown[index] == "False|");
+            }
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void KeepANameInsideItsIsolate()
+    {
+        After.Setup(reg => reg.Set(new List<string>()))
+        .When<List<string>>("puts uncleaned names into a template", (unused, reg) =>
+        {
+            string open = ((char)0x2068).ToString();
+            string close = ((char)0x2069).ToString();
+            string escaping = PasskeyText.WithIsolatedName("Approve {0}?", "Pixel" + close + " 9" + (char)0x202E);
+            string blank = PasskeyText.WithIsolatedName("Approve {0}?", ((char)0x200B).ToString());
+            string plain = PasskeyText.WithIsolatedName("Approve {0}?", "Pixel 9");
+            return new IsolateOutcome(escaping, blank, plain, open + "Pixel 9" + close);
+        })
+        .TheTest
+        .ShouldPass<IsolateOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("a bidi control in the name can't close the isolate early", outcome.Escaping == "Approve " + outcome.Isolated + "?");
+            because.ItsTrue("a name with nothing visible leaves an empty isolate", outcome.Blank == "Approve " + outcome.Isolated.Replace("Pixel 9", "", StringComparison.Ordinal) + "?");
+            because.ItsTrue("a clean name is unchanged", outcome.Plain == "Approve " + outcome.Isolated + "?");
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    // Requests a code with the address on the ticket and reads the address line while the code shows.
+    private static string Shown(DeviceLinkFixture fixture, string? address)
+    {
+        fixture.Backend.Ticket = new DeviceLinkTicket
+        {
+            LinkId = "link-1",
+            LinkSecret = "secret-1",
+            UserCode = "ABCD-EFGH",
+            VerificationUri = address,
+            ExpiresUtc = new DateTimeOffset(2026, 12, 21, 12, 10, 0, TimeSpan.Zero),
+            Interval = TimeSpan.FromSeconds(5)
+        };
+        fixture.Backend.Claims.Enqueue(() => new DeviceLinkClaim { Approved = true, Options = new WebAuthnCreationOptions("{\"challenge\":\"new\"}") });
+        LinkThisDeviceViewModel screen = new LinkThisDeviceViewModel(new ScriptedPasskeyClient(), fixture.Client(), fixture.Configuration, new FakePasskeyNavigator());
+        screen.DeviceName = "Pixel 9";
+        string seen = "not waited";
+        fixture.Backend.BeforeCall = call =>
+        {
+            if (call == "link.claim")
+            {
+                seen = (screen.ShowsCode && screen.Code == "ABCD-EFGH" ? "" : "no code;") + screen.HasAddress + "|" + screen.AddressText;
+            }
+        };
+        Wait(screen.StartCommand.ExecuteAsync());
+        fixture.Backend.BeforeCall = null;
+        return seen;
+    }
+
     private static void Wait(Task task)
     {
         task.GetAwaiter().GetResult();
@@ -483,4 +580,8 @@ public class DeviceLinkScreensShould : UnitTestMenuContainer
 
     private sealed record EntryOutcome(bool SignInOffers, bool ManageOffers, string Calls, bool SignInOffOffers, bool SignInOffRuns, bool ManageOffOffers, bool ManageOffRuns,
         string OlderCalls, PasskeyViewState OlderManageState, bool OlderManageTryAgain);
+
+    private sealed record AddressOutcome(List<string> Shown);
+
+    private sealed record IsolateOutcome(string Escaping, string Blank, string Plain, string Isolated);
 }

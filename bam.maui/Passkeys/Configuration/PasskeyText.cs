@@ -459,13 +459,14 @@ public sealed class PasskeyText
     /// Puts a name that came from a server or another device (a device's name, a passkey's name) into
     /// <paramref name="template"/> in place of <c>{0}</c>, wrapped in FIRST STRONG ISOLATE and POP DIRECTIONAL ISOLATE
     /// (U+2068, U+2069), so a right-to-left name can't reorder the template's own words and punctuation (bam.maui#71).
+    /// The name is cleaned here too (cleaning twice changes nothing), so a bidi control in it can never close the isolate early.
     /// </summary>
     /// <param name="template">The text with <c>{0}</c> where the name goes.</param>
-    /// <param name="name">The name, already cleaned for display.</param>
+    /// <param name="name">The name; callers clean it already, and fall back to their own text when nothing is left.</param>
     /// <returns>The text with the isolated name.</returns>
     public static string WithIsolatedName(string template, string name)
     {
-        return WithName(template, "\u2068" + name + "\u2069");
+        return WithName(template, "\u2068" + (DisplayText.Clean(name) ?? string.Empty) + "\u2069");
     }
 
     /// <summary>Checks every member has text.</summary>
