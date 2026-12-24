@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### No old code while the next one loads (bam.maui#84)
+
+Fixed
+- On the link-this-device screen, cancelling a wait and asking for a new code showed the cancelled request's code until the new one arrived, because the old ticket was kept. Starting a request now drops the previous ticket, so nothing shows until the new code is in.
+
 ### A device-link code the person can type (bam.maui#81)
 
 Changed

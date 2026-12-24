@@ -139,6 +139,9 @@ public sealed class LinkThisDeviceViewModel : PasskeyFlowViewModel
         DeviceLinkRequest request = new DeviceLinkRequest { DeviceName = DeviceName.Trim(), Platform = Platform.Trim() };
         _approved = null;
         _stopped = false;
+        // A request cancelled while waiting leaves its ticket; drop it so its dead code doesn't show while this one loads (bam.maui#84).
+        _ticket = null;
+        RaiseLink();
         return RunAsync(token => RequestShowableAsync(request, token), ticket =>
         {
             _ticket = ticket;
