@@ -18,7 +18,7 @@ public sealed class HttpDeviceLinkBackend : IDeviceLinkBackend
 {
     internal const int MaxLinkIdLength = 128;
     internal const int MaxLinkSecretLength = 256;
-    internal const int MaxUserCodeLength = 32;
+    internal const int MaxUserCodeLength = DeviceLinkCode.MaxLength;
     internal const int MaxDeviceTextLength = 128;
     internal const int MaxWarningLength = 1024;
     internal const int MaxAddressLength = DeviceLinkAddress.MaxLength;
@@ -52,11 +52,17 @@ public sealed class HttpDeviceLinkBackend : IDeviceLinkBackend
             writer.WriteString("platform", Clip(request.Platform));
         });
         JsonElement root = await SendAsync(Routes.Request, body, cancellationToken).ConfigureAwait(false);
+        string userCode = HttpPasskeyBackend.RequiredString(root, "userCode", Routes.Request, MaxUserCodeLength);
+        if (!DeviceLinkCode.IsShowable(userCode))
+        {
+            // A code the person can't read out or type is no code (bam.maui#81).
+            throw HttpPasskeyBackend.Invalid(Routes.Request, "has no usable userCode");
+        }
         return new DeviceLinkTicket
         {
             LinkId = HttpPasskeyBackend.RequiredString(root, "linkId", Routes.Request, MaxLinkIdLength),
             LinkSecret = HttpPasskeyBackend.RequiredString(root, "linkSecret", Routes.Request, MaxLinkSecretLength),
-            UserCode = HttpPasskeyBackend.RequiredString(root, "userCode", Routes.Request, MaxUserCodeLength),
+            UserCode = userCode,
             VerificationUri = SameSiteHttpsOrNull(HttpPasskeyBackend.OptionalString(root, "verificationUri", Routes.Request)),
             ExpiresUtc = _time.GetUtcNow().AddSeconds(RequiredSeconds(root, "expiresIn", Routes.Request, MaxExpiresInSeconds)),
             Interval = TimeSpan.FromSeconds(RequiredSeconds(root, "interval", Routes.Request, MaxIntervalSeconds))

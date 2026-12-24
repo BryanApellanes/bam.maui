@@ -351,6 +351,41 @@ public class DeviceLinkClientShould : UnitTestMenuContainer
     }
 
     [UnitTest]
+    public void RefuseACodeThePersonCannotType()
+    {
+        After.Setup(reg => reg.Set(new FakeAccountEndpoints()))
+        .When<FakeAccountEndpoints>("requests while the server sends codes with a bidi control, a look-alike letter, a space, then a plain one", (endpoints, reg) =>
+        {
+            string[] codes = { "ABCD" + (char)0x202E + "EFGH", (char)0x0410 + "BCD-EFGH", "ABCD EFGH", "ABCD-EFGH" };
+            foreach (string code in codes)
+            {
+                endpoints.Respond(HttpStatusCode.OK, "{\"linkId\":\"l1\",\"linkSecret\":\"s1\",\"userCode\":\"" + code + "\",\"expiresIn\":600,\"interval\":5}");
+            }
+            using HttpPasskeyBackend passkeys = HttpPasskeyBackend.Create(PasskeyClientFixture.ValidConfiguration(), null, endpoints);
+            HttpDeviceLinkBackend links = new HttpDeviceLinkBackend(passkeys);
+            DeviceLinkRequest request = new DeviceLinkRequest { DeviceName = "Pixel", Platform = "Android" };
+            List<string> seen = new List<string>();
+            foreach (string code in codes)
+            {
+                PasskeyException? refused = Thrown(() => links.RequestAsync(request).GetAwaiter().GetResult());
+                seen.Add(refused is null ? "kept" : refused.Category.ToString());
+            }
+            return new TypeableOutcome(seen);
+        })
+        .TheTest
+        .ShouldPass<TypeableOutcome>((because, outcome) =>
+        {
+            for (int index = 0; index < 3; index++)
+            {
+                because.ItsTrue("code " + index + " is a bad answer: " + outcome.Seen[index], outcome.Seen[index] == nameof(PasskeyErrorCategory.InvalidServerResponse));
+            }
+            because.ItsTrue("a plain code is kept: " + outcome.Seen[3], outcome.Seen[3] == "kept");
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
     public void SayLinkingIsOffWhenNothingCanLink()
     {
         After.Setup(reg => reg.Set(new DeviceLinkFixture()))
@@ -496,6 +531,8 @@ public class DeviceLinkClientShould : UnitTestMenuContainer
     private sealed record AddressOutcome(string? Https, string? Http, PasskeyErrorCategory? OutOfBounds, bool AtCapKept, string? OverCap, string? SentLong, string? GrewLong, string Previews, string Others);
 
     private sealed record AsciiOutcome(List<string> Seen);
+
+    private sealed record TypeableOutcome(List<string> Seen);
 
     private sealed record WireOutcome(string UserCode, bool ExpiresFromNow, string? VerificationUri, bool Approved, string RequestUri, string RequestBody, string ApproveUri, string? ApproveCookie, string? WrongCode, PasskeyErrorCategory? OffCategory, string? OffCode);
 }

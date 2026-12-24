@@ -23,7 +23,10 @@ public sealed record DeviceLinkTicket
     /// <summary>The secret only this device has; the server keeps its hash.</summary>
     public required string LinkSecret { get; init; }
 
-    /// <summary>The code to show, such as <c>ABCD-EFGH</c>.</summary>
+    /// <summary>
+    /// The code to show, such as <c>ABCD-EFGH</c>: ASCII letters, digits and '-', at most <see cref="DeviceLinkCode.MaxLength"/>
+    /// characters (<see cref="DeviceLinkCode.IsShowable"/>).  The link screen refuses any other code.
+    /// </summary>
     public required string UserCode { get; init; }
 
     /// <summary>
