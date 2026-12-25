@@ -15,10 +15,20 @@ pin="${SMOKE_PIN:-1234}"
 wait_seconds="${SMOKE_WAIT:-120}"
 [ -f "$apk" ] || { echo "::error::no APK at $apk"; exit 2; }
 
-# An auth-bound key needs a secure lock screen; set it before anything else, then dismiss the keyguard.
+# keyguard_showing: the lock screen is up.
+keyguard_showing() { local state; state=$("$adb" shell dumpsys window) || return 1; grep -qE "(mShowingLockscreen|isKeyguardShowing|KeyguardShowing|mDreamingLockscreen)=true" <<<"$state"; }
+
+# Keep the screen on, so the device doesn't lock under the app. An auth-bound key needs a secure lock screen, so set a
+# PIN, then unlock: the screen may already have locked while the emulator booted, and with a PIN set MENU alone only
+# shows the PIN pad. An app started behind the lock screen is resumed but never draws.
+"$adb" shell svc power stayon true
 "$adb" shell locksettings set-pin "$pin" >/dev/null
 "$adb" shell input keyevent KEYCODE_WAKEUP
 "$adb" shell input keyevent KEYCODE_MENU
+if keyguard_showing; then
+    "$adb" shell input text "$pin"
+    "$adb" shell input keyevent KEYCODE_ENTER
+fi
 
 "$adb" install -r -g "$apk"
 "$adb" logcat -c
@@ -68,7 +78,8 @@ if [ "$started" != true ]; then
     else
         echo "::error::$package didn't reach the foreground within ${wait_seconds}s"
     fi
-    "$adb" logcat -d | tail -60
+    keyguard_showing && echo "the lock screen is showing" || echo "the lock screen isn't showing"
+    "$adb" logcat -d -s ActivityTaskManager:I | tail -30
     exit 1
 fi
 if [ -z "$("$adb" shell pidof "$package" | tr -d '[:space:]')" ]; then
