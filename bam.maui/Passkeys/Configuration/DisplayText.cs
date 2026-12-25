@@ -8,8 +8,8 @@ namespace Bam.Maui.Passkeys;
 /// signed-in display name, and a device link's device name, platform and warning (bam.maui#69).  Labels are plain
 /// text, so there is nothing to inject, but control characters can stretch a row and bidi or zero-width characters
 /// can make a name read differently from its characters, which matters most where a person checks a name before
-/// approving a device.  Identifiers (handles, ids, URLs) are never cleaned: they have to match exactly.  Combining
-/// marks and look-alike letters are not cleaned.
+/// approving a device.  Identifiers (handles, ids, URLs) are never cleaned: they have to match exactly.  Look-alike
+/// letters are not cleaned, and combining marks only lose what is past <see cref="MaxMarksPerCharacter"/> on one letter.
 /// </summary>
 internal static class DisplayText
 {
@@ -21,6 +21,14 @@ internal static class DisplayText
     private const int MaxFlagTags = 32;
 
     /// <summary>
+    /// The most non-spacing or enclosing marks (Unicode Mn, Me) kept on one character (bam.maui#74).  Windows draws each
+    /// mark past the few a font stacks as its own dotted circle, so a letter carrying 127 marks becomes a line of
+    /// circles that wraps a passkey row and runs off the edge of the approval question.  Writing needs far fewer:
+    /// Vietnamese uses 2, Hebrew with points and cantillation up to 5, and a Tibetan stack 3 or 4.
+    /// </summary>
+    internal const int MaxMarksPerCharacter = 8;
+
+    /// <summary>
     /// Cleans <paramref name="text"/> for display.
     /// <list type="bullet">
     /// <item>Control characters, whitespace and line or paragraph separators become one space; the result is trimmed.</item>
@@ -29,6 +37,8 @@ internal static class DisplayText
     /// (emoji sequences, Persian and Indic spelling), the tags of an emoji flag sequence (U+1F3F4, then 1 to 31 tag letters or digits, U+E0061-E007A or U+E0030-E0039, and the cancel tag U+E007F), and
     /// the prepended concatenation marks that render visibly (U+0600-0605, U+06DD, U+070F, U+0890-0891, U+08E2,
     /// U+110BD, U+110CD).</item>
+    /// <item>Non-spacing and enclosing marks past <see cref="MaxMarksPerCharacter"/> in a row on one character are
+    /// dropped.  A kept format character (a joiner) neither ends nor adds to the run.</item>
     /// <item>A result with nothing visible in it (only marks, or only blank-looking letters such as the Hangul fillers
     /// U+115F, U+1160, U+3164, U+FFA0, the blank braille pattern U+2800 or U+1D159) is absent.</item>
     /// </list>
@@ -51,6 +61,7 @@ internal static class DisplayText
         bool pendingSpace = false;
         bool visible = false;
         Rune? last = null;
+        int marks = 0;
         for (int index = 0; index < runes.Count; index++)
         {
             Rune rune = runes[index];
@@ -58,11 +69,24 @@ internal static class DisplayText
             {
                 pendingSpace = cleaned.Length > 0;
                 last = null;
+                marks = 0;
                 continue;
             }
-            if (Rune.GetUnicodeCategory(rune) == UnicodeCategory.Format && !KeepsFormat(runes, index, last))
+            UnicodeCategory category = Rune.GetUnicodeCategory(rune);
+            if (category == UnicodeCategory.Format && !KeepsFormat(runes, index, last))
             {
                 continue;
+            }
+            if (category is UnicodeCategory.NonSpacingMark or UnicodeCategory.EnclosingMark)
+            {
+                if (++marks > MaxMarksPerCharacter)
+                {
+                    continue;
+                }
+            }
+            else if (category != UnicodeCategory.Format)
+            {
+                marks = 0;
             }
             if (pendingSpace)
             {

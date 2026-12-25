@@ -1,3 +1,4 @@
+using System.Text;
 using Bam.DependencyInjection;
 using Bam.Maui.Passkeys;
 using Bam.Test;
@@ -54,6 +55,52 @@ public class DisplayTextShould : UnitTestMenuContainer
         })
         .SoBeHappy()
         .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void CapStackedMarksButKeepWriting()
+    {
+        After.Setup(reg => { })
+        .When<object>("cleans stacked marks and scripts whose marks must stay", (_, reg) =>
+        {
+            List<string> wrong = new List<string>();
+            string eight = Marks(8);
+            Expect(wrong, "127 marks on one letter keep 8", "Z" + Marks(127), "Z" + eight);
+            Expect(wrong, "8 marks are kept whole", "Z" + eight, "Z" + eight);
+            Expect(wrong, "9 marks keep 8", "Z" + Marks(9), "Z" + eight);
+            Expect(wrong, "the count starts again on the next letter", "Z" + Marks(20) + "a" + Marks(20), "Z" + eight + "a" + eight);
+            Expect(wrong, "and after a space", "Z" + Marks(20) + " " + Marks(20), "Z" + eight + " " + eight);
+            Expect(wrong, "enclosing marks count too", "Z" + new string('\u20DD', 12), "Z" + new string('\u20DD', 8));
+            Expect(wrong, "a joiner doesn't start a new count", "Z" + Marks(6) + "\u200D" + Marks(6) + "a", "Z" + Marks(6) + "\u200D" + Marks(2) + "a");
+            Expect(wrong, "marks with no letter are still nothing visible", Marks(20), null);
+            string vietnamese = "\u0110i\u1EC7n tho\u1EA1i c\u1EE7a H\u01B0\u01A1ng".Normalize(NormalizationForm.FormD);
+            Expect(wrong, "decomposed Vietnamese keeps its two marks a letter", vietnamese, vietnamese);
+            string hebrew = "\u05D1\u05BC\u05B0\u05E8\u05B5\u05D0\u05E9\u05C1\u05B4\u0596\u05D9\u05EA";
+            Expect(wrong, "Hebrew with points and cantillation is whole", hebrew, hebrew);
+            string tibetan = "\u0F56\u0F66\u0F92\u0FB2\u0F74\u0F56\u0F66";
+            Expect(wrong, "a Tibetan stack is whole", tibetan, tibetan);
+            string devanagari = "\u0930\u093E\u0939\u0941\u0932 \u0915\u093E \u092B\u093C\u094B\u0928";
+            Expect(wrong, "Devanagari is whole", devanagari, devanagari);
+            return string.Join("; ", wrong);
+        })
+        .TheTest
+        .ShouldPass<string>((because, wrong) =>
+        {
+            because.ItsTrue("every case cleans as expected: " + wrong, wrong.Length == 0);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    private static string Marks(int count)
+    {
+        char[] marks = { '\u0336', '\u0301', '\u0489' };
+        StringBuilder text = new StringBuilder(count);
+        for (int i = 0; i < count; i++)
+        {
+            text.Append(marks[i % marks.Length]);
+        }
+        return text.ToString();
     }
 
     private static void Expect(List<string> wrong, string name, string? input, string? expected)
