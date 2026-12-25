@@ -32,15 +32,16 @@ git submodule update --init submodules/bam.maui
 bash submodules/bam.maui/build/init-framework.sh
 ```
 
-`init-framework.sh` checks out only the framework submodules bam.maui needs. Then reference the project from your app:
+`init-framework.sh` checks out only the framework submodules bam.maui needs. Then reference the project from your app, and import the check that fails the build if a platform target would get the plain `net10.0` build (`BAMMAUI004`, bam.maui#91):
 
 ```xml
 <ItemGroup>
   <ProjectReference Include="..\bamtk\submodules\bam.maui\bam.maui\bam.maui.csproj" />
 </ItemGroup>
+<Import Project="..\bamtk\submodules\bam.maui\build\BamMauiPlatformReference.targets" />
 ```
 
-Building from your app's solution builds every platform target the host can build, so each platform gets its native authenticator: android, ios, maccatalyst and windows on a Windows host; no windows target on macOS; and only `net10.0` on Linux, where passkeys aren't supported. Don't pass `-p:BamPlatformTargets=false` to an app build: it gives the app the plain `net10.0` build, which reports passkeys as unsupported. See [Troubleshooting](troubleshooting.md#build-warnings-and-errors).
+Building from your app's solution builds every platform target the host can build, so each platform gets its native authenticator: android, ios, maccatalyst and windows on a Windows host; no windows target on macOS. On Linux only `net10.0` is built unless you pass `-p:BamMauiAndroidOnLinux=true` on the command line, which adds android (the Apple workloads don't restore on Linux). Without it an Android app build on Linux fails with `BAMMAUI004` rather than shipping without native code. Don't pass `-p:BamPlatformTargets=false` to an app build: it gives the app the plain `net10.0` build, which reports passkeys as unsupported. See [Troubleshooting](troubleshooting.md#build-warnings-and-errors).
 
 ## 2. Check the minimum versions
 

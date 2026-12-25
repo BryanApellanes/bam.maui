@@ -216,6 +216,24 @@ These come from [build/BamMauiPlatformTargets.props](https://github.com/BryanApe
 
 **Fix:** don't publish that package.
 
+### BAMMAUI004 (error, in an app that references bam.maui by project)
+
+`<app> (net10.0-android) would get the platform-free net10.0 build of bam.maui and bam.maui.devicekeys ...`
+
+**Cause:** the app imports `build/BamMauiPlatformReference.targets` (the sample does), and a library it references by project didn't build the app's platform. The app would then have no native passkey authenticator and `NativeDeviceKeyStore.ForThisDevice()` would return null. It happens on Linux, where only `net10.0` is built unless asked; with `-p:BamPlatformTargets=false` or `-p:BamMauiPlatformTargets=false` on an app build; and for a Windows app below `windows10.0.19041.0`.
+
+**Fix:** on Linux, pass `-p:BamMauiAndroidOnLinux=true` for an Android app (Apple targets need macOS or Windows). Drop those switches from app builds, and target `windows10.0.19041.0` or later.
+
+Windows is checked only in a MAUI app (`UseMaui`): a WPF or WinForms host may construct `WindowsPasskeyAuthenticator` from the `net10.0` build itself, so it isn't refused. An app that means to use the `net10.0` build sets the property `BamMauiAllowPlatformFreeBuild` to `true`; both checks honour it.
+
+### BAMMAUI005 (error, in an app that installs the package)
+
+`<app> (...) got the platform-free net10.0 build of BamToolkit.Maui.Passkeys ...`
+
+**Cause:** NuGet gave a platform app the package's `net10.0` asset, which has no native authenticator. With a published package that's a MAUI Windows app below `windows10.0.19041.0`, or an app built with an older platform workload than the package's; with a partial package (`BAMMAUI003`) it's any app on a missing platform. A `net10.0` app or library, such as a test project, is never refused, and neither is a Windows app that isn't MAUI (see BAMMAUI004).
+
+**Fix:** target `windows10.0.19041.0` or later, update the platform workload, or use a package packed with every platform. To use the `net10.0` build on purpose, set `BamMauiAllowPlatformFreeBuild` to `true`.
+
 ### NETSDK1147
 
 `To build this project, the following workloads must be installed: ...`

@@ -4,7 +4,8 @@
 # Run from the repository root (bam.maui) on a Windows host with the MAUI workload: only Windows builds all four
 # platform targets, and the pack refuses anything less (BAMMAUI002, bam.maui#15).
 # The checks: the version is X.Y.Z or X.Y.Z-preview.N; the package holds lib/net10.0 and a lib folder for android,
-# ios, maccatalyst and windows; the README is in it; it depends on BamToolkit.Base; and every one of the owner's own
+# ios, maccatalyst and windows, and a buildTransitive folder of the same name for each (bam.maui#91), with the
+# BAMMAUI005 check under net10.0 only; the README is in it; it depends on BamToolkit.Base; and every one of the owner's own
 # packages it depends on (BamToolkit.*, or an older bam.* ID) is
 # on nuget.org at the version it asks for, owned by the expected account (BAM_NUGET_OWNER, default bryanapellanes),
 # and built from the same commit this package compiled against, so an app restores the code that was tested.
@@ -54,6 +55,9 @@ for platform in android ios maccatalyst windows; do
   case " $libs" in *" net10.0-$platform"*) ;; *) echo "::error::no lib/net10.0-$platform in the package (it has: $libs)"; failed=1;; esac
 done
 printf '%s\n' "$entries" | grep -qx 'README.md' || { echo "::error::the package has no README.md"; failed=1; }
+# The BAMMAUI005 check's folders must mirror lib exactly (bam.maui#91).
+. "$(dirname "${BASH_SOURCE[0]}")/package-layout.sh"
+printf '%s\n' "$entries" | check_package_layout || failed=1
 
 nuspec=$(extract "$package" "$package_id.nuspec" | tr -d '\r')
 if ! printf '%s\n' "$nuspec" | grep -q "<id>$package_id</id>"; then
