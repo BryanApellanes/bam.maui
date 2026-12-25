@@ -8,7 +8,7 @@ check() { if [ "$2" -eq 0 ]; then pass=$((pass+1)); echo "ok   $1"; else fail=$(
 pkg=net.bamapps.passkeysample.dev
 : >"$tmp/app.apk"
 
-# Stub adb. STUB acts out a device: started, crash, crash-other, never, dies, undrawn, long-crash, leaves, no-logcat, locked. Every call is logged to $LOG.
+# Stub adb. STUB acts out a device: started, crash, crash-other, never, dies, undrawn, long-crash, leaves, no-logcat, locked, undrawn-nowin. Every call is logged to $LOG.
 cat >"$tmp/adb" <<'STUB'
 #!/usr/bin/env bash
 echo "$*" >>"$LOG"
@@ -22,7 +22,7 @@ case "$*" in
         echo "E AndroidRuntime: FATAL EXCEPTION: main"; echo "E AndroidRuntime: Process: $PKG, PID: 44"
         for i in $(seq 1 200); do echo "E AndroidRuntime:   at Frame$i.Method(Source:$i)"; sleep 0.001; done ;;
     esac ;;
-  "shell dumpsys window") [ -f "$LOG.locked" ] && echo "  isKeyguardShowing=true" || echo "  isKeyguardShowing=false" ;;
+  "shell dumpsys window") [ "$STUB" = undrawn-nowin ] && exit 1; [ -f "$LOG.locked" ] && echo "  isKeyguardShowing=true" || echo "  isKeyguardShowing=false" ;;
   "shell input keyevent KEYCODE_MENU") [ -f "$LOG.locked" ] && touch "$LOG.pad" ;;
   "shell input text 1234") [ -f "$LOG.pad" ] && touch "$LOG.typed" ;;
   "shell input keyevent KEYCODE_ENTER") [ -f "$LOG.typed" ] && rm -f "$LOG.locked" ;;
@@ -33,7 +33,7 @@ case "$*" in
     esac ;;
   "shell dumpsys activity activities")
     case "$STUB" in
-      started|crash-other|dies|undrawn|long-crash|no-logcat|locked) echo "  topResumedActivity=ActivityRecord{1 u0 $PKG/crc64.MainActivity t5}" ;;
+      started|crash-other|dies|undrawn|long-crash|no-logcat|locked|undrawn-nowin) echo "  topResumedActivity=ActivityRecord{1 u0 $PKG/crc64.MainActivity t5}" ;;
       leaves) # in front until the first-frame check has run, then gone from the foreground
         if grep -q ActivityTaskManager "$LOG"; then echo "  topResumedActivity=ActivityRecord{1 u0 com.android.launcher3/.Launcher t1}"
         else echo "  topResumedActivity=ActivityRecord{1 u0 $PKG/crc64.MainActivity t5}"; fi ;;
@@ -95,6 +95,10 @@ check "the device is unlocked before the app starts" $?
 smoke undrawn
 [[ "$out" == *"the lock screen isn't showing"* ]]
 check "a first frame that never comes says whether the lock screen was up" $?
+
+smoke undrawn-nowin
+[ $rc -eq 1 ] && [[ "$out" == *"couldn't read whether the lock screen is showing"* ]]
+check "a lock-screen state that can't be read is reported as unknown, not as not showing" $?
 
 smoke no-logcat
 [ $rc -eq 1 ] && [[ "$out" == *"couldn't read logcat"* ]]

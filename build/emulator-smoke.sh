@@ -78,7 +78,11 @@ if [ "$started" != true ]; then
     else
         echo "::error::$package didn't reach the foreground within ${wait_seconds}s"
     fi
-    keyguard_showing && echo "the lock screen is showing" || echo "the lock screen isn't showing"
+    if "$adb" shell dumpsys window >/dev/null 2>&1; then
+        keyguard_showing && echo "the lock screen is showing" || echo "the lock screen isn't showing"
+    else
+        echo "couldn't read whether the lock screen is showing"
+    fi
     "$adb" logcat -d -s ActivityTaskManager:I | tail -30
     exit 1
 fi

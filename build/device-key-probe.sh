@@ -6,7 +6,7 @@
 #   ADB            adb to use (default adb)
 #   SMOKE_PIN      the lock-screen PIN emulator-smoke.sh set (default 1234)
 #   PROBE_WAIT     seconds to wait for a step's line (default 60)
-#   PROMPT_WAIT    seconds to wait for the signing prompt (default 60)
+#   PROMPT_WAIT    tries at finding the signing prompt, about a second plus a screen dump each (default 60)
 #   PROMPT_SETTLE  seconds to let the prompt settle before typing (default 1)
 set -euo pipefail
 package="${1:?usage: device-key-probe.sh <package>}"
@@ -41,9 +41,13 @@ to_front() {
 
 # send <step>: start the step; prints how many probe lines there were before it.
 send() {
-    local before; before=$(probe_lines | wc -l)
+    # A read that fails here must stop the run: counting it as "no lines yet" would let the step's check read an old
+    # line, and the last status would pass on the first one.
+    local log before
+    log=$(probe_lines) || fail "couldn't read the probe's log before '$1'"
+    before=$(grep -c '^probe ' <<<"$log" || true)
     to_front
-    "$adb" shell am start -n "$activity" --es probe "$1" >/dev/null
+    "$adb" shell am start -n "$activity" --es probe "$1" >/dev/null || fail "couldn't start the '$1' step"
     echo "$before"
 }
 
@@ -83,7 +87,7 @@ prompt_up() {
 
 # cancel_prompt <lines before>: press Back at the prompt. The prompt can show in a dump before it takes keys, and a
 # Back pressed then is lost, so wait a few seconds for the sign's line and press again only while a fresh dump still
-# shows the prompt. A Back is never sent to the app itself.
+# shows the prompt, so a Back reaches the app only if the prompt closes between that dump and the key press.
 cancel_prompt() {
     local before="$1"
     for _ in 1 2 3 4 5; do

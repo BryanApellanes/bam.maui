@@ -10,14 +10,20 @@ pkg=net.bamapps.passkeysample.dev
 
 # Stub adb: a device with the probe on it. State lives in $ST: the probe's logcat lines, the key (absent, present),
 # whether a PIN is set, whether the device is locked, and a sign waiting at its prompt. STUB changes one behavior:
-# happy, locked, strongbox, unverified, back-ok, silent-create, wrong-step, unresolved, stale-ui, lost-back.
+# happy, locked, strongbox, unverified, back-ok, silent-create, wrong-step, unresolved, stale-ui, lost-back, log-fail.
 cat >"$tmp/adb" <<'STUB'
 #!/usr/bin/env bash
 echo "$*" >>"$ST/calls"
 emit() { echo "12-25 10:00:00.000  4242  4242 I BamProbe: $*" >>"$ST/probe"; }
 key=$(cat "$ST/key")
 case "$*" in
-  "logcat -d -s BamProbe:I") cat "$ST/probe" ;;
+  "logcat -d -s BamProbe:I")
+    # log-fail: once the first eight steps have written their lines, the first read finds the eighth and the next one,
+    # made before the last step starts, fails
+    if [ "$STUB" = log-fail ] && [ "$(wc -l <"$ST/probe")" -ge 8 ]; then
+      echo x >>"$ST/reads8"; [ "$(wc -l <"$ST/reads8")" -eq 2 ] && exit 1
+    fi
+    cat "$ST/probe" ;;
   "shell cmd package resolve-activity --brief $PKG")
     echo "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true"
     [ "$STUB" = unresolved ] && echo "No activity found" || echo "$PKG/crc64abc.MainActivity" ;;
@@ -123,6 +129,10 @@ check "an unresolved launcher activity fails" $?
 probe lost-back
 [ $rc -eq 0 ] && lines | grep -q "^probe sign cancelled" && [ "$(grep -c '^shell input keyevent KEYCODE_BACK$' "$st/calls")" -eq 2 ] && [ ! -f "$st/app" ]
 check "a Back lost before the prompt takes keys is pressed again, and no Back reaches the app" $?
+
+probe log-fail
+[ $rc -eq 1 ] && [[ "$out" == *"couldn't read the probe's log before 'status'"* ]] && [[ "$out" != *"no key left"* ]]
+check "a log read that fails before a step stops the run instead of checking an old line" $?
 
 probe stale-ui
 [ $rc -eq 0 ] && lines | grep -qx "probe sign ok verified=true"
