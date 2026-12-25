@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### A scriptable device-key probe in the sample (bam.maui#86)
+
+Added
+- Dev and test builds of the sample run one device-key step per `am start --es probe <step>` (`status`, `create`, `sign`, `delete`) without signing in, and write one `probe <step> <outcome> <detail>` line to logcat under `BamProbe`. Steps queue and run one at a time, in the order sent, for the CI emulator job (bam.maui#48). Prod builds don't contain it. See the sample README.
+
 ### No old code while the next one loads (bam.maui#84)
 
 Fixed

@@ -159,7 +159,12 @@ public sealed class DeviceKeyDemo
         };
     }
 
-    private static bool Verifies(byte[] spki, byte[] data, byte[] der)
+    /// <summary>Whether a DER ECDSA signature over the data verifies against a P-256 public key.</summary>
+    /// <param name="spki">The public key, as SubjectPublicKeyInfo.</param>
+    /// <param name="data">The signed data.</param>
+    /// <param name="der">The signature, DER-encoded.</param>
+    /// <returns>True when it verifies.</returns>
+    internal static bool Verifies(byte[] spki, byte[] data, byte[] der)
     {
         using ECDsa key = ECDsa.Create();
         key.ImportSubjectPublicKeyInfo(spki, out _);

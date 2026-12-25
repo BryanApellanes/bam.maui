@@ -53,6 +53,30 @@ Unknown keys in a settings file are refused, so a typo fails at start-up instead
 | `askForInviteCode` | `false` | Whether sign-up asks for an invite code, for a level whose sign-up is by invite (bam.maui#38) |
 | `branding` | Passkey Sample, blue | Any `PasskeyBranding` member: `applicationName`, `primaryColor`, `secondaryColor`, `backgroundColor`, `textColor` and the rest |
 
+## Device-key probe (dev and test builds)
+
+The CI emulator job (bam.maui#48) runs the device-key steps without signing in. Each `am start` runs one step and writes one line to logcat under the tag `BamProbe`: `probe <step> <outcome> <detail>`. The outcome is `ok`, `fail`, `cancelled` or `invalidated`. Prod builds have no probe: `DeviceKeyProbe.cs`, `DeviceKeyProbeQueue.cs` and the `MainActivity` hook are compiled only when `BamSampleLevel` isn't `prod`. Steps queue and run one at a time, in the order sent: a `delete` sent while a `sign` waits at the prompt runs after it. A step starts only while the app's window has focus, so a step sent while the device is locked waits until it's unlocked, rather than logging `cancelled` with no prompt shown. Every step writes its line once it runs.
+
+The dev and test APKs are published on every `sample-v*` release, so the probe ships outside CI too. Its launcher activity is exported, so any app on a device with a dev or test build installed can start a step. All a step can do is create, use or delete the sample's own demo key, or raise its signing prompt. Nothing goes back to the caller.
+
+```sh
+pkg=net.bamapps.passkeysample.dev
+activity=$(adb shell cmd package resolve-activity --brief $pkg | tail -1)   # MAUI hashes the activity name
+adb shell locksettings set-pin 1234            # an auth-bound key needs a lock screen
+adb shell svc power stayon true                # a screen that locks dismisses the prompt
+adb shell am start -n $activity --es probe create
+adb logcat -d -s BamProbe:I
+```
+
+| Step | Lines it writes |
+|---|---|
+| `status` | `ok best=<protection> attestation=<bool> access=<list> key=present\|absent\|invalidated` |
+| `create` | `ok protection=<Software\|Hardware\|StrongBox> access=<access> attestation=<format\|none> certificates=<n> fingerprint=<hex>`. The store attests only when it makes a key, so the attestation is reported here. |
+| `sign` | Shows the device's prompt. `ok verified=true` once the PIN is entered (the signature is checked against the public key); `cancelled` after Back; `invalidated` once the lock screen is cleared (`adb shell locksettings clear --old 1234`) |
+| `delete` | `ok existed=<bool>` |
+
+Wait for the prompt before typing the PIN or pressing Back: look for its title, `Sign the probe's challenge`, in a fresh `uiautomator dump`. Delete `/sdcard/ui.xml` before each dump, or a failed dump leaves an old file to read. A key pressed before the prompt is up doesn't reach it. An emulator makes `Software` keys whose attestation chain roots in a software key, so check `protection`, never StrongBox. Install a Debug APK built with `-p:EmbedAssembliesIntoApk=true`; without it, Fast Deployment leaves the assemblies out and the app exits on launch.
+
 ## Build
 The sample builds inside bamtk, where the framework libraries are sibling submodules:
 ```bash
