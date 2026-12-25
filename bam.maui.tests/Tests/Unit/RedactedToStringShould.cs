@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using Bam.DependencyInjection;
 using Bam.Maui.Passkeys;
@@ -6,8 +7,8 @@ using Bam.Test;
 namespace Bam.Maui.Tests.Unit;
 
 /// <summary>
-/// Every type that carries a secret, a challenge, a ceremony id or personal data prints its type name only, so none of it
-/// reaches a log through string formatting (bam.maui#96).
+/// Every type that overrides ToString to redact a secret, a challenge, a ceremony id or personal data prints its type name
+/// only, so none of it reaches a log through string formatting (bam.maui#96).
 /// </summary>
 [UnitTestMenu("RedactedToString Should", Selector = "rdts")]
 public class RedactedToStringShould : UnitTestMenuContainer
@@ -28,11 +29,13 @@ public class RedactedToStringShould : UnitTestMenuContainer
         typeof(DeviceLinkTicket), typeof(DeviceLinkApproval)
     ];
 
+    private const string Marker = "redaction-marker";
+
     [UnitTest]
     public void NameTheTypeOnlyForEveryRedactedType()
     {
         After.Setup(reg => reg.Set(Redacted))
-        .When<Type[]>("formats an instance of each redacted type, made without running a constructor", (types, reg) =>
+        .When<Type[]>("formats an instance of each redacted type, made without a constructor and with a marker in every string field", (types, reg) =>
         {
             List<string> printsMore = new List<string>();
             foreach (Type type in types)
@@ -40,7 +43,18 @@ public class RedactedToStringShould : UnitTestMenuContainer
                 // An override that returns nameof(...) reads no field, so an instance with every field unset is enough.  Without
                 // it a record prints "Name { Field = ... }" (the compiler declares that ToString on the record itself, so checking
                 // where ToString is declared proves nothing) and a class prints its full name.
-                string formatted = RuntimeHelpers.GetUninitializedObject(type).ToString() ?? string.Empty;
+                // Every string field, backing fields included, holds a marker, so an override that prints a field only when
+                // it is set fails too.
+                object instance = RuntimeHelpers.GetUninitializedObject(type);
+                foreach (FieldInfo field in type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+                {
+                    if (field.FieldType == typeof(string))
+                    {
+                        field.SetValue(instance, Marker);
+                    }
+                }
+
+                string formatted = instance.ToString() ?? string.Empty;
                 if (formatted != type.Name)
                 {
                     printsMore.Add($"{type.Name}: {formatted}");
