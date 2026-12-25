@@ -102,7 +102,7 @@ internal sealed class AndroidKeystorePlatform : INativeKeyPlatform
             {
                 // What the Keystore throws for an authenticated key on a device with no secure lock screen or no
                 // enrolled biometric: this device can't hold that key now.
-                throw new NativeKeyException(NativeKeyFailure.NotAvailable, "The Keystore can't make that key here: " + ex.Message, ex);
+                throw new NativeKeyException(NativeKeyFailure.NotAvailable, "The Keystore can't make that key here: " + ex.GetType().Name, ex);
             }
             // Android 9-11 can only say "secure hardware"; a generation that asked for StrongBox and succeeded is the
             // evidence that the key is in StrongBox (Android throws StrongBoxUnavailableException otherwise).
@@ -240,7 +240,7 @@ internal sealed class AndroidKeystorePlatform : INativeKeyPlatform
         {
             // Android 11-14 report a key the OS invalidated this way from KeyStore.getKey, with no cause.
             NativeKeyFailure failure = NativeKeyErrors.FromUnrecoverableKey(ex.Cause is KeyPermanentlyInvalidatedException, ex.Cause is not null, ex.Message);
-            throw new NativeKeyException(failure, "The Keystore can't load the key: " + ex.Message, ex);
+            throw new NativeKeyException(failure, "The Keystore can't load the key: " + ex.GetType().Name, ex);
         }
         catch (KeyPermanentlyInvalidatedException ex)
         {
@@ -248,7 +248,7 @@ internal sealed class AndroidKeystorePlatform : INativeKeyPlatform
         }
         catch (Java.Lang.SecurityException ex)
         {
-            throw new NativeKeyException(NativeKeyFailure.NotAvailable, "The app lacks a permission the Keystore needs: " + ex.Message, ex);
+            throw new NativeKeyException(NativeKeyFailure.NotAvailable, "The app lacks a permission the Keystore needs: " + ex.GetType().Name, ex);
         }
         catch (Java.Lang.Exception ex)
         {

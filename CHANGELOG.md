@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Android Keystore failures don't repeat the OS's own text (bam.maui#103)
+
+Changed
+- `AndroidKeystorePlatform` reports the exception's type name, not its message, when key creation, key loading or a permission check fails. A failure's message becomes the `DeviceKeyError.Message` a caller may log, and Keystore text can quote the native key name, which embeds the scope (bam.encryption#79). The full exception is still the inner exception. A test reads every adapter's source and fails if a `NativeKeyException` is built from an exception's own text.
+
 ### The sample's release job runs only a toolchain it has checked (bam.maui#89)
 
 Changed
