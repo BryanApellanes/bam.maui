@@ -12,8 +12,8 @@ public class MainActivity : MauiAppCompatActivity
 #if BAM_SAMPLE_PROBE
     // Dev and test builds only (bam.maui#86): `adb shell am start -n <package>/<activity> --es probe <step>` runs one
     // device-key step without signing in and writes its line to logcat under DeviceKeyProbe.LogTag.  Steps queue and
-    // run one at a time (DeviceKeyProbeQueue), starting once the activity has resumed, because the signing prompt
-    // needs a resumed activity to show over.
+    // run one at a time (DeviceKeyProbeQueue), and only while this window has focus: the signing prompt can't show
+    // behind the lock screen, and an activity is briefly resumed there, so resuming isn't enough.
     private static readonly DeviceKeyProbeQueue Probes = new DeviceKeyProbeQueue(
         new DeviceKeyProbe(DeviceKeyDemo.ForThisDevice, line => Android.Util.Log.Info(DeviceKeyProbe.LogTag, line)));
 
@@ -21,9 +21,10 @@ public class MainActivity : MauiAppCompatActivity
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
-        if (savedInstanceState is null)
+        if (savedInstanceState is null && Intent is { } intent && !intent.Flags.HasFlag(ActivityFlags.LaunchedFromHistory))
         {
-            Probes.Enqueue(Intent?.GetStringExtra(DeviceKeyProbe.Extra));
+            // A task reopened from Recents comes back with its original intent; its step has already run.
+            Probes.Enqueue(intent.GetStringExtra(DeviceKeyProbe.Extra));
         }
     }
 
@@ -35,10 +36,17 @@ public class MainActivity : MauiAppCompatActivity
     }
 
     /// <inheritdoc />
-    protected override void OnPostResume()
+    public override void OnWindowFocusChanged(bool hasFocus)
     {
-        base.OnPostResume();
-        Probes.Start();
+        base.OnWindowFocusChanged(hasFocus);
+        if (hasFocus)
+        {
+            Probes.Open();
+        }
+        else
+        {
+            Probes.Close();
+        }
     }
 #endif
 }

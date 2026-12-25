@@ -124,8 +124,8 @@ public class DeviceKeyProbeShould : UnitTestMenuContainer
             bool plainLaunch = queue.Enqueue(null);
             queue.Enqueue("sign");
             List<string> beforeStart = Snapshot(lines);
-            queue.Start();
-            queue.Start();
+            queue.Open();
+            queue.Open();
             store.PromptShown.Task.Wait(TimeSpan.FromSeconds(10));
             queue.Enqueue("delete");
             queue.Enqueue("status");
@@ -154,6 +154,47 @@ public class DeviceKeyProbeShould : UnitTestMenuContainer
         .UnlessItFailed();
     }
 
+    [UnitTest]
+    public void StartNoStepWhileTheAppCantShowAPrompt()
+    {
+        After.Setup(reg => reg.Set(new FakeNativeKeyPlatform()))
+        .When<FakeNativeKeyPlatform>("opens the gate, closes it as the device locks, sends a step, then opens it again", (platform, reg) =>
+        {
+            List<string> lines = new List<string>();
+            DeviceKeyProbeQueue queue = new DeviceKeyProbeQueue(new DeviceKeyProbe(new NativeDeviceKeyStore(platform, TimeProvider.System), line =>
+            {
+                lock (lines)
+                {
+                    lines.Add(line);
+                }
+            }));
+            bool closedAtFirst = !queue.IsOpen;
+            queue.Open();
+            queue.Enqueue("status");
+            queue.IdleAsync().Wait(TimeSpan.FromSeconds(10));
+            int whileOpen = Snapshot(lines).Count;
+            queue.Close();
+            queue.Enqueue("create");
+            Thread.Sleep(300);
+            int whileClosed = Snapshot(lines).Count;
+            bool generatedWhileClosed = platform.Generated.Count > 0;
+            queue.Close();
+            queue.Open();
+            queue.IdleAsync().Wait(TimeSpan.FromSeconds(10));
+            return new GateOutcome(closedAtFirst, whileOpen, whileClosed, generatedWhileClosed, Snapshot(lines));
+        })
+        .TheTest
+        .ShouldPass<GateOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("the gate starts closed", outcome.ClosedAtFirst);
+            because.ItsTrue("a step sent while it's open runs", outcome.WhileOpen == 1);
+            because.ItsTrue("a step sent after it closes doesn't start", outcome.WhileClosed == 1 && !outcome.GeneratedWhileClosed);
+            because.ItsTrue($"and runs once it opens again: {string.Join(" | ", outcome.Lines)}", outcome.Lines.Count == 2 && outcome.Lines[1].StartsWith("probe create ok", StringComparison.Ordinal));
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
     private static List<string> Snapshot(List<string> lines)
     {
         lock (lines)
@@ -167,6 +208,8 @@ public class DeviceKeyProbeShould : UnitTestMenuContainer
     private sealed record ProbeOutcome(List<string> Returned, List<string> Written, string Prompt, bool KeptAfterInvalidated, bool AttestationChallenged);
 
     private sealed record EdgeOutcome(string Unknown, string Missing, string NoStore, string Thrown, string Unopened, string Broken, string Unsupported, int Written);
+
+    private sealed record GateOutcome(bool ClosedAtFirst, int WhileOpen, int WhileClosed, bool GeneratedWhileClosed, List<string> Lines);
 
     private sealed record QueueOutcome(List<string> BeforeStart, bool PlainLaunchAdded, bool DeleteRanDuringPrompt, List<string> Lines, List<string> Calls);
 
