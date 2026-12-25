@@ -5,7 +5,7 @@
 ### Android Keystore failures don't repeat the OS's own text (bam.maui#103)
 
 Changed
-- `AndroidKeystorePlatform` reports the exception's type name, not its message, when key creation, key loading or a permission check fails. A failure's message becomes the `DeviceKeyError.Message` a caller may log, and Keystore text can quote the native key name, which embeds the scope (bam.encryption#79). The full exception is still the inner exception. A test reads every adapter's source and fails if a `NativeKeyException` is built from an exception's own text.
+- `AndroidKeystorePlatform` reports the exception's type name, not its message, when key creation, key loading or a permission check fails. A failure's message becomes the `DeviceKeyError.Message` a caller may log, and Keystore text can quote the native key name, which embeds the scope (bam.encryption#79). Callers lose that detail: `NativeKeyException` is internal and only its message reaches them, so the OS text is now seen only under a debugger. A test parses every `NativeKeyException` construction in the adapters' source, requires each one to be read, and fails if an argument uses an exception's message or description properties, or `ex` itself other than `ex.GetType().Name` or the trailing inner exception. A message built in a local variable first isn't seen.
 
 ### The sample's release job runs only a toolchain it has checked (bam.maui#89)
 
