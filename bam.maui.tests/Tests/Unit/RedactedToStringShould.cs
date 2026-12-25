@@ -17,12 +17,14 @@ public class RedactedToStringShould : UnitTestMenuContainer
 
     /// <summary>
     /// The types whose ToString must name the type only.  A new type holding anything like the above is added here along with
-    /// its override; a type dropped from this list, or an override removed, is a review question.
+    /// its override; a type dropped from this list, or an override removed, is a review question.  DeviceLinkPreview keeps the
+    /// generated ToString on purpose (bam.maui#98): its link id claims nothing without the ticket's secret, and the approving
+    /// person is shown its device name and platform anyway.
     /// </summary>
     private static readonly Type[] Redacted =
     [
         typeof(PasskeyRegistrationRequest), typeof(PasskeyRegistrationChallenge), typeof(PasskeyAdditionalRegistrationChallenge),
-        typeof(PasskeyAuthenticationChallenge), typeof(PasskeyProfile),
+        typeof(PasskeyAuthenticationChallenge), typeof(PasskeyProfile), typeof(PasskeySignIn), typeof(PasskeyCredential),
         typeof(PasskeyHandoverChallenge), typeof(PasskeyRecoveryChallenge), typeof(PasskeyPendingRecovery),
         typeof(WebAuthnCreationOptions), typeof(WebAuthnRequestOptions), typeof(WebAuthnRegistrationResponse), typeof(WebAuthnAssertionResponse),
         typeof(WebAuthnCredentialDescriptor), typeof(WebAuthnCreationRequest), typeof(WebAuthnAssertionRequest),
@@ -66,7 +68,7 @@ public class RedactedToStringShould : UnitTestMenuContainer
         .TheTest
         .ShouldPass<SweepOutcome>((because, outcome) =>
         {
-            because.ItsTrue("the sweep covers all 17 redacted types", outcome.Checked == 17);
+            because.ItsTrue("the sweep covers all 19 redacted types", outcome.Checked == 19);
             because.ItsTrue($"each prints its type name only (got: {string.Join("; ", outcome.PrintsMore)})", outcome.PrintsMore.Count == 0);
         })
         .SoBeHappy()

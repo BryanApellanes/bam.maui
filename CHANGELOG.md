@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Sign-in results and passkey records no longer print their fields (bam.maui#98)
+
+Changed
+- `PasskeySignIn` and `PasskeyCredential` print their type name only, so a handle, display name, credential id, passkey name or device description can't reach a log through string formatting. Both join the redaction sweep (19 types). `DeviceLinkPreview` keeps its generated `ToString`: its link id claims nothing without the ticket's secret, and the approving person sees its other fields anyway.
+
 ### Every redacted ToString is pinned by a test (bam.maui#96)
 
 Changed
