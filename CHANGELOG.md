@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### A test keeps the link secret out of formatted text (bam.maui#46)
+
+Changed
+- `DeviceLinkTicket`, `DeviceLinkApproval` and an approved `DeviceLinkClaim` are pinned by a test never to print the link secret, id, code, address or WebAuthn options, directly or in an interpolated string. The overrides already shipped with device linking (bam.maui#40); nothing pinned them.
+
 ### A platform app never gets the net10.0 build silently (bam.maui#91)
 
 Added
