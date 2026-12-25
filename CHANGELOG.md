@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Device-key failures name the key's alias, never its scope (bam.encryption#79)
+
+Changed
+- `NativeDeviceKeyStore`'s `AlreadyExists` and `KeyInvalidated` messages name the alias only ("A key 'phone' already exists in this scope."). A scope can be an account or derived handle, so it must not reach a log; bam.encryption makes the same change for its own stores and `DeviceKeyId.ToString()`.
+
 ### Every redacted ToString is pinned by a test (bam.maui#96)
 
 Changed

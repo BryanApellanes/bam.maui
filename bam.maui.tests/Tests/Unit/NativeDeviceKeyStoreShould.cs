@@ -420,6 +420,30 @@ public class NativeDeviceKeyStoreShould : UnitTestMenuContainer
         .UnlessItFailed();
     }
 
+    [UnitTest]
+    public void NameTheAliasButNeverTheScopeInFailures()
+    {
+        After.Setup(reg => reg.Set(new FakeNativeKeyPlatform()))
+        .When<FakeNativeKeyPlatform>("takes an alias twice, then signs with a key the OS dropped, in a scope that looks like an account handle", (platform, reg) =>
+        {
+            // A scope can be an account or derived handle (bam.encryption#79), so no failure message may name it.
+            NativeDeviceKeyStore store = Store(platform);
+            DeviceKeyId id = Wait(store.CreateAsync(new DeviceKeyCreateRequest { Scope = "ada-handle-marker", Alias = "phone" })).Value!.Id;
+            string duplicate = Wait(store.CreateAsync(new DeviceKeyCreateRequest { Scope = "ada-handle-marker", Alias = "phone" })).Error?.Message ?? string.Empty;
+            platform.Drop(NativeKeyAlias.For(id));
+            string invalidated = Wait(store.SignAsync(id, new byte[] { 1 })).Error?.Message ?? string.Empty;
+            return new ScopeOutcome(duplicate, invalidated);
+        })
+        .TheTest
+        .ShouldPass<ScopeOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("a taken alias is named without its scope: " + outcome.Duplicate, outcome.Duplicate.Contains("'phone'") && !outcome.Duplicate.Contains("ada-handle-marker"));
+            because.ItsTrue("a dropped key is named without its scope: " + outcome.Invalidated, outcome.Invalidated.Contains("'phone'") && !outcome.Invalidated.Contains("ada-handle-marker"));
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
     private static NativeDeviceKeyStore Store(FakeNativeKeyPlatform platform)
     {
         return new NativeDeviceKeyStore(platform, new ManualClock(Now));
@@ -463,6 +487,8 @@ public class NativeDeviceKeyStoreShould : UnitTestMenuContainer
 
     private sealed record CancelOutcome(DeviceKeyErrorCategory? MidPrompt, bool NoSignature, bool CapabilitiesQuiet, DeviceKeyErrorCategory? CreateCancelled, string Raw, bool ProbeSupported,
         DeviceKeyErrorCategory? CreateRaw);
+
+    private sealed record ScopeOutcome(string Duplicate, string Invalidated);
 
     private sealed record RaceOutcome(int Successes, DeviceKeyErrorCategory? Loser, bool WinnerLive, DeviceKeyErrorCategory? Failed, bool LeftBehind, DeviceKeyErrorCategory? Presence);
 

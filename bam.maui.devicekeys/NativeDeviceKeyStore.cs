@@ -262,7 +262,7 @@ public sealed class NativeDeviceKeyStore : IDeviceKeyStore
         // and anything there after a failure is this create's to remove.
         if (_platform.Find(name) is not null)
         {
-            return DeviceKeyResult<DeviceKeyInfo>.Failure(DeviceKeyErrorCategory.AlreadyExists, $"A key '{id.Alias}' already exists in scope '{id.Scope}'.");
+            return DeviceKeyResult<DeviceKeyInfo>.Failure(DeviceKeyErrorCategory.AlreadyExists, $"A key '{id.Alias}' already exists in this scope.");
         }
         // A note left by an earlier key the OS removed stays if this create fails, so that key still reads as invalidated.
         bool earlierNote = _platform.Remembers(name);
@@ -359,7 +359,7 @@ public sealed class NativeDeviceKeyStore : IDeviceKeyStore
             return ex is NativeKeyException native ? Failed<T>(native) : Unexpected<T>(ex);
         }
         return noted
-            ? DeviceKeyResult<T>.Failure(DeviceKeyErrorCategory.KeyInvalidated, $"The OS removed key '{id.Alias}' in scope '{id.Scope}' (the lock screen or biometrics changed). Delete it and make a new one.")
+            ? DeviceKeyResult<T>.Failure(DeviceKeyErrorCategory.KeyInvalidated, $"The OS removed key '{id.Alias}' (the lock screen or biometrics changed). Delete it and make a new one.")
             : DeviceKeyRequests.NotFound<T>(id);
     }
 
