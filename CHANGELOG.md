@@ -5,7 +5,10 @@
 ### The sample's release job runs only a toolchain it has checked (bam.maui#89)
 
 Changed
-- The `release` job installs .NET with `build/install-dotnet-verified.ps1`. It runs `dotnet-install.ps1` only if the script's Authenticode signature is valid and from Microsoft Corporation, installs SDK 10.0.405 and MAUI workload set 10.0.405.2 by exact version, and fails if anything else got installed. The job holds the signing key afterwards, so a changed upstream script or a new release now fails the job instead of running.
+- The `release` job installs .NET with `build/install-dotnet-verified.ps1`, because it holds the signing key afterwards.
+  - It runs `dotnet-install.ps1` only if the script carries a valid embedded Authenticode signature from Microsoft Corporation, chaining to Microsoft's root. A tampered or unsigned script fails. A new version Microsoft signs still runs: the signer is pinned, not the content.
+  - The SDK archive must match a pinned SHA-512 before any `dotnet` command runs.
+  - SDK 10.0.405 and MAUI workload set 10.0.405.2 are installed by exact version, and the job fails if anything else got installed.
 
 ### Device-key failures name the key's alias, never its scope (bam.encryption#79)
 
