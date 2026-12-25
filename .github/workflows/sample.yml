@@ -193,7 +193,11 @@ jobs:
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
           image="system-images;android-35;google_apis;x86_64"
           yes | "$sdk/sdkmanager" --install platform-tools emulator "$image" > /dev/null
+          # avdmanager and the emulator don't always agree on where AVDs live; give both the same folder.
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$sdk/avdmanager" create avd -n smoke -k "$image" -d pixel_6 --force
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -qx smoke || { ls -la "$ANDROID_AVD_HOME"; echo "::error::avdmanager didn't create the AVD"; exit 1; }
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           adb="$ANDROID_HOME/platform-tools/adb"
           "$ANDROID_HOME/emulator/emulator" -accel-check || true
