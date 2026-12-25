@@ -10,7 +10,7 @@ pkg=net.bamapps.passkeysample.dev
 
 # Stub adb: a device with the probe on it. State lives in $ST: the probe's logcat lines, the key (absent, present),
 # whether a PIN is set, whether the device is locked, and a sign waiting at its prompt. STUB changes one behavior:
-# happy, locked, strongbox, unverified, back-ok, silent-create, wrong-step, unresolved, stale-ui, lost-back, log-fail.
+# happy, locked, strongbox, unverified, back-ok, silent-create, wrong-step, unresolved, stale-ui, lost-back, log-fail, start-fail, lost-pin.
 cat >"$tmp/adb" <<'STUB'
 #!/usr/bin/env bash
 echo "$*" >>"$ST/calls"
@@ -29,6 +29,8 @@ case "$*" in
     [ "$STUB" = unresolved ] && echo "No activity found" || echo "$PKG/crc64abc.MainActivity" ;;
   "shell dumpsys window") [ -f "$ST/locked" ] && echo "  isKeyguardShowing=true" || echo "  isKeyguardShowing=false" ;;
   "shell am start -n $PKG/crc64abc.MainActivity --es probe "*)
+    # start-fail: am start fails for the second step
+    if [ "$STUB" = start-fail ]; then echo x >>"$ST/starts"; [ "$(wc -l <"$ST/starts")" -eq 2 ] && exit 1; fi
     [ -f "$ST/locked" ] && exit 0   # a step waits while the window has no focus
     step="${!#}"
     case "$step" in
@@ -59,6 +61,8 @@ case "$*" in
     echo '<node text="Passkey sample"/>' >"$ST/ui.xml" ;;
   "shell cat /sdcard/ui.xml") cat "$ST/ui.xml" 2>/dev/null || exit 1 ;;
   "shell input text "*) # keys typed before the prompt is up don't reach it
+    # lost-pin: the first PIN at the lock screen arrives before the pad takes keys
+    if [ "$STUB" = lost-pin ] && [ -f "$ST/locked" ] && [ ! -f "$ST/lostpin" ]; then touch "$ST/lostpin"; rm -f "$ST/typed"; exit 0; fi
     if [ -f "$ST/pending" ]; then [ -f "$ST/up" ] && echo "${!#}" >"$ST/typed" || rm -f "$ST/typed"
     else echo "${!#}" >"$ST/typed"; fi ;;
   "shell input keyevent KEYCODE_ENTER")
@@ -82,9 +86,9 @@ STUB
 chmod +x "$tmp/adb"
 probe() { # mode -> rc, out, $st
     st="$tmp/st-$1"; mkdir -p "$st"; : >"$st/probe"; : >"$st/calls"; echo absent >"$st/key"; touch "$st/pin"
-    [ "$1" = locked ] && touch "$st/locked"
+    case "$1" in locked|lost-pin) touch "$st/locked" ;; esac
     [ "$1" = stale-ui ] && echo '<node text="Sign the probe&apos;s challenge"/>' >"$st/ui.xml"
-    out=$(ADB="$tmp/adb" STUB="$1" PKG="$pkg" ST="$st" PROBE_WAIT=2 PROMPT_WAIT=2 PROMPT_SETTLE=0 bash "$here/device-key-probe.sh" "$pkg" 2>&1); rc=$?
+    out=$(ADB="$tmp/adb" STUB="$1" PKG="$pkg" ST="$st" PROBE_WAIT=2 PROMPT_WAIT=2 PROMPT_SETTLE=0 UNLOCK_PAUSE=0 bash "$here/device-key-probe.sh" "$pkg" 2>&1); rc=$?
 }
 lines() { sed 's/.*BamProbe: //' "$st/probe"; }
 
@@ -101,6 +105,14 @@ check "the screen stays on, and the lock screen is cleared only after the cancel
 probe locked
 [ $rc -eq 0 ] && grep -qx "shell input keyevent KEYCODE_MENU" "$st/calls"
 check "a locked device is unlocked with MENU and the PIN before the first step" $?
+
+probe lost-pin
+[ $rc -eq 0 ] && [ "$(grep -c '^shell input text 1234$' "$st/calls")" -ge 2 ] && [[ "$out" == *"passed every step"* ]]
+check "a PIN lost at the lock screen is typed again before the step starts" $?
+
+probe start-fail
+[ $rc -eq 1 ] && [[ "$out" == *"couldn't start the 'create' step"* ]]
+check "an am start that fails stops the run" $?
 
 probe strongbox
 [ $rc -eq 1 ] && [[ "$out" == *"attested Software or Hardware key"* ]]

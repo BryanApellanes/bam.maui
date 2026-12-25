@@ -8,7 +8,7 @@ check() { if [ "$2" -eq 0 ]; then pass=$((pass+1)); echo "ok   $1"; else fail=$(
 pkg=net.bamapps.passkeysample.dev
 : >"$tmp/app.apk"
 
-# Stub adb. STUB acts out a device: started, crash, crash-other, never, dies, undrawn, long-crash, leaves, no-logcat, locked, undrawn-nowin. Every call is logged to $LOG.
+# Stub adb. STUB acts out a device: started, crash, crash-other, never, dies, undrawn, long-crash, leaves, no-logcat, locked, undrawn-nowin, nowin, lost-pin, late-lock, stuck-lock. Every call is logged to $LOG.
 cat >"$tmp/adb" <<'STUB'
 #!/usr/bin/env bash
 echo "$*" >>"$LOG"
@@ -22,23 +22,33 @@ case "$*" in
         echo "E AndroidRuntime: FATAL EXCEPTION: main"; echo "E AndroidRuntime: Process: $PKG, PID: 44"
         for i in $(seq 1 200); do echo "E AndroidRuntime:   at Frame$i.Method(Source:$i)"; sleep 0.001; done ;;
     esac ;;
-  "shell dumpsys window") [ "$STUB" = undrawn-nowin ] && exit 1; [ -f "$LOG.locked" ] && echo "  isKeyguardShowing=true" || echo "  isKeyguardShowing=false" ;;
+  "shell dumpsys window")
+    [ "$STUB" = nowin ] && exit 1
+    [ "$STUB" = undrawn-nowin ] && [ -f "$LOG.launched" ] && exit 1
+    # late-lock: the lock screen comes up after the first look said it hadn't
+    if [ "$STUB" = late-lock ]; then echo x >>"$LOG.looks"; [ "$(wc -l <"$LOG.looks")" -eq 2 ] && touch "$LOG.locked"; fi
+    [ -f "$LOG.locked" ] && echo "  isKeyguardShowing=true" || echo "  isKeyguardShowing=false" ;;
   "shell input keyevent KEYCODE_MENU") [ -f "$LOG.locked" ] && touch "$LOG.pad" ;;
-  "shell input text 1234") [ -f "$LOG.pad" ] && touch "$LOG.typed" ;;
+  "shell input text 1234")
+    # lost-pin: the first PIN arrives before the pad takes keys; stuck-lock: it never takes
+    [ "$STUB" = stuck-lock ] && exit 0
+    if [ "$STUB" = lost-pin ] && [ ! -f "$LOG.lost" ]; then touch "$LOG.lost"; exit 0; fi
+    [ -f "$LOG.pad" ] && touch "$LOG.typed" ;;
   "shell input keyevent KEYCODE_ENTER") [ -f "$LOG.typed" ] && rm -f "$LOG.locked" ;;
   "logcat -d -s ActivityTaskManager:I")
     [ -f "$LOG.locked" ] && exit 0   # behind the lock screen the app never draws
     case "$STUB" in
-      started|crash-other|dies|long-crash|leaves|no-logcat|locked) echo "I ActivityTaskManager: Displayed $PKG/crc64.MainActivity for user 0: +2s100ms" ;;
+      started|crash-other|dies|long-crash|leaves|no-logcat|locked|lost-pin|late-lock) echo "I ActivityTaskManager: Displayed $PKG/crc64.MainActivity for user 0: +2s100ms" ;;
     esac ;;
   "shell dumpsys activity activities")
     case "$STUB" in
-      started|crash-other|dies|undrawn|long-crash|no-logcat|locked|undrawn-nowin) echo "  topResumedActivity=ActivityRecord{1 u0 $PKG/crc64.MainActivity t5}" ;;
+      started|crash-other|dies|undrawn|long-crash|no-logcat|locked|undrawn-nowin|lost-pin|late-lock) echo "  topResumedActivity=ActivityRecord{1 u0 $PKG/crc64.MainActivity t5}" ;;
       leaves) # in front until the first-frame check has run, then gone from the foreground
         if grep -q ActivityTaskManager "$LOG"; then echo "  topResumedActivity=ActivityRecord{1 u0 com.android.launcher3/.Launcher t1}"
         else echo "  topResumedActivity=ActivityRecord{1 u0 $PKG/crc64.MainActivity t5}"; fi ;;
       *) echo "  topResumedActivity=ActivityRecord{1 u0 com.android.launcher3/.Launcher t1}" ;;
     esac ;;
+  "shell monkey -p $PKG -c android.intent.category.LAUNCHER 1") touch "$LOG.launched" ;;
   "shell pidof $PKG") case "$STUB" in dies) ;; *) echo 4242 ;; esac ;;
 esac
 exit 0
@@ -46,8 +56,8 @@ STUB
 chmod +x "$tmp/adb"
 smoke() { # mode -> rc, out
     : >"$tmp/log-$1"; rm -f "$tmp/log-$1".*
-    [ "$1" = locked ] && touch "$tmp/log-$1.locked"   # the screen locked while the emulator booted
-    out=$(ADB="$tmp/adb" STUB="$1" PKG="$pkg" LOG="$tmp/log-$1" SMOKE_WAIT=3 SMOKE_SETTLE=0 bash "$here/emulator-smoke.sh" "$tmp/app.apk" "$pkg" 2>&1); rc=$?
+    case "$1" in locked|lost-pin|stuck-lock) touch "$tmp/log-$1.locked" ;; esac   # the screen locked while the emulator booted
+    out=$(ADB="$tmp/adb" STUB="$1" PKG="$pkg" LOG="$tmp/log-$1" SMOKE_WAIT=3 SMOKE_SETTLE=0 SMOKE_UNLOCK_PAUSE=0 bash "$here/emulator-smoke.sh" "$tmp/app.apk" "$pkg" 2>&1); rc=$?
 }
 
 smoke started
@@ -99,6 +109,22 @@ check "a first frame that never comes says whether the lock screen was up" $?
 smoke undrawn-nowin
 [ $rc -eq 1 ] && [[ "$out" == *"couldn't read whether the lock screen is showing"* ]]
 check "a lock-screen state that can't be read is reported as unknown, not as not showing" $?
+
+smoke nowin
+[ $rc -eq 1 ] && [[ "$out" == *"couldn't read whether the lock screen is showing"* ]] && ! grep -q '^shell monkey' "$tmp/log-nowin"
+check "a lock state that can't be read stops the run before the app is started" $?
+
+smoke lost-pin
+[ $rc -eq 0 ] && [ "$(grep -c '^shell input text 1234$' "$tmp/log-lost-pin")" -eq 2 ]
+check "a PIN lost before the pad takes keys is typed again until the device unlocks" $?
+
+smoke late-lock
+[ $rc -eq 0 ] && grep -qx "shell input text 1234" "$tmp/log-late-lock"
+check "a lock screen that comes up after the first look is unlocked before the app starts" $?
+
+smoke stuck-lock
+[ $rc -eq 1 ] && [[ "$out" == *"couldn't unlock the device"* ]] && ! grep -q '^shell monkey' "$tmp/log-stuck-lock"
+check "a device that won't unlock stops the run before the app is started" $?
 
 smoke no-logcat
 [ $rc -eq 1 ] && [[ "$out" == *"couldn't read logcat"* ]]

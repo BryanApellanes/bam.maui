@@ -8,6 +8,7 @@
 #   PROBE_WAIT     seconds to wait for a step's line (default 60)
 #   PROMPT_WAIT    tries at finding the signing prompt, about a second plus a screen dump each (default 60)
 #   PROMPT_SETTLE  seconds to let the prompt settle before typing (default 1)
+#   UNLOCK_PAUSE   seconds after each unlock try (default 2)
 set -euo pipefail
 package="${1:?usage: device-key-probe.sh <package>}"
 adb="${ADB:-adb}"
@@ -29,14 +30,20 @@ case "$activity" in "$package"/*) ;; *) fail "couldn't resolve $package's launch
 
 # to_front: a step starts only while the app's window has focus, so wake and unlock the device first. am start then
 # brings the app to the front.
+# A PIN typed before the pad takes keys is lost, so this tries a few times, reading the lock state after each. A device
+# it can't unlock fails loudly later, when the step writes no line.
 to_front() {
-    "$adb" shell input keyevent KEYCODE_WAKEUP
-    local state; state=$("$adb" shell dumpsys window) || return 0
-    if grep -qE "(mShowingLockscreen|isKeyguardShowing|KeyguardShowing|mDreamingLockscreen)=true" <<<"$state"; then
+    local state
+    for _ in 1 2 3 4 5; do
+        "$adb" shell input keyevent KEYCODE_WAKEUP
+        state=$("$adb" shell dumpsys window) || return 0
+        grep -qE "(mShowingLockscreen|isKeyguardShowing|KeyguardShowing|mDreamingLockscreen)=true" <<<"$state" || return 0
         # With a PIN set, wm dismiss-keyguard only shows the PIN pad; MENU then the PIN unlocks.
         "$adb" shell input keyevent KEYCODE_MENU
-        if [ "$pin_set" = true ]; then "$adb" shell input text "$pin"; "$adb" shell input keyevent KEYCODE_ENTER; fi
-    fi
+        [ "$pin_set" = true ] || return 0
+        "$adb" shell input text "$pin"; "$adb" shell input keyevent KEYCODE_ENTER
+        sleep "${UNLOCK_PAUSE:-2}"
+    done
 }
 
 # send <step>: start the step; prints how many probe lines there were before it.
