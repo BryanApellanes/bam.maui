@@ -8,6 +8,10 @@ Changed
 - The release job checks bamtk out at the commit in `build/release-bamtk.commit`, not bamtk's tip, so the framework built beside the signing key is fixed by the tagged commit. New `build/checkout-bamtk-pin.sh` refuses a pin that isn't a full commit id or isn't on bamtk's `bamtk` branch, and has its own test.
 - Release builds of the sample restore from a committed `packages.lock.json`; the release job restores in locked mode and fails if a package version or content hash would change. Debug builds don't read or write the file.
 - Every pull request's build job ends by restoring the release's inputs, so a pin or lock file that has fallen behind fails there, not at release.
+### Android Keystore failures don't repeat the OS's own text (bam.maui#103)
+
+Changed
+- `AndroidKeystorePlatform` reports the exception's type name, not its message, when key creation, key loading or a permission check fails. A failure's message becomes the `DeviceKeyError.Message` a caller may log, and Keystore text can quote the native key name, which embeds the scope (bam.encryption#79). Callers lose that detail: `NativeKeyException` is internal and only its message reaches them, so the OS text is now seen only under a debugger. A test parses every `NativeKeyException` construction in the adapters' source, requires each one to be read, and fails if an argument uses an exception's message or description properties, or `ex` itself other than `ex.GetType().Name` or the trailing inner exception. A message built in a local variable first isn't seen.
 
 ### The sample's release job runs only a toolchain it has checked (bam.maui#89)
 
