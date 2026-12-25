@@ -121,6 +121,18 @@ jobs:
           check "-p:SolutionFileName=bamtk.sln" -p:SolutionFileName=bamtk.sln
           if [ "$RUNNER_OS" = "Linux" ]; then
             check "no switch (Linux)"
+            # The Android opt-in counts only as a global property (bam.maui#91, from the bam.maui#90 review): exporting it,
+            # even with the private flag the props set when it is global, must still give net10.0 alone.
+            BamMauiAndroidOnLinux=true _BamMauiAndroidOnLinuxIsGlobal=true check "BamMauiAndroidOnLinux and _BamMauiAndroidOnLinuxIsGlobal exported (Linux)"
+            # The control: the same opt-in on the command line does add android, so the line above proves the export is ignored.
+            for project in bam.maui/bam.maui.csproj bam.maui.devicekeys/bam.maui.devicekeys.csproj; do
+              frameworks=$(dotnet msbuild "$project" -getProperty:TargetFrameworks -p:BamMauiAndroidOnLinux=true | tr -d '\r' | tail -1)
+              echo "$project, -p:BamMauiAndroidOnLinux=true (Linux): $frameworks"
+              if [ "$frameworks" != "net10.0;net10.0-android" ]; then
+                echo "::error::$project with -p:BamMauiAndroidOnLinux=true gives TargetFrameworks '$frameworks', not net10.0;net10.0-android"
+                exit 1
+              fi
+            done
           fi
 
       - name: Negative control - android can't restore (Windows)
