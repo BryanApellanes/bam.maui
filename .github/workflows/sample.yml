@@ -177,8 +177,10 @@ jobs:
         run: |
           # A Debug build normally leaves its assemblies out of the APK for fast deployment; embed them so a plain
           # adb install runs.
+          # On Linux the bam.maui libraries build net10.0 only unless asked for Android (bam.maui#91); without the switch
+          # the app would get no key store or native authenticator.
           dotnet build bam.maui.sample/bam.maui.sample.csproj -f net10.0-android -c Debug -nologo \
-            -p:EmbedAssembliesIntoApk=true -p:AndroidSdkDirectory="$ANDROID_HOME"
+            -p:EmbedAssembliesIntoApk=true -p:AndroidSdkDirectory="$ANDROID_HOME" -p:BamMauiAndroidOnLinux=true
           apk=$(ls bam.maui.sample/bin/Debug/net10.0-android/*-Signed.apk | head -1)
           [ -f "$apk" ] || { echo "::error::no signed APK"; exit 1; }
           echo "SMOKE_APK=$PWD/$apk" >> "$GITHUB_ENV"
