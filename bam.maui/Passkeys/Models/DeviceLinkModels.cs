@@ -8,6 +8,13 @@ public sealed record DeviceLinkRequest
 
     /// <summary>A coarse platform label, such as "Android phone".</summary>
     public required string Platform { get; init; }
+
+    /// <summary>
+    /// Names the type only: the device name is often the device's own, such as "Ada's Pixel", and must not reach a log through
+    /// string formatting.
+    /// </summary>
+    /// <returns>The type name.</returns>
+    public override string ToString() => nameof(DeviceLinkRequest);
 }
 
 /// <summary>
@@ -74,6 +81,13 @@ public sealed record DeviceLinkPreview
 
     /// <summary>The site's warning to show before approving (only approve a device you are holding), or null.</summary>
     public string? Warning { get; init; }
+
+    /// <summary>
+    /// Names the type only: the device name is often the person's own device name, and the link id can end a pending
+    /// request, so neither should reach a log through string formatting.
+    /// </summary>
+    /// <returns>The type name.</returns>
+    public override string ToString() => nameof(DeviceLinkPreview);
 }
 
 /// <summary>What the backend returns when an approval begins: assertion options for the signed-in account.</summary>

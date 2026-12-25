@@ -22,11 +22,11 @@ public class RedactedToStringShould : UnitTestMenuContainer
     private static readonly Type[] Redacted =
     [
         typeof(PasskeyRegistrationRequest), typeof(PasskeyRegistrationChallenge), typeof(PasskeyAdditionalRegistrationChallenge),
-        typeof(PasskeyAuthenticationChallenge), typeof(PasskeyProfile),
+        typeof(PasskeyAuthenticationChallenge), typeof(PasskeyProfile), typeof(PasskeySignIn), typeof(PasskeyCredential),
         typeof(PasskeyHandoverChallenge), typeof(PasskeyRecoveryChallenge), typeof(PasskeyPendingRecovery),
         typeof(WebAuthnCreationOptions), typeof(WebAuthnRequestOptions), typeof(WebAuthnRegistrationResponse), typeof(WebAuthnAssertionResponse),
         typeof(WebAuthnCredentialDescriptor), typeof(WebAuthnCreationRequest), typeof(WebAuthnAssertionRequest),
-        typeof(DeviceLinkTicket), typeof(DeviceLinkApproval)
+        typeof(DeviceLinkRequest), typeof(DeviceLinkTicket), typeof(DeviceLinkPreview), typeof(DeviceLinkApproval)
     ];
 
     private const string Marker = "redaction-marker";
@@ -66,7 +66,7 @@ public class RedactedToStringShould : UnitTestMenuContainer
         .TheTest
         .ShouldPass<SweepOutcome>((because, outcome) =>
         {
-            because.ItsTrue("the sweep covers all 17 redacted types", outcome.Checked == 17);
+            because.ItsTrue("the sweep covers all 21 redacted types", outcome.Checked == 21);
             because.ItsTrue($"each prints its type name only (got: {string.Join("; ", outcome.PrintsMore)})", outcome.PrintsMore.Count == 0);
         })
         .SoBeHappy()

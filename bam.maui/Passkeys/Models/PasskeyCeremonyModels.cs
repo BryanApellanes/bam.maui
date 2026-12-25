@@ -105,6 +105,10 @@ public sealed record PasskeySignIn
     /// sign-in so the person can cancel a recovery they didn't start; the sign-in screen shows it before handing over.
     /// </summary>
     public PasskeyPendingRecovery? PendingRecovery { get; init; }
+
+    /// <summary>Not the field values: the handle and display name are personal data and must not reach a log through string interpolation.</summary>
+    /// <returns>The type name.</returns>
+    public override string ToString() => nameof(PasskeySignIn);
 }
 
 /// <summary>
@@ -139,6 +143,13 @@ public sealed record PasskeyCredential
 
     /// <summary>Whether the passkey is the account's registered key set (its first passkey), if the backend reported it.</summary>
     public bool? IsRegisteredKeySet { get; init; }
+
+    /// <summary>
+    /// Not the field values: the credential id addresses the key, as <see cref="WebAuthnCredentialDescriptor"/> keeps it out of
+    /// logs, and the name and device can identify the person.
+    /// </summary>
+    /// <returns>The type name.</returns>
+    public override string ToString() => nameof(PasskeyCredential);
 }
 
 /// <summary>
