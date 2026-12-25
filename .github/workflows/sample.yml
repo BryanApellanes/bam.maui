@@ -1,4 +1,5 @@
-# Builds the white-label sample app (bam.maui#23) and runs the library tests on every pull request to main. A tag
+# Builds the white-label sample app (bam.maui#23) and runs the library tests on every pull request to main, and starts
+# the dev build on an Android emulator (bam.maui#48). A tag
 # sample-v* also publishes signed Android APKs (prod, test and dev) and a Windows zip to a GitHub Release, from the
 # release job only.
 # bam.maui builds inside bamtk (its framework references are bamtk's sibling submodules), so each job checks bamtk
@@ -127,6 +128,88 @@ jobs:
         working-directory: bamtk/submodules/bam.maui
         shell: bash
         run: dotnet build bam.maui.sample/bam.maui.sample.csproj -f net10.0-windows10.0.19041.0 -c Debug -nologo
+
+  emulator:
+    # bam.maui#48: install the dev sample on an Android 15 (API 35) emulator and check it starts, with a PIN set for the
+    # device-key steps. bam.maui#86 adds the device-key probe steps to this job. GitHub-hosted Linux runners have KVM,
+    # and this repository is public, so the minutes are free. No secrets, read-only token: this job runs branch code.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      SMOKE_PACKAGE: net.bamapps.passkeysample.dev
+    steps:
+      - name: Check out bamtk
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: BryanApellanes/bamtk
+          ref: bamtk
+          path: bamtk
+          submodules: false
+          persist-credentials: false
+
+      - name: Check out this repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: bamtk/submodules/bam.maui
+          persist-credentials: false
+
+      - name: Test the smoke script
+        working-directory: bamtk/submodules/bam.maui
+        run: bash build/emulator-smoke.test.sh
+
+      - name: Check out the framework bam.maui uses
+        working-directory: bamtk
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          bash submodules/bam.maui/build/init-framework.sh --depth 1
+
+      - name: Install .NET 10 and the Android workload
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/dotnet-install.sh" https://dot.net/v1/dotnet-install.sh
+          bash "$RUNNER_TEMP/dotnet-install.sh" --channel 10.0 --install-dir "$RUNNER_TEMP/dotnet"
+          echo "$RUNNER_TEMP/dotnet" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/dotnet/dotnet" workload install maui-android
+
+      - name: Build the dev sample APK
+        working-directory: bamtk/submodules/bam.maui
+        run: |
+          # A Debug build normally leaves its assemblies out of the APK for fast deployment; embed them so a plain
+          # adb install runs.
+          dotnet build bam.maui.sample/bam.maui.sample.csproj -f net10.0-android -c Debug -nologo \
+            -p:EmbedAssembliesIntoApk=true -p:AndroidSdkDirectory="$ANDROID_HOME"
+          apk=$(ls bam.maui.sample/bin/Debug/net10.0-android/*-Signed.apk | head -1)
+          [ -f "$apk" ] || { echo "::error::no signed APK"; exit 1; }
+          echo "SMOKE_APK=$PWD/$apk" >> "$GITHUB_ENV"
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Boot an API 35 emulator
+        run: |
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image="system-images;android-35;google_apis;x86_64"
+          yes | "$sdk/sdkmanager" --install platform-tools emulator "$image" > /dev/null
+          echo no | "$sdk/avdmanager" create avd -n smoke -k "$image" -d pixel_6 --force
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd smoke -no-window -no-audio -no-boot-anim -no-snapshot \
+            -gpu swiftshader_indirect -camera-back none > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          "$ANDROID_HOME/platform-tools/adb" wait-for-device
+          for _ in $(seq 1 120); do
+            [ "$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && { echo "booted"; exit 0; }
+            sleep 5
+          done
+          tail -40 "$RUNNER_TEMP/emulator.log"; echo "::error::the emulator didn't boot in 10 minutes"; exit 1
+
+      - name: Start the sample on the emulator
+        working-directory: bamtk/submodules/bam.maui
+        run: bash build/emulator-smoke.sh "$SMOKE_APK" "$SMOKE_PACKAGE"
+
+      - name: Stop the emulator
+        if: always()
+        run: adb emu kill > /dev/null 2>&1 || true
 
   release:
     # Tags only. It holds the write token and the signing key, and it builds only a commit that is on main.
