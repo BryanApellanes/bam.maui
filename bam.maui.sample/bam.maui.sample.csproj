@@ -16,6 +16,7 @@
 		     and Release builds prod unless -p:BamSampleLevel says otherwise. -->
 		<BamSampleLevel Condition="'$(BamSampleLevel)' == '' And '$(Configuration)' == 'Release'">prod</BamSampleLevel>
 		<BamSampleLevel Condition="'$(BamSampleLevel)' == ''">dev</BamSampleLevel>
+		<DefineConstants Condition="'$(BamSampleLevel)' != 'prod'">$(DefineConstants);BAM_SAMPLE_PROBE</DefineConstants>
 		<!-- Public and permanent once released: each level's id goes into that level's assetlinks.json.  dev and test
 		     carry a suffix so they install beside prod. -->
 		<ApplicationId Condition="'$(BamSampleLevel)' == 'prod'">net.bamapps.passkeysample</ApplicationId>
@@ -58,6 +59,8 @@
 		<MauiIcon Include="Resources\AppIcon\appicon.svg" ForegroundFile="Resources\AppIcon\appiconfg.svg" Color="#2457C5" />
 		<MauiSplashScreen Include="Resources\Splash\splash.svg" Color="#2457C5" BaseSize="128,128" />
 		<EmbeddedResource Include="samplesettings.$(BamSampleLevel).json" LogicalName="samplesettings.json" />
+		<!-- The scriptable device-key probe for the CI emulator job (bam.maui#86) is in dev and test builds only. -->
+		<Compile Remove="DeviceKeyProbe.cs" Condition="'$(BamSampleLevel)' == 'prod'" />
 	</ItemGroup>
 
 	<Target Name="BamSampleCheckLevel" BeforeTargets="PrepareForBuild">
