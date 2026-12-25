@@ -7,6 +7,11 @@
 Changed
 - A test sweeps the 17 types that must print their type name only, so that secrets, challenges, ceremony ids and personal data never reach a log through string formatting: the ceremony, key-set and device-link records, the WebAuthn payloads, and the native WebAuthn requests. A second test checks that a `PasskeyProfile` prints neither its email nor its display name. Nine of the 17 overrides had no test before.
 
+### A test keeps the link secret out of formatted text (bam.maui#46)
+
+Changed
+- `DeviceLinkTicket`, `DeviceLinkApproval` and an approved `DeviceLinkClaim` are pinned by a test never to print the link secret, id, code, address or WebAuthn options, directly or in an interpolated string. The overrides already shipped with device linking (bam.maui#40); nothing pinned them.
+
 ### A platform app never gets the net10.0 build silently (bam.maui#91)
 
 Added
