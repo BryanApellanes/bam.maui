@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Every redacted ToString is pinned by a test (bam.maui#96)
+
+Changed
+- A test sweeps the 17 types that must print their type name only, so that secrets, challenges, ceremony ids and personal data never reach a log through string formatting: the ceremony, key-set and device-link records, the WebAuthn payloads, and the native WebAuthn requests. A second test checks that a `PasskeyProfile` prints neither its email nor its display name. Nine of the 17 overrides had no test before.
+
 ### A platform app never gets the net10.0 build silently (bam.maui#91)
 
 Added
