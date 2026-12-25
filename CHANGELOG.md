@@ -7,6 +7,14 @@
 Added
 - An android, ios, maccatalyst or windows app that gets the platform-free `net10.0` build of the library fails to build, instead of running with no native passkey authenticator and no device-key store. The package checks apps that install it (`BAMMAUI005`): it carries an empty `buildTransitive` folder for each platform it was packed with, so only an app given the `net10.0` asset imports the check. An app referencing the libraries by project imports `build/BamMauiPlatformReference.targets` (`BAMMAUI004`); the sample does. Windows is checked only in a MAUI app (a WPF or WinForms host may construct `WindowsPasskeyAuthenticator` from `net10.0`), and `BamMauiAllowPlatformFreeBuild=true` opts an app out. `build/pack-nuget.sh` refuses a package whose `buildTransitive` folders don't mirror its `lib` folders. Seen when the sample was built for Android on Linux.
 
+### Stacked marks capped; name fixtures in the sample (bam.maui#74)
+
+Changed
+- The screens keep at most 8 combining marks (non-spacing, enclosing or spacing) in a row on one character of a server's text (a passkey's name and device, the signed-in name, a device link's device name, platform and warning) and drop the rest. On Windows each mark past what the font stacks drew as its own dotted circle, so a name of one letter and 127 marks wrapped a passkey row and ran off the edge of the approval question. Android stacks them in place and wasn't affected. Vietnamese, Hebrew with points and cantillation, Tibetan and Devanagari are unchanged.
+
+Added
+- Dev and test builds of the sample open on the passkey list or approval screen with fixture names (`--es fixture <key>` on Android, `--fixture <key>` on Windows), to check how names render without a backend. See the sample README.
+
 ### A scriptable device-key probe in the sample (bam.maui#86)
 
 Added

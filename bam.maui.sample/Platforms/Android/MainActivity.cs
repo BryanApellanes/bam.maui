@@ -20,11 +20,17 @@ public class MainActivity : MauiAppCompatActivity
     /// <inheritdoc />
     protected override void OnCreate(Bundle? savedInstanceState)
     {
+        bool fresh = savedInstanceState is null && Intent is { } launch && !launch.Flags.HasFlag(ActivityFlags.LaunchedFromHistory);
+        if (fresh)
+        {
+            // `--es fixture <key>` opens a fixture screen (bam.maui#74); the window is created during base.OnCreate.
+            Fixtures.SampleFixtures.Requested = Intent!.GetStringExtra(Fixtures.SampleFixtures.Extra);
+        }
         base.OnCreate(savedInstanceState);
-        if (savedInstanceState is null && Intent is { } intent && !intent.Flags.HasFlag(ActivityFlags.LaunchedFromHistory))
+        if (fresh)
         {
             // A task reopened from Recents comes back with its original intent; its step has already run.
-            Probes.Enqueue(intent.GetStringExtra(DeviceKeyProbe.Extra));
+            Probes.Enqueue(Intent!.GetStringExtra(DeviceKeyProbe.Extra));
         }
     }
 
@@ -33,6 +39,10 @@ public class MainActivity : MauiAppCompatActivity
     {
         base.OnNewIntent(intent);
         Probes.Enqueue(intent?.GetStringExtra(DeviceKeyProbe.Extra));
+        if (intent?.GetStringExtra(Fixtures.SampleFixtures.Extra) is string fixture)
+        {
+            (Microsoft.Maui.Controls.Application.Current as SampleApp)?.ShowFixture(fixture);
+        }
     }
 
     /// <inheritdoc />
