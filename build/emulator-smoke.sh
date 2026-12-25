@@ -29,8 +29,9 @@ wait_seconds="${SMOKE_WAIT:-120}"
 package_re="${package//./\\.}"
 # Each check reads all of adb's output before matching: grep -q stops at the first match, and under pipefail the
 # SIGPIPE adb then gets would turn a found crash into "no crash".
-# crashed: logcat holds the runtime's fatal-exception report for this package.
-crashed() { local log; log=$("$adb" logcat -d -s AndroidRuntime:E) || return 1; grep -E "Process: $package_re([^.[:alnum:]_]|$)" >/dev/null <<<"$log"; }
+# crashed: logcat holds the runtime's fatal-exception report for this package. Returns 2 when logcat can't be read,
+# so the final check can't mistake an unreadable log for a clean one.
+crashed() { local log; log=$("$adb" logcat -d -s AndroidRuntime:E) || return 2; grep -E "Process: $package_re([^.[:alnum:]_]|$)" >/dev/null <<<"$log"; }
 # resumed: the app's activity is the resumed one. Android sets this as it launches the activity, before the app
 # has finished onCreate or drawn anything, so on its own it doesn't mean the app started.
 resumed() { local out; out=$("$adb" shell dumpsys activity activities) || return 1; grep -E "(topResumedActivity|mResumedActivity|ResumedActivity)" <<<"$out" | grep -F "$package/" >/dev/null; }
@@ -51,7 +52,12 @@ done
 # A few more seconds after the first frame: a crash or exit soon after it still counts.
 [ "$started" = true ] && sleep "${SMOKE_SETTLE:-5}"
 
-if crashed; then
+crash_rc=0; crashed || crash_rc=$?
+if [ "$crash_rc" -eq 2 ]; then
+    echo "::error::couldn't read logcat to check $package for a crash"
+    exit 1
+fi
+if [ "$crash_rc" -eq 0 ]; then
     echo "::error::$package crashed on start"
     "$adb" logcat -d -s AndroidRuntime:E | tail -40
     exit 1

@@ -8,12 +8,13 @@ check() { if [ "$2" -eq 0 ]; then pass=$((pass+1)); echo "ok   $1"; else fail=$(
 pkg=net.bamapps.passkeysample.dev
 : >"$tmp/app.apk"
 
-# Stub adb. STUB acts out a device: started, crash, crash-other, never, dies, undrawn, long-crash, leaves. Every call is logged to $LOG.
+# Stub adb. STUB acts out a device: started, crash, crash-other, never, dies, undrawn, long-crash, leaves, no-logcat. Every call is logged to $LOG.
 cat >"$tmp/adb" <<'STUB'
 #!/usr/bin/env bash
 echo "$*" >>"$LOG"
 case "$*" in
   "logcat -d -s AndroidRuntime:E")
+    [ "$STUB" = no-logcat ] && exit 1
     case "$STUB" in
       crash) printf 'E AndroidRuntime: FATAL EXCEPTION: main\nE AndroidRuntime: Process: %s, PID: 42\n' "$PKG" ;;
       crash-other) printf 'E AndroidRuntime: FATAL EXCEPTION: main\nE AndroidRuntime: Process: %s.other, PID: 43\n' "$PKG" ;;
@@ -23,11 +24,11 @@ case "$*" in
     esac ;;
   "logcat -d -s ActivityTaskManager:I")
     case "$STUB" in
-      started|crash-other|dies|long-crash|leaves) echo "I ActivityTaskManager: Displayed $PKG/crc64.MainActivity for user 0: +2s100ms" ;;
+      started|crash-other|dies|long-crash|leaves|no-logcat) echo "I ActivityTaskManager: Displayed $PKG/crc64.MainActivity for user 0: +2s100ms" ;;
     esac ;;
   "shell dumpsys activity activities")
     case "$STUB" in
-      started|crash-other|dies|undrawn|long-crash) echo "  topResumedActivity=ActivityRecord{1 u0 $PKG/crc64.MainActivity t5}" ;;
+      started|crash-other|dies|undrawn|long-crash|no-logcat) echo "  topResumedActivity=ActivityRecord{1 u0 $PKG/crc64.MainActivity t5}" ;;
       leaves) # in front until the first-frame check has run, then gone from the foreground
         if grep -q ActivityTaskManager "$LOG"; then echo "  topResumedActivity=ActivityRecord{1 u0 com.android.launcher3/.Launcher t1}"
         else echo "  topResumedActivity=ActivityRecord{1 u0 $PKG/crc64.MainActivity t5}"; fi ;;
@@ -78,6 +79,10 @@ check "a crash with a long trace fails while the process is still alive" $?
 smoke leaves
 [ $rc -eq 1 ] && [[ "$out" == *"left the foreground after it started"* ]]
 check "an app that leaves the foreground after its first frame fails" $?
+
+smoke no-logcat
+[ $rc -eq 1 ] && [[ "$out" == *"couldn't read logcat"* ]]
+check "a crash log that can't be read fails instead of passing as no crash" $?
 
 grep -q "^logcat -d -s ActivityTaskManager:I$" "$tmp/log-started"
 check "the first-frame check reads Android's Displayed line" $?
