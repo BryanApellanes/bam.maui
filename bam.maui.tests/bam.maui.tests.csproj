@@ -28,6 +28,7 @@
     <Compile Include="..\bam.maui.sample\DeviceKeyPage.cs" Link="Sample\DeviceKeyPage.cs" />
     <Compile Include="..\bam.maui.sample\DeviceKeyProbe.cs" Link="Sample\DeviceKeyProbe.cs" />
     <Compile Include="..\bam.maui.sample\DeviceKeyProbeQueue.cs" Link="Sample\DeviceKeyProbeQueue.cs" />
+    <Compile Include="..\bam.maui.sample\Fixtures\*.cs" Link="Sample\Fixtures\%(Filename)%(Extension)" />
     <EmbeddedResource Include="..\bam.maui.sample\samplesettings.prod.json" LogicalName="samplesettings.json" Link="Sample\samplesettings.prod.json" />
     <EmbeddedResource Include="..\bam.maui.sample\samplesettings.test.json" LogicalName="samplesettings.test.json" Link="Sample\samplesettings.test.json" />
     <EmbeddedResource Include="..\bam.maui.sample\samplesettings.dev.json" LogicalName="samplesettings.dev.json" Link="Sample\samplesettings.dev.json" />
