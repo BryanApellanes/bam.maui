@@ -29,6 +29,14 @@ concurrency:
 env:
   BAM_ARG_STYLE: Posix
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  # The toolchain the release builds with (bam.maui#89), and the build job's release check too (bam.maui#102). Raise all
+  # three together: the SDK and workload set to ones the build and emulator jobs have passed with (their logs print
+  # "Installed version is" and "Installing workload version"), and the SDK's win-x64 zip SHA-512 from
+  # https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json. Then regenerate
+  # bam.maui.sample/packages.release.lock.json with that SDK: it holds the SDK's own packs.
+  RELEASE_DOTNET_SDK: 10.0.405
+  RELEASE_DOTNET_SDK_SHA512: 0f6f74b00a3a610520f722ae54ef00fdd5039df797eae23f42ed705a0d7d156759ca4aedbf888f5039d60d75e9a547e330e03e3f73a567a06c519fb09237c282
+  RELEASE_MAUI_WORKLOAD: 10.0.405.2
 
 jobs:
   build:
@@ -134,9 +142,16 @@ jobs:
         shell: bash
         run: dotnet build bam.maui.sample/bam.maui.sample.csproj -f net10.0-windows10.0.19041.0 -c Debug -nologo
 
-      # Last, because it moves the framework: the release's inputs must still restore, so a pin or lock file that has
-      # fallen behind fails here rather than at release (bam.maui#102).
-      - name: Check the release's bamtk pin and lock file
+      # Last, because it moves the framework: the release's inputs must still build, with the release's own toolchain,
+      # so a pin, lock file or toolchain that has fallen behind fails here rather than at release (bam.maui#102).
+      - name: Install the release's .NET SDK and MAUI workload
+        shell: pwsh
+        working-directory: bamtk/submodules/bam.maui
+        run: |
+          ./build/install-dotnet-verified.ps1 -SdkVersion $env:RELEASE_DOTNET_SDK -SdkSha512 $env:RELEASE_DOTNET_SDK_SHA512 `
+            -WorkloadVersion $env:RELEASE_MAUI_WORKLOAD -InstallDir "$env:RUNNER_TEMP\dotnet-release"
+
+      - name: Build the release's inputs (pinned bamtk, locked packages, release toolchain)
         working-directory: bamtk
         shell: bash
         run: |
@@ -144,7 +159,11 @@ jobs:
           bash submodules/bam.maui/build/checkout-bamtk-pin.sh submodules/bam.maui/build/release-bamtk.commit
           bash submodules/bam.maui/build/init-framework.sh --depth 1
           cd submodules/bam.maui
-          dotnet restore bam.maui.sample/bam.maui.sample.csproj -p:Configuration=Release -p:BamSampleLockedRestore=true -nologo
+          dotnet="$RUNNER_TEMP/dotnet-release/dotnet.exe"
+          bash build/release-lock.sh present
+          "$dotnet" build bam.maui.sample/bam.maui.sample.csproj -f net10.0-android -c Release -p:BamSampleLockedRestore=true -nologo
+          "$dotnet" build bam.maui.sample/bam.maui.sample.csproj -f net10.0-windows10.0.19041.0 -c Release -p:BamSampleLockedRestore=true -nologo
+          bash build/release-lock.sh unchanged
 
   emulator:
     # bam.maui#48: install the dev sample on an Android 15 (API 35) emulator, check it starts with a PIN set, then drive
@@ -175,6 +194,12 @@ jobs:
         run: |
           bash build/emulator-smoke.test.sh
           bash build/device-key-probe.test.sh
+
+      # On a release tag, smoke-test the framework the release ships, not bamtk's tip (bam.maui#102).
+      - name: Move bamtk to the commit a release names
+        if: startsWith(github.ref, 'refs/tags/sample-v')
+        working-directory: bamtk
+        run: bash submodules/bam.maui/build/checkout-bamtk-pin.sh submodules/bam.maui/build/release-bamtk.commit
 
       - name: Check out the framework bam.maui uses
         working-directory: bamtk
@@ -289,7 +314,7 @@ jobs:
 
       # The framework this bam.maui commit names (bam.maui#102), not bamtk's tip. Move build/release-bamtk.commit forward
       # only to a bamtk commit the build and emulator jobs have passed on, and Release-restore the sample in the same PR
-      # so its packages.lock.json matches. repo-ci's pointer chain doesn't touch this file.
+      # with the release SDK so packages.release.lock.json matches. repo-ci's pointer chain doesn't touch this file.
       - name: Move bamtk to the commit this release names
         working-directory: bamtk
         shell: bash
@@ -304,15 +329,13 @@ jobs:
           echo "BAMTK_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
 
       # This job later holds the signing key, so it runs only toolchain bits it has checked (bam.maui#89): see the script.
-      # Raise all three together: the SDK and workload set to ones the build and emulator jobs have passed with (their
-      # logs print "Installed version is" and "Installing workload version"), and the SDK's win-x64 zip SHA-512 from
-      # https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json.
+      # The pins are the RELEASE_* values at the top of this file.
       - name: Install the pinned .NET SDK and MAUI workload, after checking the SDK archive
         shell: pwsh
         working-directory: bamtk/submodules/bam.maui
         run: |
-          ./build/install-dotnet-verified.ps1 -SdkVersion 10.0.405 -WorkloadVersion 10.0.405.2 -InstallDir "$env:RUNNER_TEMP\dotnet" `
-            -SdkSha512 0f6f74b00a3a610520f722ae54ef00fdd5039df797eae23f42ed705a0d7d156759ca4aedbf888f5039d60d75e9a547e330e03e3f73a567a06c519fb09237c282
+          ./build/install-dotnet-verified.ps1 -SdkVersion $env:RELEASE_DOTNET_SDK -SdkSha512 $env:RELEASE_DOTNET_SDK_SHA512 `
+            -WorkloadVersion $env:RELEASE_MAUI_WORKLOAD -InstallDir "$env:RUNNER_TEMP\dotnet"
           "$env:RUNNER_TEMP\dotnet" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
       - name: Prepare the Android signing key
@@ -339,6 +362,7 @@ jobs:
         # key's fingerprint in its own assetlinks.json.
         run: |
           set -euo pipefail
+          bash build/release-lock.sh present
           for level in prod test dev; do
             dotnet publish bam.maui.sample/bam.maui.sample.csproj -f net10.0-android -c Release -p:BamSampleLevel=$level \
               -p:BamSampleLockedRestore=true -o "$RUNNER_TEMP/android-$level" -nologo
@@ -355,6 +379,7 @@ jobs:
         run: |
           dotnet publish bam.maui.sample/bam.maui.sample.csproj -f net10.0-windows10.0.19041.0 -c Release -p:BamSampleLevel=prod \
             -p:BamSampleLockedRestore=true -o "$RUNNER_TEMP/windows" -nologo
+          bash build/release-lock.sh unchanged
 
       - name: Publish the release
         shell: bash

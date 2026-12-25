@@ -44,12 +44,14 @@
 		<WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
 	</PropertyGroup>
 
-	<!-- Release builds restore from packages.lock.json, so the packages built beside the signing key are the ones this
-	     commit names, down to their content hashes (bam.maui#102).  The release job passes -p:BamSampleLockedRestore=true
-	     and fails if restore would change the file; a local Release build rewrites it, which is how it's updated.  Debug
-	     builds leave it alone: they restore without the Windows runtime identifier, so their lock file would differ. -->
+	<!-- Release builds restore from packages.release.lock.json, so the packages built beside the signing key are the
+	     ones this commit names, down to their content hashes (bam.maui#102).  The release job passes
+	     -p:BamSampleLockedRestore=true and fails if restore would change the file; a local Release build with the
+	     release's pinned SDK rewrites it, which is how it's updated (the SDK's own packs are in it).  It isn't named
+	     packages.lock.json because NuGet reads and rewrites that name on every restore, Debug included. -->
 	<PropertyGroup Condition="'$(Configuration)' == 'Release'">
 		<RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+		<NuGetLockFilePath>$(MSBuildProjectDirectory)/packages.release.lock.json</NuGetLockFilePath>
 		<RestoreLockedMode Condition="'$(BamSampleLockedRestore)' == 'true'">true</RestoreLockedMode>
 	</PropertyGroup>
 

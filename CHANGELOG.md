@@ -5,9 +5,11 @@
 ### The sample's release builds a framework and package set its tag names (bam.maui#102)
 
 Changed
-- The release job checks bamtk out at the commit in `build/release-bamtk.commit`, not bamtk's tip, so the framework built beside the signing key is fixed by the tagged commit. New `build/checkout-bamtk-pin.sh` refuses a pin that isn't a full commit id or isn't on bamtk's `bamtk` branch, and has its own test.
-- Release builds of the sample restore from a committed `packages.lock.json`; the release job restores in locked mode and fails if a package version or content hash would change. Debug builds don't read or write the file.
-- Every pull request's build job ends by restoring the release's inputs, so a pin or lock file that has fallen behind fails there, not at release.
+- The release job checks bamtk out at the commit in `build/release-bamtk.commit`, not bamtk's tip, so the framework built beside the signing key is fixed by the tagged commit. New `build/checkout-bamtk-pin.sh` refuses a pin that isn't a full commit id or isn't on bamtk's `bamtk` branch, and has its own test. On a release tag the emulator smoke test builds the pinned commit too.
+- Release builds of the sample restore from a committed `packages.release.lock.json`, generated with the release's pinned SDK. The release job restores in locked mode and fails if a listed package's version or content hash would change. New `build/release-lock.sh` fails it as well if the file is missing or the build changed it, since locked mode writes a new one when there's none. Debug builds don't read the file. The runtime and Windows SDK packs aren't in it; the pinned SDK fixes their versions.
+- The release toolchain pins moved to `RELEASE_*` values at the top of `sample.yml`, shared with the build job.
+- Every pull request's build job ends by installing the release's toolchain and building the sample in Release for Android and Windows, against the pinned bamtk with the lock file in locked mode.
+
 ### Android Keystore failures don't repeat the OS's own text (bam.maui#103)
 
 Changed
