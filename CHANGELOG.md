@@ -7,6 +7,11 @@
 Changed
 - `NativeDeviceKeyStore`'s `AlreadyExists` and `KeyInvalidated` messages name the alias only ("A key 'phone' already exists in this scope."). A scope can be an account or derived handle, so it must not reach a log; bam.encryption makes the same change for its own stores and `DeviceKeyId.ToString()`.
 
+### Sign-in results, passkey records and link requests no longer print their fields (bam.maui#98)
+
+Changed
+- `PasskeySignIn`, `PasskeyCredential`, `DeviceLinkRequest` and `DeviceLinkPreview` print their type name only, so a handle, display name, credential id, passkey name, device name or link id can't reach a log through string formatting. A device name is often the device's own ("Ada's Pixel"), and the link flow also uses it as the new passkey's name. All four join the redaction sweep (21 types). Code that relied on the generated text, such as a debugger's default view, now shows the type name.
+
 ### Every redacted ToString is pinned by a test (bam.maui#96)
 
 Changed
