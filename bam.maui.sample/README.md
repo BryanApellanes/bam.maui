@@ -77,6 +77,20 @@ adb logcat -d -s BamProbe:I
 
 Wait for the prompt before typing the PIN or pressing Back: look for its title, `Sign the probe's challenge`, in a fresh `uiautomator dump`. Delete `/sdcard/ui.xml` before each dump, or a failed dump leaves an old file to read. A key pressed before the prompt is up doesn't reach it. An emulator makes `Software` keys whose attestation chain roots in a software key, so check `protection`, never StrongBox. Install a Debug APK built with `-p:EmbedAssembliesIntoApk=true`; without it, Fast Deployment leaves the assemblies out and the app exits on launch.
 
+## Name fixtures (dev and test builds)
+
+Dev and test builds can open on the real passkey list or device-approval screen, fed fixture names instead of a backend, to check how names render (bam.maui#74). Nothing is signed in and no request is sent.
+
+- Android: `adb shell am start -n <package>/<activity> --es fixture <key>`. Sent to a running app, it replaces the screen.
+- Windows: run `bam.maui.sample.exe --fixture <key>`.
+
+| Key | Screen |
+|---|---|
+| `list` | The passkey list, one row per fixture name, each also the row's device name |
+| `approve-<name>` | The approval question about a device with that name; tap Approve for the approved title |
+
+Names: `marks-20`, `marks-60` and `marks-127` (Z with that many marks, cycling U+0336, U+0301, U+0489), `marks-spacing` (Z with 14 runs of 8 U+0301 and a spacing U+0903), `rtl-hebrew`, `rtl-arabic`, `vietnamese` (decomposed), `hebrew-niqqud`, `devanagari`. The screens clean names first, so a stacked name shows at most 8 marks. Prod builds don't contain the fixtures.
+
 ## Build
 The sample builds inside bamtk, where the framework libraries are sibling submodules:
 ```bash

@@ -82,9 +82,10 @@ Text the screens show is cleaned after its length is checked: a passkey's `name`
 - turns control characters and line or paragraph separators into a space;
 - drops format characters (Unicode Cf: bidi overrides and isolates, zero-width spaces, the byte-order mark, tags). It keeps the ones that are part of what is written: a zero-width joiner or non-joiner between two kept characters (emoji sequences, Persian and Indic spelling), the tags of an emoji flag sequence, and the prepended concatenation marks that render, such as the Arabic number sign;
 - collapses runs of whitespace and trims;
+- keeps at most 8 combining marks (Unicode Mn, Me and Mc) in a row on one character and drops the rest, before the joiner rule above. A spacing mark extends the character, so it counts. Writing stays within 8 (Vietnamese 2, Hebrew with points and cantillation up to 5, an Indic syllable restarts at each consonant, the longest Tibetan stacks exactly 8); Windows draws each mark past what a font stacks as its own dotted circle, so a letter with 127 marks would fill a row;
 - treats a value with nothing visible left as absent: only combining marks, or only blank-looking characters, such as the Hangul fillers, the blank braille pattern and U+1D159.
 
-Combining marks on a letter and look-alike letters are not cleaned. The built-in screens clean these fields again (for a custom `IPasskeyBackend` or `IDeviceLinkBackend` that doesn't), and isolate a name they put into a sentence (U+2068 ... U+2069), so a right-to-left name can't reorder the sentence's own words. Identifiers (`handle`, ids, URLs) are never cleaned; they have to match exactly.
+Look-alike letters are not cleaned. The built-in screens clean these fields again (for a custom `IPasskeyBackend` or `IDeviceLinkBackend` that doesn't), and isolate a name they put into a sentence (U+2068 ... U+2069), so a right-to-left name can't reorder the sentence's own words. Identifiers (`handle`, ids, URLs) are never cleaned; they have to match exactly.
 
 ## Sign-up
 
