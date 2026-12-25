@@ -8,7 +8,7 @@ check() { if [ "$2" -eq 0 ]; then pass=$((pass+1)); echo "ok   $1"; else fail=$(
 pkg=net.bamapps.passkeysample.dev
 : >"$tmp/app.apk"
 
-# Stub adb. STUB acts out a device: started, crash, crash-other, never, dies. Every call is logged to $LOG.
+# Stub adb. STUB acts out a device: started, crash, crash-other, never, dies, undrawn, long-crash, leaves. Every call is logged to $LOG.
 cat >"$tmp/adb" <<'STUB'
 #!/usr/bin/env bash
 echo "$*" >>"$LOG"
@@ -17,10 +17,20 @@ case "$*" in
     case "$STUB" in
       crash) printf 'E AndroidRuntime: FATAL EXCEPTION: main\nE AndroidRuntime: Process: %s, PID: 42\n' "$PKG" ;;
       crash-other) printf 'E AndroidRuntime: FATAL EXCEPTION: main\nE AndroidRuntime: Process: %s.other, PID: 43\n' "$PKG" ;;
+      long-crash) # a full-length trace, written a line at a time the way a real report streams out
+        echo "E AndroidRuntime: FATAL EXCEPTION: main"; echo "E AndroidRuntime: Process: $PKG, PID: 44"
+        for i in $(seq 1 200); do echo "E AndroidRuntime:   at Frame$i.Method(Source:$i)"; sleep 0.001; done ;;
+    esac ;;
+  "logcat -d -s ActivityTaskManager:I")
+    case "$STUB" in
+      started|crash-other|dies|long-crash|leaves) echo "I ActivityTaskManager: Displayed $PKG/crc64.MainActivity for user 0: +2s100ms" ;;
     esac ;;
   "shell dumpsys activity activities")
     case "$STUB" in
-      started|crash-other|dies) echo "  topResumedActivity=ActivityRecord{1 u0 $PKG/crc64.MainActivity t5}" ;;
+      started|crash-other|dies|undrawn|long-crash) echo "  topResumedActivity=ActivityRecord{1 u0 $PKG/crc64.MainActivity t5}" ;;
+      leaves) # in front until the first-frame check has run, then gone from the foreground
+        if grep -q ActivityTaskManager "$LOG"; then echo "  topResumedActivity=ActivityRecord{1 u0 com.android.launcher3/.Launcher t1}"
+        else echo "  topResumedActivity=ActivityRecord{1 u0 $PKG/crc64.MainActivity t5}"; fi ;;
       *) echo "  topResumedActivity=ActivityRecord{1 u0 com.android.launcher3/.Launcher t1}" ;;
     esac ;;
   "shell pidof $PKG") case "$STUB" in dies) ;; *) echo 4242 ;; esac ;;
@@ -56,6 +66,21 @@ check "an app that never reaches the foreground fails" $?
 smoke dies
 [ $rc -eq 1 ] && [[ "$out" == *"isn't running after it started"* ]]
 check "an app whose process is gone after it started fails" $?
+
+smoke undrawn
+[ $rc -eq 1 ] && [[ "$out" == *"didn't draw its first frame within 3s"* ]]
+check "an app that's resumed but never draws its first frame fails" $?
+
+smoke long-crash
+[ $rc -eq 1 ] && [[ "$out" == *"crashed on start"* ]]
+check "a crash with a long trace fails while the process is still alive" $?
+
+smoke leaves
+[ $rc -eq 1 ] && [[ "$out" == *"left the foreground after it started"* ]]
+check "an app that leaves the foreground after its first frame fails" $?
+
+grep -q "^logcat -d -s ActivityTaskManager:I$" "$tmp/log-started"
+check "the first-frame check reads Android's Displayed line" $?
 
 out=$(ADB="$tmp/adb" bash "$here/emulator-smoke.sh" "$tmp/missing.apk" "$pkg" 2>&1); rc=$?
 [ $rc -eq 2 ] && [[ "$out" == *"no APK at"* ]]
