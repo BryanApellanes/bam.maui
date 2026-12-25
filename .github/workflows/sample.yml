@@ -278,13 +278,15 @@ jobs:
           bash submodules/bam.maui/build/init-framework.sh --depth 1
           echo "BAMTK_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
 
-      - name: Install .NET 10 and the MAUI workload
+      # This job later holds the signing key, so it runs only toolchain bits it has checked (bam.maui#89): see the script.
+      # Raise the two versions together, to an SDK and workload set the build and emulator jobs have passed with (their
+      # logs print "Installed version is" and "Installing workload version").
+      - name: Install the pinned .NET SDK and MAUI workload, after checking the install script
         shell: pwsh
+        working-directory: bamtk/submodules/bam.maui
         run: |
-          Invoke-WebRequest -Uri https://dot.net/v1/dotnet-install.ps1 -OutFile "$env:RUNNER_TEMP\dotnet-install.ps1"
-          & "$env:RUNNER_TEMP\dotnet-install.ps1" -Channel 10.0 -InstallDir "$env:RUNNER_TEMP\dotnet"
+          ./build/install-dotnet-verified.ps1 -SdkVersion 10.0.405 -WorkloadVersion 10.0.405.2 -InstallDir "$env:RUNNER_TEMP\dotnet"
           "$env:RUNNER_TEMP\dotnet" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-          & "$env:RUNNER_TEMP\dotnet\dotnet.exe" workload install maui
 
       - name: Prepare the Android signing key
         shell: bash
