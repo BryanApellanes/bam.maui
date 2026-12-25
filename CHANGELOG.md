@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### The sample's release job runs only a toolchain it has checked (bam.maui#89)
+
+Changed
+- The `release` job installs .NET with `build/install-dotnet-verified.ps1`, because it holds the signing key afterwards.
+  - It downloads the SDK zip from Microsoft's release URL and checks it against a pinned SHA-512 before reading any of it. The hash pins the exact bytes, so `dotnet-install.ps1` isn't used: it unpacks before anything could check the archive, and it doesn't keep entries inside its target folder.
+  - The zip is unpacked with `ZipFile.ExtractToDirectory`, which refuses an entry that would land outside the install folder.
+  - SDK 10.0.405 and MAUI workload set 10.0.405.2 are installed by exact version, and the job fails if anything else got installed.
+
 ### Device-key failures name the key's alias, never its scope (bam.encryption#79)
 
 Changed
