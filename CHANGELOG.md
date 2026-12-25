@@ -5,7 +5,7 @@
 ### A platform app never gets the net10.0 build silently (bam.maui#91)
 
 Added
-- An android, ios, maccatalyst or windows app that gets the platform-free `net10.0` build of the library fails to build, instead of running with no native passkey authenticator and no device-key store. The package checks apps that install it (`BAMMAUI005`): it carries an empty `buildTransitive` folder for each platform it was packed with, so only an app given the `net10.0` asset imports the check. An app referencing the libraries by project imports `build/BamMauiPlatformReference.targets` (`BAMMAUI004`); the sample does. Seen when the sample was built for Android on Linux.
+- An android, ios, maccatalyst or windows app that gets the platform-free `net10.0` build of the library fails to build, instead of running with no native passkey authenticator and no device-key store. The package checks apps that install it (`BAMMAUI005`): it carries an empty `buildTransitive` folder for each platform it was packed with, so only an app given the `net10.0` asset imports the check. An app referencing the libraries by project imports `build/BamMauiPlatformReference.targets` (`BAMMAUI004`); the sample does. Windows is checked only in a MAUI app (a WPF or WinForms host may construct `WindowsPasskeyAuthenticator` from `net10.0`), and `BamMauiAllowPlatformFreeBuild=true` opts an app out. `build/pack-nuget.sh` refuses a package whose `buildTransitive` folders don't mirror its `lib` folders. Seen when the sample was built for Android on Linux.
 
 ### A scriptable device-key probe in the sample (bam.maui#86)
 

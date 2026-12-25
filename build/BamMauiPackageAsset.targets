@@ -4,12 +4,15 @@
      that got the platform-free net10.0 asset.  A platform app (android, ios, maccatalyst or windows) that did would have
      no native passkey authenticator, so it fails with BAMMAUI005 instead.  Within the four, that happens only for a
      windows app below windows10.0.19041.0, or with a package packed without a platform (BAMMAUI002 refuses that unless
-     -p:BamAllowPartialPack=true).  A net10.0 app or library, such as a test project, is unaffected. -->
+     -p:BamAllowPartialPack=true), or for an app built with an older platform workload than the package.  A net10.0 app
+     or library, such as a test project, is unaffected.  Windows is checked only in a MAUI app (UseMaui): a WPF or
+     WinForms host may construct WindowsPasskeyAuthenticator from the net10.0 build itself.  An app that means to use
+     the net10.0 build sets BamMauiAllowPlatformFreeBuild to true. -->
 <Project>
 
 	<Target Name="BamMauiRefusePlatformFreePackageAsset" BeforeTargets="ResolveAssemblyReferences;Build"
-	        Condition="'$(TargetPlatformIdentifier)' == 'android' Or '$(TargetPlatformIdentifier)' == 'ios' Or '$(TargetPlatformIdentifier)' == 'maccatalyst' Or '$(TargetPlatformIdentifier)' == 'windows'">
-		<Error Code="BAMMAUI005" Text="$(MSBuildProjectName) ($(TargetFramework)) got the platform-free net10.0 build of BamToolkit.Maui.Passkeys, which has no native passkey authenticator: the package has no build for this target. A windows app needs windows10.0.19041.0 or later; an android, ios or maccatalyst app needs a package that was packed with every platform (a partial pack, made with -p:BamAllowPartialPack=true, isn't for publishing)." />
+	        Condition="'$(BamMauiAllowPlatformFreeBuild)' != 'true' And ('$(TargetPlatformIdentifier)' == 'android' Or '$(TargetPlatformIdentifier)' == 'ios' Or '$(TargetPlatformIdentifier)' == 'maccatalyst' Or ('$(TargetPlatformIdentifier)' == 'windows' And '$(UseMaui)' == 'true'))">
+		<Error Code="BAMMAUI005" Text="$(MSBuildProjectName) ($(TargetFramework)) got the platform-free net10.0 build of BamToolkit.Maui.Passkeys, which has no native passkey authenticator: the package has no build for this target. A MAUI windows app needs windows10.0.19041.0 or later. An android, ios or maccatalyst app needs a platform workload at least as new as the package's, and a package packed with every platform (a partial pack, made with -p:BamAllowPartialPack=true, isn't for publishing). To use the net10.0 build on purpose, set BamMauiAllowPlatformFreeBuild to true." />
 	</Target>
 
 </Project>
