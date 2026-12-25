@@ -44,6 +44,15 @@
 		<WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
 	</PropertyGroup>
 
+	<!-- Release builds restore from packages.lock.json, so the packages built beside the signing key are the ones this
+	     commit names, down to their content hashes (bam.maui#102).  The release job passes -p:BamSampleLockedRestore=true
+	     and fails if restore would change the file; a local Release build rewrites it, which is how it's updated.  Debug
+	     builds leave it alone: they restore without the Windows runtime identifier, so their lock file would differ. -->
+	<PropertyGroup Condition="'$(Configuration)' == 'Release'">
+		<RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+		<RestoreLockedMode Condition="'$(BamSampleLockedRestore)' == 'true'">true</RestoreLockedMode>
+	</PropertyGroup>
+
 	<!-- Release signing for Android comes from the environment (CI secrets, or the local secrets hand-off); nothing about
 	     the key is in the repo.  Without the variables the build is debug-signed. -->
 	<PropertyGroup Condition="'$(Configuration)' == 'Release' And '$(BAM_SAMPLE_KEYSTORE)' != ''">

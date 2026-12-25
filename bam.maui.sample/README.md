@@ -100,6 +100,11 @@ dotnet build bam.maui.sample/bam.maui.sample.csproj -f net10.0-windows10.0.19041
 
 The `sample` workflow builds both on every pull request, read-only and with no secrets. A `sample-v*` tag on a commit that's on `main` runs the release job, which publishes a Release with a signed APK for each level and the Windows zip. That job alone has write access and the signing key, from the `sample-release` environment, and it waits for the owner to approve each run. The release notes give the bamtk commit and each asset's SHA-256. Before it touches the key, the job installs a pinned .NET SDK and MAUI workload set with `build/install-dotnet-verified.ps1`, which downloads the SDK zip from Microsoft's release URL, checks it against a pinned SHA-512 before reading any of it, and unpacks it only inside its install folder (bam.maui#89). To move the release to a newer toolchain, raise the SDK version, its SHA-512 and the workload set in `sample.yml` together, to ones the build and emulator jobs have passed with.
 
+The framework and packages are fixed by the tagged commit too (bam.maui#102):
+- **bamtk:** the job checks bamtk out at the commit in `build/release-bamtk.commit`, refusing one that isn't on bamtk's `bamtk` branch, and the framework libraries follow that commit's submodule pointers. The other jobs build bamtk's tip, so they show early when the framework moves.
+- **NuGet:** Release builds restore from `bam.maui.sample/packages.lock.json`, and the job fails if a package or its content hash would differ.
+- **Moving them:** in one PR, set `build/release-bamtk.commit` to a bamtk commit the build and emulator jobs have passed on, then run `dotnet restore bam.maui.sample/bam.maui.sample.csproj -p:Configuration=Release` on Windows against that bamtk and commit the rewritten lock file. Every pull request's build job checks that both still restore.
+
 Release builds are signed with the key whose fingerprint is in the sign-in domain's `assetlinks.json`:
 - **CI:** the key comes from the `sample-release` environment's secrets, not repository secrets, so only a run on a `sample-v*` tag that the owner approves can read it.
 - **Local:** set `BAM_SAMPLE_KEYSTORE`, `BAM_SAMPLE_KEY_ALIAS`, `BAM_SAMPLE_KEYSTORE_PASSWORD` and `BAM_SAMPLE_KEY_PASSWORD`.

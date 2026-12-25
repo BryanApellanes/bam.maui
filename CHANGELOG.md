@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### The sample's release builds a framework and package set its tag names (bam.maui#102)
+
+Changed
+- The release job checks bamtk out at the commit in `build/release-bamtk.commit`, not bamtk's tip, so the framework built beside the signing key is fixed by the tagged commit. New `build/checkout-bamtk-pin.sh` refuses a pin that isn't a full commit id or isn't on bamtk's `bamtk` branch, and has its own test.
+- Release builds of the sample restore from a committed `packages.lock.json`; the release job restores in locked mode and fails if a package version or content hash would change. Debug builds don't read or write the file.
+- Every pull request's build job ends by restoring the release's inputs, so a pin or lock file that has fallen behind fails there, not at release.
+
 ### The sample's release job runs only a toolchain it has checked (bam.maui#89)
 
 Changed

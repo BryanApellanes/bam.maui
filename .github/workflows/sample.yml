@@ -58,6 +58,11 @@ jobs:
           git config --global url."https://github.com/".insteadOf "git@github.com:"
           bash submodules/bam.maui/build/init-framework.sh --depth 1
 
+      - name: Test the bamtk pin script
+        working-directory: bamtk/submodules/bam.maui
+        shell: bash
+        run: bash build/checkout-bamtk-pin.test.sh
+
       - name: Install .NET 10 and the MAUI workload
         shell: pwsh
         run: |
@@ -128,6 +133,18 @@ jobs:
         working-directory: bamtk/submodules/bam.maui
         shell: bash
         run: dotnet build bam.maui.sample/bam.maui.sample.csproj -f net10.0-windows10.0.19041.0 -c Debug -nologo
+
+      # Last, because it moves the framework: the release's inputs must still restore, so a pin or lock file that has
+      # fallen behind fails here rather than at release (bam.maui#102).
+      - name: Check the release's bamtk pin and lock file
+        working-directory: bamtk
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash submodules/bam.maui/build/checkout-bamtk-pin.sh submodules/bam.maui/build/release-bamtk.commit
+          bash submodules/bam.maui/build/init-framework.sh --depth 1
+          cd submodules/bam.maui
+          dotnet restore bam.maui.sample/bam.maui.sample.csproj -p:Configuration=Release -p:BamSampleLockedRestore=true -nologo
 
   emulator:
     # bam.maui#48: install the dev sample on an Android 15 (API 35) emulator, check it starts with a PIN set, then drive
@@ -270,6 +287,14 @@ jobs:
           set -euo pipefail
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$GITHUB_REF_NAME points at a commit that isn't on main."; exit 1; }
 
+      # The framework this bam.maui commit names (bam.maui#102), not bamtk's tip. Move build/release-bamtk.commit forward
+      # only to a bamtk commit the build and emulator jobs have passed on, and Release-restore the sample in the same PR
+      # so its packages.lock.json matches. repo-ci's pointer chain doesn't touch this file.
+      - name: Move bamtk to the commit this release names
+        working-directory: bamtk
+        shell: bash
+        run: bash submodules/bam.maui/build/checkout-bamtk-pin.sh submodules/bam.maui/build/release-bamtk.commit
+
       - name: Check out the framework bam.maui uses
         working-directory: bamtk
         shell: bash
@@ -315,7 +340,8 @@ jobs:
         run: |
           set -euo pipefail
           for level in prod test dev; do
-            dotnet publish bam.maui.sample/bam.maui.sample.csproj -f net10.0-android -c Release -p:BamSampleLevel=$level -o "$RUNNER_TEMP/android-$level" -nologo
+            dotnet publish bam.maui.sample/bam.maui.sample.csproj -f net10.0-android -c Release -p:BamSampleLevel=$level \
+              -p:BamSampleLockedRestore=true -o "$RUNNER_TEMP/android-$level" -nologo
           done
 
       - name: Remove the signing key
@@ -326,7 +352,9 @@ jobs:
       - name: Build Windows (prod level, self-contained)
         working-directory: bamtk/submodules/bam.maui
         shell: bash
-        run: dotnet publish bam.maui.sample/bam.maui.sample.csproj -f net10.0-windows10.0.19041.0 -c Release -p:BamSampleLevel=prod -o "$RUNNER_TEMP/windows" -nologo
+        run: |
+          dotnet publish bam.maui.sample/bam.maui.sample.csproj -f net10.0-windows10.0.19041.0 -c Release -p:BamSampleLevel=prod \
+            -p:BamSampleLockedRestore=true -o "$RUNNER_TEMP/windows" -nologo
 
       - name: Publish the release
         shell: bash
