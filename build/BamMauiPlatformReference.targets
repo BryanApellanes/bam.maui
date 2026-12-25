@@ -1,0 +1,21 @@
+<!-- For an app that references bam.maui or bam.maui.devicekeys by project (bam.maui#91).  Import it in the app's project
+     file.  A platform app (android, ios, maccatalyst or windows) whose reference to one of those libraries resolves to
+     the plain net10.0 build gets no native passkey authenticator and no device-key store, and nothing says so at build
+     time: passkeys then report unsupported and NativeDeviceKeyStore.ForThisDevice() returns null.  That happens when the
+     library didn't build the app's platform: on Linux without -p:BamMauiAndroidOnLinux=true, with a global
+     -p:BamPlatformTargets=false or -p:BamMauiPlatformTargets=false, or for a windows app below windows10.0.19041.0.
+     This turns it into build error BAMMAUI004.  The NuGet package carries the same check for apps that install it. -->
+<Project>
+
+	<Target Name="BamMauiRefusePlatformFreeReference" AfterTargets="_GetProjectReferenceTargetFrameworkProperties"
+	        Condition="'$(TargetPlatformIdentifier)' == 'android' Or '$(TargetPlatformIdentifier)' == 'ios' Or '$(TargetPlatformIdentifier)' == 'maccatalyst' Or '$(TargetPlatformIdentifier)' == 'windows'">
+		<ItemGroup>
+			<!-- NearestTargetFramework is what the SDK picked from the library's TargetFrameworks for this app's target. -->
+			<_BamMauiPlatformFreeReference Include="@(_MSBuildProjectReferenceExistent)"
+			        Condition="('%(Filename)' == 'bam.maui' Or '%(Filename)' == 'bam.maui.devicekeys') And '%(_MSBuildProjectReferenceExistent.NearestTargetFramework)' != '' And !$([System.String]::Copy('%(_MSBuildProjectReferenceExistent.NearestTargetFramework)').Contains('-'))" />
+		</ItemGroup>
+		<Error Code="BAMMAUI004" Condition="'@(_BamMauiPlatformFreeReference)' != ''"
+		       Text="$(MSBuildProjectName) ($(TargetFramework)) would get the platform-free net10.0 build of @(_BamMauiPlatformFreeReference->'%(Filename)', ' and '), which has no native passkey authenticator or device-key store: no $(TargetPlatformIdentifier) build was made. On Linux, pass -p:BamMauiAndroidOnLinux=true for android (Apple targets need macOS or Windows). Don't pass -p:BamPlatformTargets=false or -p:BamMauiPlatformTargets=false to an app build. A windows app needs windows10.0.19041.0 or later." />
+	</Target>
+
+</Project>

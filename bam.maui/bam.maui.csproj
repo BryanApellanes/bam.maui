@@ -52,10 +52,32 @@
 
 	<ItemGroup>
 		<None Include="README.md" Pack="true" PackagePath="\" />
+		<!-- bam.maui#91: an app that gets this package's platform-free net10.0 asset on a platform target fails with
+		     BAMMAUI005 instead of running with no native authenticator.  NuGet picks the buildTransitive folder by the same
+		     nearest-framework rule as lib, so each platform target gets an empty folder (BamMauiPackPlatformPlaceholder,
+		     below) and only a net10.0 pick imports the check. -->
+		<None Include="..\build\BamMauiPackageAsset.targets" Pack="true" PackagePath="buildTransitive\net10.0\$(PackageId).targets" />
 	</ItemGroup>
 
 	<ItemGroup>
 		<ProjectReference Include="$(BamFrameworkRoot)bam.base\bam.base\bam.base.csproj" />
 	</ItemGroup>
+
+	<!-- One empty buildTransitive folder per platform target the pack builds, named like that target's lib folder
+	     (net10.0-android36.0: the platform version is the installed workload's, so it is read here, per target).  A
+	     partial pack (BAMMAUI003) then has no folder for a missing platform, and that platform's apps import the check. -->
+	<PropertyGroup>
+		<TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);BamMauiPackPlatformPlaceholder</TargetsForTfmSpecificContentInPackage>
+	</PropertyGroup>
+
+	<Target Name="BamMauiPackPlatformPlaceholder">
+		<PropertyGroup>
+			<_BamMauiPackageFolder>$(TargetFramework)</_BamMauiPackageFolder>
+			<_BamMauiPackageFolder Condition="'$([MSBuild]::GetTargetPlatformVersion($(TargetFramework)))' == '0.0'">$(TargetFramework)$(TargetPlatformVersion)</_BamMauiPackageFolder>
+		</PropertyGroup>
+		<ItemGroup Condition="'$(TargetPlatformIdentifier)' != ''">
+			<TfmSpecificPackageFile Include="..\build\_._" PackagePath="buildTransitive\$(_BamMauiPackageFolder)" />
+		</ItemGroup>
+	</Target>
 
 </Project>

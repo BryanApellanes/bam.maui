@@ -78,4 +78,7 @@
 		<ProjectReference Include="$(BamFrameworkRoot)bam.base\bam.base\bam.base.csproj" />
 	</ItemGroup>
 
+	<!-- Fail the build instead of shipping a sample with no native code when a library didn't build this platform (bam.maui#91). -->
+	<Import Project="..\build\BamMauiPlatformReference.targets" />
+
 </Project>

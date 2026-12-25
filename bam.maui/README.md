@@ -91,6 +91,12 @@ Inside `bamtk.sln` the library builds `net10.0` only. `run-tests.sh` builds that
 
 `-p:BamPlatformTargets=false` is for test-only builds. A global property reaches every project the build references, so `dotnet build MyApp.sln -p:BamPlatformTargets=false` gives the app the `net10.0` bam.maui, with no native authenticator and no warning. A `Directory.Build.rsp` holding the switch counts as a global too. `dotnet pack` refuses a package missing any of the four platform targets (android, ios, maccatalyst, windows) with `BAMMAUI002`, whatever left them out, because apps on the missing platforms would get the `net10.0` build. Only a Windows host builds all four (macOS has no Windows target), so packages are packed on Windows. `-p:BamAllowPartialPack=true` on the command line packs a partial package on purpose, with warning `BAMMAUI003`; an exported `BamAllowPartialPack` is ignored.
 
+A platform app that ends up with the `net10.0` build fails instead of running without native code (bam.maui#91). The package carries the check: an android, ios, maccatalyst or windows app that NuGet gives its `net10.0` asset fails with `BAMMAUI005`. An app that references the libraries by project imports the same check itself, as the sample does, and fails with `BAMMAUI004`:
+
+```xml
+<Import Project="path/to/bam.maui/build/BamMauiPlatformReference.targets" />
+```
+
 ### Using it
 
 ```csharp
