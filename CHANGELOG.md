@@ -6,8 +6,8 @@
 
 Changed
 - The `release` job installs .NET with `build/install-dotnet-verified.ps1`, because it holds the signing key afterwards.
-  - It runs `dotnet-install.ps1` only if the script carries a valid embedded Authenticode signature from Microsoft Corporation, chaining to Microsoft's root. A tampered or unsigned script fails. A new version Microsoft signs still runs: the signer is pinned, not the content.
-  - The SDK archive must match a pinned SHA-512 before any `dotnet` command runs.
+  - It downloads the SDK zip from Microsoft's release URL and checks it against a pinned SHA-512 before reading any of it. The hash pins the exact bytes, so `dotnet-install.ps1` isn't used: it unpacks before anything could check the archive, and it doesn't keep entries inside its target folder.
+  - The zip is unpacked with `ZipFile.ExtractToDirectory`, which refuses an entry that would land outside the install folder.
   - SDK 10.0.405 and MAUI workload set 10.0.405.2 are installed by exact version, and the job fails if anything else got installed.
 
 ### Device-key failures name the key's alias, never its scope (bam.encryption#79)

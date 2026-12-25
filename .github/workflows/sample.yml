@@ -282,7 +282,7 @@ jobs:
       # Raise all three together: the SDK and workload set to ones the build and emulator jobs have passed with (their
       # logs print "Installed version is" and "Installing workload version"), and the SDK's win-x64 zip SHA-512 from
       # https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json.
-      - name: Install the pinned .NET SDK and MAUI workload, after checking the install script
+      - name: Install the pinned .NET SDK and MAUI workload, after checking the SDK archive
         shell: pwsh
         working-directory: bamtk/submodules/bam.maui
         run: |
