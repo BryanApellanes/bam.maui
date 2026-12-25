@@ -30,16 +30,26 @@ public sealed class DeviceKeyProbe
 
     private static readonly DeviceKeyId Id = new DeviceKeyId(DeviceKeyDemo.Scope, DeviceKeyDemo.Alias);
 
-    private readonly IDeviceKeyStore? _store;
+    private readonly Func<IDeviceKeyStore?> _openStore;
     private readonly Action<string> _write;
+    private IDeviceKeyStore? _store;
+    private bool _opened;
 
-    /// <summary>Creates the probe.</summary>
+    /// <summary>Creates the probe over a store.</summary>
     /// <param name="store">The device's key store, or null on a device with none.</param>
     /// <param name="write">Where each line goes: logcat on Android, a list in tests.</param>
-    public DeviceKeyProbe(IDeviceKeyStore? store, Action<string> write)
+    public DeviceKeyProbe(IDeviceKeyStore? store, Action<string> write) : this(() => store, write)
     {
+    }
+
+    /// <summary>Creates the probe over a store it opens at its first step, so a failure opening it is a line too.</summary>
+    /// <param name="openStore">Opens the device's key store; returns null on a device with none.</param>
+    /// <param name="write">Where each line goes: logcat on Android, a list in tests.</param>
+    public DeviceKeyProbe(Func<IDeviceKeyStore?> openStore, Action<string> write)
+    {
+        ArgumentNullException.ThrowIfNull(openStore);
         ArgumentNullException.ThrowIfNull(write);
-        _store = store;
+        _openStore = openStore;
         _write = write;
     }
 
@@ -69,6 +79,11 @@ public sealed class DeviceKeyProbe
         {
             return Line(name.Length == 0 ? "none" : Token(name), "fail", "unknown-step steps=" + string.Join(",", Steps));
         }
+        if (!_opened)
+        {
+            _store = _openStore();
+            _opened = true;
+        }
         if (_store is null)
         {
             return Line(name, "fail", "no-key-store");
@@ -90,7 +105,24 @@ public sealed class DeviceKeyProbe
     private async Task<string> StatusAsync(DeviceKeyCapabilities capabilities)
     {
         DeviceKeyResult<DeviceKeyInfo> found = await _store!.GetAsync(Id);
-        string key = found.Succeeded && found.Value is not null ? "present" : Outcome(found.Error) == "invalidated" ? "invalidated" : "absent";
+        string key;
+        if (found.Succeeded && found.Value is not null)
+        {
+            key = "present";
+        }
+        else if (found.Error?.Category == DeviceKeyErrorCategory.KeyNotFound)
+        {
+            key = "absent";
+        }
+        else if (found.Error?.Category == DeviceKeyErrorCategory.KeyInvalidated)
+        {
+            key = "invalidated";
+        }
+        else
+        {
+            // A keystore that fails isn't "no key": a job checking key=absent after delete must not pass on it.
+            return Failed("status", found.Error);
+        }
         return Line("status", "ok", "best=" + capabilities.Protection + " attestation=" + capabilities.SupportsAttestation.ToString().ToLowerInvariant()
             + " access=" + string.Join(",", capabilities.SupportedAccess) + " key=" + key);
     }
@@ -169,7 +201,7 @@ public sealed class DeviceKeyProbe
     }
 
     // Keeps a value to one token: no whitespace or control characters, and short.
-    private static string Token(string value)
+    internal static string Token(string value)
     {
         StringBuilder token = new StringBuilder();
         foreach (char character in value)

@@ -61,6 +61,7 @@
 		<EmbeddedResource Include="samplesettings.$(BamSampleLevel).json" LogicalName="samplesettings.json" />
 		<!-- The scriptable device-key probe for the CI emulator job (bam.maui#86) is in dev and test builds only. -->
 		<Compile Remove="DeviceKeyProbe.cs" Condition="'$(BamSampleLevel)' == 'prod'" />
+		<Compile Remove="DeviceKeyProbeQueue.cs" Condition="'$(BamSampleLevel)' == 'prod'" />
 	</ItemGroup>
 
 	<Target Name="BamSampleCheckLevel" BeforeTargets="PrepareForBuild">
