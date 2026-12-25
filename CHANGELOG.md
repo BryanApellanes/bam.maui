@@ -5,7 +5,7 @@
 ### Stacked marks capped; name fixtures in the sample (bam.maui#74)
 
 Changed
-- The screens keep at most 8 non-spacing or enclosing marks in a row on one character of a server's text (a passkey's name and device, the signed-in name, a device link's device name, platform and warning) and drop the rest. On Windows each mark past what the font stacks drew as its own dotted circle, so a name of one letter and 127 marks wrapped a passkey row and ran off the edge of the approval question. Android stacks them in place and wasn't affected. Vietnamese, Hebrew with points and cantillation, Tibetan and Devanagari are unchanged.
+- The screens keep at most 8 combining marks (non-spacing, enclosing or spacing) in a row on one character of a server's text (a passkey's name and device, the signed-in name, a device link's device name, platform and warning) and drop the rest. On Windows each mark past what the font stacks drew as its own dotted circle, so a name of one letter and 127 marks wrapped a passkey row and ran off the edge of the approval question. Android stacks them in place and wasn't affected. Vietnamese, Hebrew with points and cantillation, Tibetan and Devanagari are unchanged.
 
 Added
 - Dev and test builds of the sample open on the passkey list or approval screen with fixture names (`--es fixture <key>` on Android, `--fixture <key>` on Windows), to check how names render without a backend. See the sample README.

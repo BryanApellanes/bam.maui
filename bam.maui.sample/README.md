@@ -89,7 +89,7 @@ Dev and test builds can open on the real passkey list or device-approval screen,
 | `list` | The passkey list, one row per fixture name, each also the row's device name |
 | `approve-<name>` | The approval question about a device with that name; tap Approve for the approved title |
 
-Names: `marks-20`, `marks-60` and `marks-127` (Z with that many marks, cycling U+0336, U+0301, U+0489), `rtl-hebrew`, `rtl-arabic`, `vietnamese` (decomposed), `hebrew-niqqud`, `devanagari`. The screens clean names first, so a stacked name shows at most 8 marks. Prod builds don't contain the fixtures.
+Names: `marks-20`, `marks-60` and `marks-127` (Z with that many marks, cycling U+0336, U+0301, U+0489), `marks-spacing` (Z with 14 runs of 8 U+0301 and a spacing U+0903), `rtl-hebrew`, `rtl-arabic`, `vietnamese` (decomposed), `hebrew-niqqud`, `devanagari`. The screens clean names first, so a stacked name shows at most 8 marks. Prod builds don't contain the fixtures.
 
 ## Build
 The sample builds inside bamtk, where the framework libraries are sibling submodules:

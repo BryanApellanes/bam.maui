@@ -16,6 +16,7 @@ public static class FixtureNames
         new KeyValuePair<string, string>("marks-20", Stacked(20)),
         new KeyValuePair<string, string>("marks-60", Stacked(60)),
         new KeyValuePair<string, string>("marks-127", Stacked(127)),
+        new KeyValuePair<string, string>("marks-spacing", WithSpacingMarks(14)),
         new KeyValuePair<string, string>("rtl-hebrew", "הטלפון של דנה"),
         new KeyValuePair<string, string>("rtl-arabic", "هاتف سارة"),
         new KeyValuePair<string, string>("vietnamese", "Điện thoại của Hương".Normalize(NormalizationForm.FormD)),
@@ -36,6 +37,20 @@ public static class FixtureNames
             }
         }
         return null;
+    }
+
+    /// <summary>"Z" followed by <paramref name="runs"/> runs of 8 U+0301 and a spacing mark U+0903: marks that a count
+    /// reset by a spacing mark would let through.</summary>
+    /// <param name="runs">How many runs.</param>
+    /// <returns>The name.</returns>
+    public static string WithSpacingMarks(int runs)
+    {
+        StringBuilder name = new StringBuilder("Z", 1 + runs * 9);
+        for (int i = 0; i < runs; i++)
+        {
+            name.Append('\u0301', 8).Append('\u0903');
+        }
+        return name.ToString();
     }
 
     /// <summary>"Z" followed by <paramref name="marks"/> combining marks, cycling through U+0336, U+0301 and U+0489.</summary>

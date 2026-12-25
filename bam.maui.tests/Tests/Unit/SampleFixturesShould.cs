@@ -58,19 +58,18 @@ public class SampleFixturesShould : UnitTestMenuContainer
                 SampleFixtures.FromArguments(new[] { "app.exe", "--fixture" }),
                 SampleFixtures.FromArguments(new[] { "app.exe", "--other", "list" }),
                 SampleFixtures.FromArguments(null),
-                SampleFixtures.IsKnown("list"),
-                SampleFixtures.IsKnown("approve-marks-127"),
-                SampleFixtures.IsKnown("approve-nope"),
-                SampleFixtures.IsKnown("marks-20"),
-                SampleFixtures.IsKnown(null));
+                SampleFixtures.ApprovalName("approve-marks-127") == FixtureNames.Find("marks-127"),
+                SampleFixtures.ApprovalName("approve-nope") is null,
+                SampleFixtures.ApprovalName("marks-20") is null,
+                SampleFixtures.ApprovalName(null) is null);
         })
         .TheTest
         .ShouldPass<ArgumentsOutcome>((because, outcome) =>
         {
             because.ItsTrue("--fixture <key> and --fixture=<key> both name it", outcome.Spaced == "list" && outcome.Joined == "approve-rtl-hebrew");
             because.ItsTrue("no value, another switch or no arguments name nothing", outcome.NoValue is null && outcome.Other is null && outcome.None is null);
-            because.ItsTrue("list and approve-<name> are known", outcome.ListKnown && outcome.ApproveKnown);
-            because.ItsTrue("an unknown name, a bare name key or nothing isn't", !outcome.ApproveUnknown && !outcome.BareName && !outcome.NullKnown);
+            because.ItsTrue("approve-<name> asks about that name", outcome.ApproveNamed);
+            because.ItsTrue("an unknown name, a bare name key or nothing asks about none", outcome.UnknownNone && outcome.BareNone && outcome.NullNone);
         })
         .SoBeHappy()
         .UnlessItFailed();
@@ -100,7 +99,8 @@ public class SampleFixturesShould : UnitTestMenuContainer
         {
             because.ItsTrue($"the list shows every fixture name as the screens clean it: {outcome.Titles.Count} rows", outcome.Titles.SequenceEqual(outcome.Names.Select(name => DisplayText.Clean(name))));
             because.ItsTrue($"so the 127-mark name shows Z and 8 marks: {outcome.Titles[2].Length}", outcome.Titles[2].Length == 1 + DisplayText.MaxMarksPerCharacter);
-            because.ItsTrue("and the other scripts are whole", outcome.Titles.Skip(3).SequenceEqual(outcome.Names.Skip(3)));
+            because.ItsTrue($"and the spacing-mark name too: {outcome.Titles[3].Length}", outcome.Titles[3].Length == 1 + DisplayText.MaxMarksPerCharacter);
+            because.ItsTrue("and the other scripts are whole", outcome.Titles.Skip(4).SequenceEqual(outcome.Names.Skip(4)));
             because.ItsTrue($"the question isolates the device name: {outcome.Question}", outcome.Question.Contains("\u2068" + outcome.Hebrew + "\u2069", StringComparison.Ordinal));
             because.ItsTrue($"and so does the approved title: {outcome.Approved}", outcome.Approved.Contains("\u2068" + outcome.Hebrew + "\u2069", StringComparison.Ordinal));
             because.ItsTrue("approve-<key> asks about that name", outcome.ApprovalNameMatches);
@@ -111,7 +111,7 @@ public class SampleFixturesShould : UnitTestMenuContainer
 
     private sealed record NamesOutcome(List<int> Marks, List<int> Lengths, bool OnlyMarksAfterTheLetter, int DistinctKeys, int Count, int Longest, string? Unknown, string? Missing);
 
-    private sealed record ArgumentsOutcome(string? Spaced, string? Joined, string? NoValue, string? Other, string? None, bool ListKnown, bool ApproveKnown, bool ApproveUnknown, bool BareName, bool NullKnown);
+    private sealed record ArgumentsOutcome(string? Spaced, string? Joined, string? NoValue, string? Other, string? None, bool ApproveNamed, bool UnknownNone, bool BareNone, bool NullNone);
 
     private sealed record ScreensOutcome(List<string> Titles, List<string> Names, string Question, string Approved, string Hebrew, bool ApprovalNameMatches);
 }

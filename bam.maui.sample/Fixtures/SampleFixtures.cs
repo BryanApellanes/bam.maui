@@ -53,14 +53,6 @@ public static class SampleFixtures
         return null;
     }
 
-    /// <summary>Whether a key names a fixture screen.</summary>
-    /// <param name="key">The key.</param>
-    /// <returns>True for <c>list</c> and for <c>approve-</c> followed by a fixture name's key.</returns>
-    public static bool IsKnown(string? key)
-    {
-        return string.Equals(key, "list", StringComparison.Ordinal) || ApprovalName(key) is not null;
-    }
-
     /// <summary>The device name an approval fixture asks about.</summary>
     /// <param name="key">The fixture's key.</param>
     /// <returns>The name, or null when the key isn't an approval fixture.</returns>
@@ -70,7 +62,7 @@ public static class SampleFixtures
     }
 
     /// <summary>Builds a fixture screen.</summary>
-    /// <param name="key">The fixture's key; see <see cref="IsKnown"/>.</param>
+    /// <param name="key">The fixture's key: <c>list</c>, or <c>approve-</c> and a fixture name's key.</param>
     /// <param name="configuration">The level's passkey configuration, for the screens' wording and branding.</param>
     /// <param name="navigator">The sample's navigation.</param>
     /// <returns>The screen in a navigation page, or null for an unknown key.</returns>

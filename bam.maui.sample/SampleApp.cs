@@ -34,7 +34,9 @@ public sealed class SampleApp : Microsoft.Maui.Controls.Application
     {
 #if BAM_SAMPLE_PROBE
         // Dev and test builds can open on a fixture screen (bam.maui#74): an intent extra on Android, --fixture on Windows.
+        // Read once: an activity Android recreates in the same process opens on the app's own start page again.
         string? fixture = Fixtures.SampleFixtures.Requested ?? Fixtures.SampleFixtures.FromArguments(Environment.GetCommandLineArgs());
+        Fixtures.SampleFixtures.Requested = null;
         if (Fixtures.SampleFixtures.Page(fixture, _settings.ToConfiguration(), _navigator) is Page fixturePage)
         {
             return new Window(fixturePage) { Title = _title };
