@@ -7,6 +7,7 @@
 #   SMOKE_PIN      the lock-screen PIN emulator-smoke.sh set (default 1234)
 #   PROBE_WAIT     seconds to wait for a step's line (default 60)
 #   PROMPT_WAIT    seconds to wait for the signing prompt (default 60)
+#   PROMPT_SETTLE  seconds to let the prompt settle before typing (default 1)
 set -euo pipefail
 package="${1:?usage: device-key-probe.sh <package>}"
 adb="${ADB:-adb}"
@@ -61,17 +62,38 @@ result() {
     fail "no '$step' line within ${probe_wait}s"
 }
 
-# wait_prompt: the device's signing prompt is up. Each dump goes to a fresh file, so an old one can't answer.
+# wait_prompt: the device's signing prompt is up, then a moment for it to take keys. Each dump goes to a fresh file,
+# so an old one can't answer.
 wait_prompt() {
-    local ui
     for _ in $(seq 1 "$prompt_wait"); do
-        "$adb" shell rm -f /sdcard/ui.xml
-        "$adb" shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
-        ui=$("$adb" shell cat /sdcard/ui.xml 2>/dev/null || true)
-        if grep -qE "Sign the probe|auth_credential_input" <<<"$ui"; then return 0; fi
+        if prompt_up; then sleep "${PROMPT_SETTLE:-1}"; return 0; fi
         sleep 1
     done
     fail "the signing prompt didn't appear within ${prompt_wait}s"
+}
+
+# prompt_up: a fresh dump shows the signing prompt.
+prompt_up() {
+    local ui
+    "$adb" shell rm -f /sdcard/ui.xml
+    "$adb" shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
+    ui=$("$adb" shell cat /sdcard/ui.xml 2>/dev/null || true)
+    grep -qE "Sign the probe|auth_credential_input" <<<"$ui"
+}
+
+# cancel_prompt <lines before>: press Back at the prompt. The prompt can show in a dump before it takes keys, and a
+# Back pressed then is lost, so wait a few seconds for the sign's line and press again only while a fresh dump still
+# shows the prompt. A Back is never sent to the app itself.
+cancel_prompt() {
+    local before="$1"
+    for _ in 1 2 3 4 5; do
+        "$adb" shell input keyevent KEYCODE_BACK
+        for _ in 1 2 3 4 5; do
+            [ "$(probe_lines | grep -c '^probe ' || true)" -gt "$before" ] && return 0
+            sleep 1
+        done
+        prompt_up || return 0
+    done
 }
 
 # expect <line> <pattern> <what>: the line matches the extended regex, or the run fails.
@@ -95,7 +117,7 @@ n=$(send create); line=$(result create "$n")
 expect "$line" '^probe create ok ' "create again"
 
 n=$(send sign); wait_prompt
-"$adb" shell input keyevent KEYCODE_BACK
+cancel_prompt "$n"
 line=$(result sign "$n")
 expect "$line" '^probe sign cancelled( |$)' "Back at the prompt cancels the sign"
 

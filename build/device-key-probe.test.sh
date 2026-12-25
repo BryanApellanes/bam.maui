@@ -10,7 +10,7 @@ pkg=net.bamapps.passkeysample.dev
 
 # Stub adb: a device with the probe on it. State lives in $ST: the probe's logcat lines, the key (absent, present),
 # whether a PIN is set, whether the device is locked, and a sign waiting at its prompt. STUB changes one behavior:
-# happy, locked, strongbox, unverified, back-ok, silent-create, wrong-step, unresolved, stale-ui.
+# happy, locked, strongbox, unverified, back-ok, silent-create, wrong-step, unresolved, stale-ui, lost-back.
 cat >"$tmp/adb" <<'STUB'
 #!/usr/bin/env bash
 echo "$*" >>"$ST/calls"
@@ -62,6 +62,9 @@ case "$*" in
     elif [ -f "$ST/locked" ] && [ "$typed" = 1234 ] && [ -f "$ST/menu" ]; then rm -f "$ST/locked"; fi ;;
   "shell input keyevent KEYCODE_MENU") touch "$ST/menu" ;;
   "shell input keyevent KEYCODE_BACK")
+    # lost-back: the first Back at the prompt arrives before it takes keys and is lost
+    if [ "$STUB" = lost-back ] && [ -f "$ST/up" ] && [ ! -f "$ST/lost" ]; then touch "$ST/lost"; exit 0; fi
+    [ -f "$ST/pending" ] || echo "back reached the app" >>"$ST/app"
     if [ -f "$ST/pending" ] && [ -f "$ST/up" ]; then
       rm -f "$ST/pending" "$ST/up" "$ST/dumps"
       [ "$STUB" = back-ok ] && emit "probe sign ok verified=true" || emit "probe sign cancelled category=Cancelled"
@@ -75,7 +78,7 @@ probe() { # mode -> rc, out, $st
     st="$tmp/st-$1"; mkdir -p "$st"; : >"$st/probe"; : >"$st/calls"; echo absent >"$st/key"; touch "$st/pin"
     [ "$1" = locked ] && touch "$st/locked"
     [ "$1" = stale-ui ] && echo '<node text="Sign the probe&apos;s challenge"/>' >"$st/ui.xml"
-    out=$(ADB="$tmp/adb" STUB="$1" PKG="$pkg" ST="$st" PROBE_WAIT=2 PROMPT_WAIT=2 bash "$here/device-key-probe.sh" "$pkg" 2>&1); rc=$?
+    out=$(ADB="$tmp/adb" STUB="$1" PKG="$pkg" ST="$st" PROBE_WAIT=2 PROMPT_WAIT=2 PROMPT_SETTLE=0 bash "$here/device-key-probe.sh" "$pkg" 2>&1); rc=$?
 }
 lines() { sed 's/.*BamProbe: //' "$st/probe"; }
 
@@ -116,6 +119,10 @@ check "a line from another step fails" $?
 probe unresolved
 [ $rc -eq 1 ] && [[ "$out" == *"couldn't resolve"* ]]
 check "an unresolved launcher activity fails" $?
+
+probe lost-back
+[ $rc -eq 0 ] && lines | grep -q "^probe sign cancelled" && [ "$(grep -c '^shell input keyevent KEYCODE_BACK$' "$st/calls")" -eq 2 ] && [ ! -f "$st/app" ]
+check "a Back lost before the prompt takes keys is pressed again, and no Back reaches the app" $?
 
 probe stale-ui
 [ $rc -eq 0 ] && lines | grep -qx "probe sign ok verified=true"
