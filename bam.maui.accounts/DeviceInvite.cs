@@ -6,14 +6,15 @@ namespace Bam.Maui.Accounts;
 
 /// <summary>
 /// What an account's existing device shows a new device so it can join as a second authority (bam.maui#36, Q5 a):
-/// the account, its level, a one-time nonce and when the invite expires. It carries no key and no secret beyond the
-/// nonce, which only ties a <see cref="JoinRequest"/> to this invite; the existing device still checks the join
-/// request's signature and asks its owner (a biometric or the passcode) before adding anything. Pass it between the
+/// the account, its level, a nonce and when the invite expires. It is not secret: anyone who sees it can answer it.
+/// What protects the account is on the existing device: <see cref="DevicePairing"/> accepts an answer only to an invite
+/// it issued and hasn't used, only when its owner types the code the new device shows
+/// (<see cref="JoinRequest.VerificationCode"/>), and only behind the owner's biometric or passcode. Pass it between the
 /// devices as <see cref="ToText"/>, for example in a QR code.
 /// </summary>
 /// <param name="AccountId">The account the new device joins.</param>
 /// <param name="Level">The account's level; a dev invite never joins a prod account.</param>
-/// <param name="Nonce">A one-time value, 16 random bytes as base64url.</param>
+/// <param name="Nonce">16 random bytes as base64url; the issuing <see cref="DevicePairing"/> accepts it once.</param>
 /// <param name="ExpiresAt">After this, neither device acts on the invite.</param>
 public sealed record DeviceInvite(string AccountId, ProcessModes Level, string Nonce, DateTimeOffset ExpiresAt)
 {
@@ -64,15 +65,33 @@ public sealed record DeviceInvite(string AccountId, ProcessModes Level, string N
         try
         {
             InviteRecord? record = JsonSerializer.Deserialize<InviteRecord>(FromBase64Url(text[Prefix.Length..]));
-            if (record is null || !ProfileVault.IsAccountId(record.AccountId) || record.Nonce is null || FromBase64Url(record.Nonce).Length != 16
+            if (record is null || !ProfileVault.IsAccountId(record.AccountId) || !IsNonce(record.Nonce)
                 || !Enum.TryParse(record.Level, false, out ProcessModes level) || !Enum.IsDefined(level) || record.Level != level.ToString())
             {
                 return false;
             }
-            invite = new DeviceInvite(record.AccountId!, level, record.Nonce, DateTimeOffset.FromUnixTimeSeconds(record.ExpiresAt));
+            invite = new DeviceInvite(record.AccountId!, level, record.Nonce!, DateTimeOffset.FromUnixTimeSeconds(record.ExpiresAt));
             return true;
         }
         catch (Exception ex) when (ex is JsonException or FormatException or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    // Canonical: 16 bytes, written exactly as Base64Url writes them (no padding, no whitespace).
+    internal static bool IsNonce(string? nonce)
+    {
+        if (nonce is null || nonce.Length != 22)
+        {
+            return false;
+        }
+        try
+        {
+            byte[] bytes = FromBase64Url(nonce);
+            return bytes.Length == 16 && Base64Url(bytes) == nonce;
+        }
+        catch (FormatException)
         {
             return false;
         }

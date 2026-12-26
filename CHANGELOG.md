@@ -5,10 +5,13 @@
 ### Adding a second device as a second authority (bam.maui#36)
 
 - **`DevicePairing` (Q5 a):**
-  - The existing device makes a `DeviceInvite`: the account, its level, a one-time nonce, and an expiry of five minutes by default, at most 30. It's short text for a QR code.
+  - The existing device makes a `DeviceInvite`: the account, its level, a nonce, and an expiry of five minutes by default, at most 30. It's short text for a QR code, and isn't secret.
+  - Invites are single-use and held by the `DevicePairing` that issued them. An answer to an invite it didn't issue, has used, or that expired is refused; three wrong codes use an invite up; a cancelled prompt leaves it open.
   - The new device answers with `JoinAsync`. It makes hardware-backed device and request keys in the level's scope, then signs a `JoinRequest` with the new device key, behind its owner's prompt.
-  - The existing device checks the request against the invite before any prompt: account, level, nonce, expiry, a signature over every field, two different keys, hardware protection, and keys not already on the chain. Then it appends `add-device` with a neutral label numbered after the devices already there ("Phone 2").
-  - The new device reads the new chain with `CompleteJoin` (`Joined`, `NotYet` or `Rejected`) and saves its own profile. `CancelJoinAsync` deletes the keys of a join that won't finish, and every failed join deletes what it made.
+  - The new device shows a six-digit `VerificationCode` derived from its signed request. The owner types it into the existing device, which refuses a mismatch before its prompt, so someone who only saw the QR can't get their device approved.
+  - The existing device checks the request before any prompt: account, level, an open invite, the code, a signature over every field, two different keys, hardware protection, and keys not already on the chain. Then it appends `add-device` with a neutral label numbered after the devices already there ("Phone 2").
+  - The new device allows its clock to run up to two minutes fast when it checks an invite's expiry. The protection a device claims isn't attested yet (bam.maui#116).
+  - The new device reads the new chain with `CompleteJoin` (`Joined`, `NotYet` or `Rejected`) and saves its own profile. `CancelJoinAsync` deletes the keys of a join that won't finish, but keeps them once the chain it's given lists the device. Every failed join deletes what it made.
   - Carrying the invite and request between the devices is the caller's job: a QR code, or a linked domain.
 - **`SecondAuthority`:** the choices for the creation step, and the warning shown on skip. A second device works now; a recovery passkey and a security key are "Available soon" until bam.protocol#253.
 

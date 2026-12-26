@@ -12,10 +12,14 @@ namespace Bam.Maui.Accounts;
 /// <item>The existing device makes a <see cref="DeviceInvite"/> (<see cref="CreateInvite"/>) and shows it.</item>
 /// <item>The new device answers with <see cref="JoinAsync"/>: it makes hardware-backed device and request keys in the
 /// level's scope and signs a <see cref="JoinRequest"/> with the new device key, behind its owner's prompt.</item>
-/// <item>The existing device checks the request against its invite and adds the new device with
-/// <see cref="AddDeviceAsync"/>, behind its own owner's prompt. The new device then reads the new chain with
-/// <see cref="CompleteJoinAsync"/> and saves its own profile.</item>
+/// <item>The new device shows <see cref="PendingJoin.VerificationCode"/>. The owner types it into the existing device,
+/// which checks the request and adds the new device with <see cref="AddDeviceAsync"/>, behind its own owner's prompt.
+/// The new device then reads the new chain with <see cref="CompleteJoin"/> and saves its own profile.</item>
 /// </list>
+/// Invites are single-use and held by this instance: <see cref="AddDeviceAsync"/> finds the invite by the request's
+/// nonce, refuses one it didn't issue, has used, or that expired, and uses it up on success or after
+/// <see cref="MaxCodeAttempts"/> wrong codes. Keep one instance for the life of the app process; an invite outlived by
+/// its instance is simply lost, which at five minutes costs a new QR code.
 /// The chain names the new device by <see cref="NeutralDeviceLabel"/> only, numbered after the devices already on it.
 /// Nothing here pushes: the caller saves the profile and pushes the head, as after creation. Results never throw for
 /// bad input from the other device; argument errors from this device's own caller do.
@@ -28,6 +32,14 @@ public sealed class DevicePairing
     private readonly AccountKeyServiceOptions _options;
     private readonly TimeProvider _time;
     private readonly DetachedSignatureVerifier _signatures = new DetachedSignatureVerifier();
+    private readonly Dictionary<string, IssuedInvite> _issued = new Dictionary<string, IssuedInvite>(StringComparer.Ordinal);
+    private readonly object _issuedLock = new object();
+
+    /// <summary>Wrong codes an invite takes before it's used up.</summary>
+    public const int MaxCodeAttempts = 3;
+
+    /// <summary>How far ahead the new device's clock may run before it calls a good invite expired; the existing device enforces expiry exactly.</summary>
+    public static readonly TimeSpan JoinClockSkew = TimeSpan.FromMinutes(2);
 
     /// <summary>Creates the pairing helper.</summary>
     /// <param name="store">This device's key store.</param>
@@ -59,7 +71,13 @@ public sealed class DevicePairing
         {
             throw new ArgumentException("The profile is for another level.", nameof(profile));
         }
-        return DeviceInvite.Create(profile, _time.GetUtcNow(), lifetime);
+        DeviceInvite invite = DeviceInvite.Create(profile, _time.GetUtcNow(), lifetime);
+        lock (_issuedLock)
+        {
+            Prune();
+            _issued[invite.Nonce] = new IssuedInvite(invite);
+        }
+        return invite;
     }
 
     /// <summary>Step 2, on the new device: makes its keys and signs the join request.</summary>
@@ -75,7 +93,11 @@ public sealed class DevicePairing
         {
             return new JoinStart.InviteRejected("The invite is for another level of the app.");
         }
-        if (invite.IsExpired(_time.GetUtcNow()))
+        if (!ProfileVault.IsAccountId(invite.AccountId) || !DeviceInvite.IsNonce(invite.Nonce))
+        {
+            return new JoinStart.InviteRejected("The invite isn't well formed.");
+        }
+        if (invite.IsExpired(_time.GetUtcNow() - JoinClockSkew))
         {
             return new JoinStart.InviteRejected("The invite has expired. Ask for a new one.");
         }
@@ -110,7 +132,8 @@ public sealed class DevicePairing
             }
             JoinRequest joinRequest = new JoinRequest(invite.AccountId, invite.Level, invite.Nonce, device.PublicKeySpki, request.PublicKeySpki, device.Protection, kind, signed.Value.Der);
             AccountDeviceKey listed = new AccountDeviceKey(device.PublicKeySpki, request.PublicKeySpki, string.Empty, device.Protection);
-            start = new JoinStart.Started(joinRequest, new PendingJoin(invite, kind, device.Id, request.Id, listed.DeviceFingerprint, listed.RequestFingerprint));
+            start = new JoinStart.Started(joinRequest, new PendingJoin(invite, kind, device.Id, request.Id, listed.DeviceFingerprint, listed.RequestFingerprint,
+                joinRequest.VerificationCode));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -123,31 +146,66 @@ public sealed class DevicePairing
         return start;
     }
 
-    /// <summary>Step 3, on the existing device: checks the join request against the invite and adds the new device.</summary>
+    /// <summary>Step 3, on the existing device: checks the join request against the invite it answers and adds the new device.</summary>
     /// <param name="profile">This device's profile.</param>
-    /// <param name="invite">The invite this device made and still holds.</param>
     /// <param name="request">The join request read from the new device.</param>
-    /// <param name="promptReason">Shown in this device's prompt before it signs.</param>
+    /// <param name="verificationCode">The code the owner typed, as the new device shows it.</param>
+    /// <param name="promptReason">Shown in this device's prompt before it signs; by default it names the code.</param>
     /// <param name="cancellationToken">Cancels the step.</param>
     /// <returns>The outcome; never throws for the request's content.</returns>
-    public async Task<DeviceAddition> AddDeviceAsync(AccountProfile profile, DeviceInvite invite, JoinRequest request, string? promptReason = null, CancellationToken cancellationToken = default)
+    public async Task<DeviceAddition> AddDeviceAsync(AccountProfile profile, JoinRequest request, string verificationCode, string? promptReason = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(profile);
-        ArgumentNullException.ThrowIfNull(invite);
         ArgumentNullException.ThrowIfNull(request);
-        if (profile.Level != _options.Level || invite.AccountId != profile.AccountId || invite.Level != profile.Level)
+        if (profile.Level != _options.Level)
         {
-            throw new ArgumentException("The invite isn't for this profile.", nameof(invite));
+            throw new ArgumentException("The profile is for another level.", nameof(profile));
         }
-        if (invite.IsExpired(_time.GetUtcNow()))
+        IssuedInvite? issued;
+        lock (_issuedLock)
         {
-            return new DeviceAddition.Rejected("The invite has expired. Make a new one.");
+            Prune();
+            if (request.Nonce is null || !_issued.TryGetValue(request.Nonce, out issued) || issued.InUse)
+            {
+                return new DeviceAddition.Rejected("The join request doesn't answer an open invite from this device. Make a new invite.");
+            }
+            if (issued.Invite.AccountId != profile.AccountId || issued.Invite.Level != profile.Level
+                || !string.Equals(request.AccountId, issued.Invite.AccountId, StringComparison.Ordinal) || request.Level != issued.Invite.Level)
+            {
+                return new DeviceAddition.Rejected("The join request doesn't answer this profile's invite.");
+            }
+            if (!CodeMatches(request, verificationCode))
+            {
+                issued.WrongCodes++;
+                if (issued.WrongCodes >= MaxCodeAttempts)
+                {
+                    _issued.Remove(request.Nonce);
+                    return new DeviceAddition.Rejected("The code didn't match " + MaxCodeAttempts + " times, so the invite is used up. Make a new invite.");
+                }
+                return new DeviceAddition.Rejected("The code doesn't match the one on the new device.");
+            }
+            // Held while this request is checked and signed, so a second request can't use the same invite meanwhile.
+            issued.InUse = true;
         }
-        if (!string.Equals(request.AccountId, invite.AccountId, StringComparison.Ordinal) || request.Level != invite.Level
-            || !string.Equals(request.Nonce, invite.Nonce, StringComparison.Ordinal))
+        DeviceAddition result = await AddCheckedAsync(profile, request, promptReason ?? "Add the device showing " + request.VerificationCode, cancellationToken).ConfigureAwait(false);
+        lock (_issuedLock)
         {
-            return new DeviceAddition.Rejected("The join request doesn't answer this invite.");
+            if (result is DeviceAddition.Added || result is DeviceAddition.Rejected)
+            {
+                // Used up: added, or answered by a request that doesn't check out.
+                _issued.Remove(request.Nonce);
+            }
+            else
+            {
+                // The owner cancelled or the signature failed: the invite stays open for another try.
+                issued.InUse = false;
+            }
         }
+        return result;
+    }
+
+    private async Task<DeviceAddition> AddCheckedAsync(AccountProfile profile, JoinRequest request, string promptReason, CancellationToken cancellationToken)
+    {
         if (!Enum.IsDefined(request.Kind) || !Enum.IsDefined(request.Protection) || request.Protection < DeviceKeyProtection.Hardware)
         {
             return new DeviceAddition.Rejected("The join request's device can't hold an account's keys.");
@@ -229,14 +287,64 @@ public sealed class DevicePairing
     /// <returns>The outcome.</returns>
     public Task<JoinCompletion> CompleteJoinAsync(PendingJoin pending, AccountKeyChain chain) => Task.FromResult(CompleteJoin(pending, chain));
 
-    /// <summary>Gives up a join that won't finish: deletes the keys <see cref="JoinAsync"/> made. Don't call it once joined.</summary>
+    /// <summary>
+    /// Gives up a join that won't finish: deletes the keys <see cref="JoinAsync"/> made. Once the device is on the
+    /// chain those keys are an authority over the account, and deleting them loses that device for good; pass the
+    /// latest chain you have, and the keys are kept when it lists this device.
+    /// </summary>
     /// <param name="pending">What <see cref="JoinAsync"/> returned.</param>
-    /// <returns>A task.</returns>
-    public async Task CancelJoinAsync(PendingJoin pending)
+    /// <param name="latest">The latest chain seen for the account, or null.</param>
+    /// <returns>True when the keys were deleted; false when <paramref name="latest"/> shows the device joined.</returns>
+    public async Task<bool> CancelJoinAsync(PendingJoin pending, AccountKeyChain? latest = null)
     {
         ArgumentNullException.ThrowIfNull(pending);
+        if (latest is not null && CompleteJoin(pending, latest) is JoinCompletion.Joined)
+        {
+            return false;
+        }
         await DeleteAsync(pending.DeviceKey).ConfigureAwait(false);
         await DeleteAsync(pending.RequestKey).ConfigureAwait(false);
+        return true;
+    }
+
+    private static bool CodeMatches(JoinRequest request, string? typed)
+    {
+        if (typed is null || request.DeviceSpki is null || request.RequestSpki is null)
+        {
+            return false;
+        }
+        string expected;
+        try
+        {
+            expected = request.VerificationCode;
+        }
+        catch (Exception ex) when (ex is ArgumentException or NullReferenceException)
+        {
+            return false;
+        }
+        string cleaned = new string(typed.Where(c => !char.IsWhiteSpace(c) && c != '-').ToArray());
+        return System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+            System.Text.Encoding.ASCII.GetBytes(cleaned), System.Text.Encoding.ASCII.GetBytes(expected));
+    }
+
+    private void Prune()
+    {
+        DateTimeOffset now = _time.GetUtcNow();
+        foreach (string nonce in _issued.Where(pair => pair.Value.Invite.IsExpired(now) && !pair.Value.InUse).Select(pair => pair.Key).ToList())
+        {
+            _issued.Remove(nonce);
+        }
+    }
+
+    private sealed class IssuedInvite
+    {
+        public IssuedInvite(DeviceInvite invite) => Invite = invite;
+
+        public DeviceInvite Invite { get; }
+
+        public bool InUse { get; set; }
+
+        public int WrongCodes { get; set; }
     }
 
     private bool SignatureVerifies(JoinRequest request)

@@ -16,11 +16,27 @@ namespace Bam.Maui.Accounts;
 /// <param name="RequestSpki">The new request key, DER SubjectPublicKeyInfo.</param>
 /// <param name="Protection">How the new device says its keys are held. It is the device's own claim; nothing attests it yet.</param>
 /// <param name="Kind">What the new device is, for its neutral label.</param>
-/// <param name="Signature">The new device key's DER ECDSA signature over <see cref="SignedPayload"/>.</param>
+/// <param name="Signature">The new device key's DER ECDSA signature over <see cref="SignedPayload"/>. Only the device key
+/// signs: a joiner could list a request key it doesn't hold, which would only break its own requests.</param>
 public sealed record JoinRequest(string AccountId, ProcessModes Level, string Nonce, byte[] DeviceSpki, byte[] RequestSpki,
     DeviceKeyProtection Protection, DeviceKind Kind, byte[] Signature)
 {
     private const string Prefix = "bam-join.1.";
+
+    /// <summary>
+    /// A six-digit code derived from <see cref="SignedPayload"/> (SHA-256). The new device shows it, and the owner types
+    /// it into the existing device, which refuses a request whose code doesn't match before its prompt. That ties the
+    /// request being approved to the device in the owner's hand: someone who saw the invite answers it with other keys,
+    /// so their request has another code.
+    /// </summary>
+    public string VerificationCode => CodeFor(SignedPayload());
+
+    internal static string CodeFor(byte[] payload)
+    {
+        byte[] hash = System.Security.Cryptography.SHA256.HashData(payload);
+        uint value = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(hash);
+        return (value % 1_000_000).ToString("D6", System.Globalization.CultureInfo.InvariantCulture);
+    }
 
     /// <summary>The bytes the new device key signs.</summary>
     /// <returns>The payload.</returns>
