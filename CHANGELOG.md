@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Pairing checks a joining device's key attestation (bam.maui#116)
+
+- **Why:** a joining device used to say how its keys were held, and the chain recorded that as it was said.
+- **The joining device:** creates its device key with an attestation challenge made from the invite's account, level and nonce (`IJoinAttestationVerifier.JoinChallengeFor`). It carries the platform's attestation in `JoinRequest.Attestation`, inside the signed payload and the commitment. The join payload is now `bam.maui.join.v2`.
+- **The existing device:** checks the attestation before its own prompt, with bam.encryption's Android verifier (`AndroidJoinAttestationVerifier`).
+  - One that doesn't verify ends the join: "This device couldn't prove its keys are in secure hardware: …".
+  - The chain records the protection proved, not the one claimed.
+  - `DeviceAddition.Added.Hardware` says `Verified`.
+- **A device with no attestation** (Windows and Apple for now) still joins as `Unverified`, and the existing device's prompt adds "Its hardware can't be checked." A helper made with `requireAttestation: true` refuses it instead. Nothing tells an Android device from one that can't attest, so an Android device that leaves its attestation out is treated the same way.
+- **Revocation:** Google's status list is required by default. `GoogleAttestationStatusSource` fetches it from `https://android.googleapis.com/attestation/status`, keeps it 12 hours, and falls back to a copy under a day old when a fetch fails. With no source, every Android attestation is refused, so a host that pairs Android devices passes one to `DevicePairing`.
+- **Size:** a real Android chain is 4–6 KB of DER, which makes a join request 8–11 KB of text and a reveal 11–15 KB. `JoinRequest` text may now be up to 24 KB, and a reveal up to about 33 KB. That's more than one QR code holds. Carrying it is the transport's job (bam.maui#117's relay, or a multi-part QR code).
+
 ### The sample app has an Account tab (bam.maui#119)
 
 - **Where:** an **Account** item in the sign-in page's toolbar, with no sign-in needed: a profile is this device's keys, not a session. It's there when the settings name an `accountLevel`. Dev and test do; prod leaves it out until adding a second device ships.

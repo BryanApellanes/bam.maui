@@ -63,7 +63,7 @@ public class DevicePairingShould : UnitTestMenuContainer
             because.ItsTrue($"the chain names only neutral labels ({string.Join(",", outcome.Names)})", outcome.Names.SequenceEqual(new[] { "Phone 1", "Phone 2" }));
             because.ItsTrue($"both profiles save and load ({outcome.FirstLoad}, {outcome.SecondLoad})", outcome.FirstLoad == "Found" && outcome.SecondLoad == "Found");
             because.ItsTrue("the new device signed its request behind its owner's prompt", outcome.SecondPrompts.SequenceEqual(new string?[] { "Join the account" }));
-            because.ItsTrue("and the existing device signed the add behind its own", outcome.FirstPrompt == "Add a device");
+            because.ItsTrue("and the existing device signed the add behind its own, saying the unattested device's hardware can't be checked", outcome.FirstPrompt == "Add a device. Its hardware can't be checked.");
             because.ItsTrue($"each device holds just its own two keys ({outcome.SecondKeys}, {outcome.FirstKeys})", outcome.SecondKeys == 2 && outcome.FirstKeys == 2);
             because.ItsTrue("the code shown is six digits both sides compute, and it was typed with a space", outcome.CodeAgrees);
         })

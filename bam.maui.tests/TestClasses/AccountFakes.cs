@@ -75,8 +75,18 @@ internal sealed class HardwareLikeStore : IDeviceKeyStore, IDisposable
             return made;
         }
         _access[made.Value.Id] = request.Access;
+        DeviceKeyAttestation? attestation = Attest?.Invoke(request, made.Value.PublicKeySpki);
+        if (attestation is not null)
+        {
+            _attestations[made.Value.Id] = attestation;
+        }
         return DeviceKeyResult<DeviceKeyInfo>.Success(Describe(made.Value));
     }
+
+    // Makes an attestation for a created key, from its create request and public key (bam.maui#116); none when null.
+    public Func<DeviceKeyCreateRequest, byte[], DeviceKeyAttestation?>? Attest { get; set; }
+
+    private readonly Dictionary<DeviceKeyId, DeviceKeyAttestation> _attestations = new Dictionary<DeviceKeyId, DeviceKeyAttestation>();
 
     public TaskCompletionSource<bool>? SignGate { get; set; }
 
@@ -133,7 +143,7 @@ internal sealed class HardwareLikeStore : IDeviceKeyStore, IDisposable
         CreatedUtc = info.CreatedUtc,
         Protection = Protection,
         Access = AccessOf(info.Id),
-        Attestation = info.Attestation
+        Attestation = _attestations.TryGetValue(info.Id, out DeviceKeyAttestation? attested) ? attested : info.Attestation
     };
 }
 
