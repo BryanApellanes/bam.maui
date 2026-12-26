@@ -1,0 +1,27 @@
+<!-- The deployment level an app on the shell builds for (bam.maui#30): dev, test or prod, each with its own settings
+     file and its own relying party.  An app sets BamAppSettingsName (such as "samplesettings") before importing this,
+     keeps <name>.dev.json, <name>.test.json and <name>.prod.json beside its project, and reads the result back with
+     Bam.Maui.Hosting.BundledSettings.ReadBundled under <name>.json.
+
+     Debug builds dev and Release builds prod unless -p:BamAppLevel says otherwise.  A level outside the three fails the
+     build.  BamAppIsProd is true for prod, so an app can leave dev-only code out of it. -->
+<Project>
+
+	<PropertyGroup>
+		<BamAppLevel Condition="'$(BamAppLevel)' == '' And '$(Configuration)' == 'Release'">prod</BamAppLevel>
+		<BamAppLevel Condition="'$(BamAppLevel)' == ''">dev</BamAppLevel>
+		<BamAppIsProd>false</BamAppIsProd>
+		<BamAppIsProd Condition="'$(BamAppLevel)' == 'prod'">true</BamAppIsProd>
+	</PropertyGroup>
+
+	<ItemGroup Condition="'$(BamAppSettingsName)' != ''">
+		<EmbeddedResource Include="$(BamAppSettingsName).$(BamAppLevel).json" LogicalName="$(BamAppSettingsName).json" />
+	</ItemGroup>
+
+	<Target Name="BamAppCheckLevel" BeforeTargets="PrepareForBuild">
+		<Error Condition="'$(BamAppLevel)' != 'dev' And '$(BamAppLevel)' != 'test' And '$(BamAppLevel)' != 'prod'" Text="The level must be dev, test or prod, not '$(BamAppLevel)'." />
+		<Error Condition="'$(BamAppSettingsName)' == ''" Text="Set BamAppSettingsName before importing Bam.Maui.Level.props." />
+		<Error Condition="!Exists('$(MSBuildProjectDirectory)\$(BamAppSettingsName).$(BamAppLevel).json')" Text="$(BamAppSettingsName).$(BamAppLevel).json is missing beside the project." />
+	</Target>
+
+</Project>

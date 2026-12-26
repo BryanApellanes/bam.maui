@@ -12,17 +12,24 @@
 		<Nullable>enable</Nullable>
 		<GenerateDocumentationFile>true</GenerateDocumentationFile>
 
-		<!-- The deployment level: dev, test or prod, each its own relying party (bam.useraccounts#37).  Debug builds dev
-		     and Release builds prod unless -p:BamSampleLevel says otherwise. -->
-		<BamSampleLevel Condition="'$(BamSampleLevel)' == '' And '$(Configuration)' == 'Release'">prod</BamSampleLevel>
-		<BamSampleLevel Condition="'$(BamSampleLevel)' == ''">dev</BamSampleLevel>
-		<DefineConstants Condition="'$(BamSampleLevel)' != 'prod'">$(DefineConstants);BAM_SAMPLE_PROBE</DefineConstants>
+		<!-- The deployment level: dev, test or prod, each its own relying party (bam.useraccounts#37).  The shell's
+		     build/Bam.Maui.Level.props picks it (bam.maui#30): Debug builds dev and Release builds prod unless
+		     -p:BamSampleLevel (the name the release workflow passes) or -p:BamAppLevel says otherwise.  It embeds
+		     samplesettings.<level>.json as samplesettings.json. -->
+		<BamAppLevel Condition="'$(BamAppLevel)' == ''">$(BamSampleLevel)</BamAppLevel>
+		<BamAppSettingsName>samplesettings</BamAppSettingsName>
+	</PropertyGroup>
+
+	<Import Project="..\build\Bam.Maui.Level.props" />
+
+	<PropertyGroup>
+		<DefineConstants Condition="'$(BamAppIsProd)' != 'true'">$(DefineConstants);BAM_SAMPLE_PROBE</DefineConstants>
 		<!-- Public and permanent once released: each level's id goes into that level's assetlinks.json.  dev and test
 		     carry a suffix so they install beside prod. -->
-		<ApplicationId Condition="'$(BamSampleLevel)' == 'prod'">net.bamapps.passkeysample</ApplicationId>
-		<ApplicationId Condition="'$(BamSampleLevel)' != 'prod'">net.bamapps.passkeysample.$(BamSampleLevel)</ApplicationId>
-		<ApplicationTitle Condition="'$(BamSampleLevel)' == 'prod'">Passkey Sample</ApplicationTitle>
-		<ApplicationTitle Condition="'$(BamSampleLevel)' != 'prod'">Passkey Sample ($(BamSampleLevel))</ApplicationTitle>
+		<ApplicationId Condition="'$(BamAppIsProd)' == 'true'">net.bamapps.passkeysample</ApplicationId>
+		<ApplicationId Condition="'$(BamAppIsProd)' != 'true'">net.bamapps.passkeysample.$(BamAppLevel)</ApplicationId>
+		<ApplicationTitle Condition="'$(BamAppIsProd)' == 'true'">Passkey Sample</ApplicationTitle>
+		<ApplicationTitle Condition="'$(BamAppIsProd)' != 'true'">Passkey Sample ($(BamAppLevel))</ApplicationTitle>
 		<ApplicationDisplayVersion>0.1.0</ApplicationDisplayVersion>
 		<ApplicationVersion>1</ApplicationVersion>
 
@@ -69,16 +76,11 @@
 	<ItemGroup>
 		<MauiIcon Include="Resources\AppIcon\appicon.svg" ForegroundFile="Resources\AppIcon\appiconfg.svg" Color="#2457C5" />
 		<MauiSplashScreen Include="Resources\Splash\splash.svg" Color="#2457C5" BaseSize="128,128" />
-		<EmbeddedResource Include="samplesettings.$(BamSampleLevel).json" LogicalName="samplesettings.json" />
 		<!-- The scriptable device-key probe for the CI emulator job (bam.maui#86) is in dev and test builds only. -->
-		<Compile Remove="DeviceKeyProbe.cs" Condition="'$(BamSampleLevel)' == 'prod'" />
-		<Compile Remove="DeviceKeyProbeQueue.cs" Condition="'$(BamSampleLevel)' == 'prod'" />
-		<Compile Remove="Fixtures\**" Condition="'$(BamSampleLevel)' == 'prod'" />
+		<Compile Remove="DeviceKeyProbe.cs" Condition="'$(BamAppIsProd)' == 'true'" />
+		<Compile Remove="DeviceKeyProbeQueue.cs" Condition="'$(BamAppIsProd)' == 'true'" />
+		<Compile Remove="Fixtures\**" Condition="'$(BamAppIsProd)' == 'true'" />
 	</ItemGroup>
-
-	<Target Name="BamSampleCheckLevel" BeforeTargets="PrepareForBuild">
-		<Error Condition="'$(BamSampleLevel)' != 'dev' And '$(BamSampleLevel)' != 'test' And '$(BamSampleLevel)' != 'prod'" Text="BamSampleLevel must be dev, test or prod, not '$(BamSampleLevel)'." />
-	</Target>
 
 	<ItemGroup>
 		<PackageReference Include="Microsoft.Maui.Controls" Version="10.0.20" />
@@ -88,6 +90,7 @@
 		<ProjectReference Include="..\bam.maui\bam.maui.csproj" />
 		<ProjectReference Include="..\bam.maui.devicekeys\bam.maui.devicekeys.csproj" />
 		<ProjectReference Include="..\bam.maui.accounts\bam.maui.accounts.csproj" />
+		<ProjectReference Include="..\bam.maui.hosting\bam.maui.hosting.csproj" />
 		<ProjectReference Include="$(BamFrameworkRoot)bam.base\bam.base\bam.base.csproj" />
 	</ItemGroup>
 

@@ -205,8 +205,8 @@ The server's own error `message` is never shown. A screen that needs to tell ref
 
 How it works, if you want to copy it:
 
-- The csproj picks the level (`-p:BamSampleLevel=dev|test|prod`; Debug defaults to dev, Release to prod) and embeds that level's file under one name, `samplesettings.json`. It also gives dev and test their own package id suffix, so all three install side by side.
-- `SampleSettings` reads the file with `System.Text.Json`: camelCase names, comments allowed, unknown keys and repeated keys refused, and `themeMode` read by name (`"Dark"`), never as a number. A typo fails at start-up instead of falling back to a default.
+- The level comes from the shell's `build/Bam.Maui.Level.props` (bam.maui#30). The sample sets `BamAppSettingsName` to `samplesettings` and imports it; `-p:BamSampleLevel=dev|test|prod` (or `-p:BamAppLevel`) picks the level, Debug defaults to dev and Release to prod, and that level's file is embedded under one name, `samplesettings.json`. The csproj also gives dev and test their own package id suffix, so all three install side by side.
+- `SampleSettings` reads the file with the shell's `BundledSettings`: camelCase names, comments allowed, unknown keys and repeated keys refused, and `themeMode` read by name (`"Dark"`), never as a number. A typo fails at start-up instead of falling back to a default. Another app does the same with its own settings class and file name.
 - `branding` is a `PasskeyBranding`, so any of its members can be set there. `relyingPartyId`, `askForEmail`, `askForInviteCode` and `accountEndpoint` fill in the rest of the configuration and the backend options.
 - Each level is its own relying party, so a passkey made on one level never signs in on another, and each level's domain serves its own `assetlinks.json`.
 
