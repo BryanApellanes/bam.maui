@@ -4,8 +4,8 @@ using Bam.Protocol.Accounts;
 namespace Bam.Maui.Accounts;
 
 /// <summary>
-/// What creating a profile did. Never thrown: match on the case. When it isn't <see cref="Created"/>, no key made for
-/// it is left in the store.
+/// What creating a profile did. Never thrown: match on the case. When it isn't <see cref="Created"/>, the keys made for
+/// it are deleted, best effort: a store that fails to delete one leaves it in the level's scope.
 /// </summary>
 public abstract record AccountCreation
 {
@@ -16,11 +16,14 @@ public abstract record AccountCreation
     /// <summary>Whether the profile exists and its genesis entry is signed.</summary>
     public abstract bool IsCreated { get; }
 
-    /// <summary>The genesis entry is signed and verified, and the pushes were attempted.</summary>
+    /// <summary>
+    /// The genesis entry is signed and verified. Nothing has been pushed: save <see cref="Profile"/> first, then push
+    /// <see cref="Genesis"/>'s envelope with <see cref="IAccountKeyService.PushAsync"/>, so an app closed mid-push still
+    /// has the keys and chain of an account a target may already hold.
+    /// </summary>
     /// <param name="Profile">The new profile.</param>
-    /// <param name="Genesis">The appender's result for the genesis entry.</param>
-    /// <param name="Pushes">One outcome per push target, in the targets' order.</param>
-    public sealed record Created(AccountProfile Profile, AccountKeyAppendResult.Appended Genesis, IReadOnlyList<ChainPushOutcome> Pushes) : AccountCreation
+    /// <param name="Genesis">The appender's result for the genesis entry; <c>Genesis.Envelope</c> is what to push.</param>
+    public sealed record Created(AccountProfile Profile, AccountKeyAppendResult.Appended Genesis) : AccountCreation
     {
         /// <inheritdoc />
         public override bool IsCreated => true;
@@ -34,7 +37,11 @@ public abstract record AccountCreation
         public override bool IsCreated => false;
     }
 
-    /// <summary>The device key store failed: the person cancelled, the OS dropped a key, and the like. Passed through unchanged.</summary>
+    /// <summary>
+    /// The device key store failed: the person cancelled, the OS dropped a key, and the like. A store's own error is
+    /// passed through unchanged; a store that throws gives <c>Cancelled</c> when the token was cancelled, otherwise
+    /// <c>PlatformFailure</c> naming the exception type only.
+    /// </summary>
     /// <param name="Error">The store's error.</param>
     public sealed record DeviceKeyFailed(DeviceKeyError Error) : AccountCreation
     {

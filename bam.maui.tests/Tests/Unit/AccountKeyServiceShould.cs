@@ -10,7 +10,7 @@ namespace Bam.Maui.Tests.Unit;
 
 /// <summary>
 /// Creating a profile on the app (bam.maui#36): a hardware device key signs a genesis entry that carries the level and a
-/// neutral device label, with one prompt, and the genesis envelope goes to every push target. Runs on bam.protocol's real
+/// neutral device label, with one prompt, in the level's own key scope; the genesis envelope then goes to every push target. Runs on bam.protocol's real
 /// appender and verifier (bam.protocol#276), over an in-memory store that answers as a hardware store does.
 /// </summary>
 [UnitTestMenu("AccountKeyService Should", Selector = "aksv")]
@@ -25,8 +25,11 @@ public class AccountKeyServiceShould : UnitTestMenuContainer
         {
             using HardwareLikeStore store = new HardwareLikeStore();
             RecordingPushTarget repository = RecordingPushTarget.Verifying("repository", ProcessModes.Test);
-            AccountCreation created = AccountKit.Service(store, ProcessModes.Test, repository).CreateAsync(DeviceKind.Phone, "Alice's phone: confirm your new profile").GetAwaiter().GetResult();
+            AccountKeyService service = AccountKit.Service(store, ProcessModes.Test, repository);
+            AccountCreation created = service.CreateAsync(DeviceKind.Phone, "Alice's phone: confirm your new profile").GetAwaiter().GetResult();
             AccountCreation.Created? made = created as AccountCreation.Created;
+            int pushesDuringCreate = repository.Calls.Count;
+            IReadOnlyList<ChainPushOutcome> pushes = made is null ? Array.Empty<ChainPushOutcome>() : service.PushAsync(made.Profile.AccountId, new[] { made.Genesis.Envelope }).GetAwaiter().GetResult();
             GenesisOperation? genesis = made?.Genesis.Entry.Operation as GenesisOperation;
             byte[] envelope = made?.Genesis.Envelope ?? Array.Empty<byte>();
             bool verifies = made is not null && AccountKit.Verifier(ProcessModes.Test).Verify(new AccountKeyChain(made.Profile.Chain.Envelopes)) is AccountKeyVerification.Verified;
@@ -40,14 +43,15 @@ public class AccountKeyServiceShould : UnitTestMenuContainer
                 made is not null && made.Profile.AccountId == store.GetAsync(made.Profile.DeviceKey).GetAwaiter().GetResult().Value?.Fingerprint,
                 made is null ? DeviceKeyAccess.None : store.AccessOf(made.Profile.DeviceKey),
                 made is null ? DeviceKeyAccess.BiometryOrDevicePasscode : store.AccessOf(made.Profile.RequestKey),
-                store.Requests.All(request => request.MinimumProtection == DeviceKeyProtection.Hardware && request.Scope == AccountKeyServiceOptions.DefaultScope),
+                store.Requests.All(request => request.MinimumProtection == DeviceKeyProtection.Hardware && request.Scope == "acct.test"),
                 store.Signs,
                 store.Reasons.ToList(),
                 Encoding.UTF8.GetString(envelope).Contains("Alice", StringComparison.Ordinal),
                 verifies,
+                pushesDuringCreate,
                 repository.Calls.Count,
                 repository.Calls.Count == 1 && repository.Calls[0].AccountId == made?.Profile.AccountId && repository.Calls[0].Envelopes.Count == 1 && repository.Calls[0].Envelopes[0].AsSpan().SequenceEqual(envelope),
-                made?.Pushes.Count == 1 && made.Pushes[0].Holds && made.Pushes[0].Target == "repository");
+                pushes.Count == 1 && pushes[0].Holds && pushes[0].Target == "repository");
         })
         .TheTest
         .ShouldPass<CreatedOutcome>((because, outcome) =>
@@ -58,11 +62,12 @@ public class AccountKeyServiceShould : UnitTestMenuContainer
             because.ItsTrue($"the chain lists it as hardware-backed ({outcome.ChainProtection})", outcome.ChainProtection == DeviceKeyProtection.Hardware);
             because.ItsTrue("the account id is the device key's fingerprint", outcome.AccountIdIsDeviceKey);
             because.ItsTrue($"the device key asks for a biometric or the passcode, and the request key doesn't prompt ({outcome.DeviceAccess}, {outcome.RequestAccess})", outcome.DeviceAccess == DeviceKeyAccess.BiometryOrDevicePasscode && outcome.RequestAccess == DeviceKeyAccess.None);
-            because.ItsTrue("both keys were asked for hardware protection, in the account scope", outcome.KeysAskedForHardware);
+            because.ItsTrue("both keys were asked for hardware protection, in the test level's scope", outcome.KeysAskedForHardware);
             because.ItsTrue($"creating it prompts once, with the app's text ({outcome.Signs}: {string.Join(" | ", outcome.Reasons)})", outcome.Signs == 1 && outcome.Reasons.SequenceEqual(new string?[] { "Alice's phone: confirm your new profile" }));
             because.ItsTrue("nothing from the prompt text reaches the signed entry", !outcome.PromptTextInEnvelope);
             because.ItsTrue("another verifier accepts the chain", outcome.Verifies);
-            because.ItsTrue($"the genesis envelope is pushed once, for this account ({outcome.PushCalls})", outcome.PushCalls == 1 && outcome.PushedGenesis);
+            because.ItsTrue($"creating pushes nothing, so the app can save the profile first ({outcome.PushesDuringCreate})", outcome.PushesDuringCreate == 0);
+            because.ItsTrue($"pushing sends the genesis envelope once, for this account ({outcome.PushCalls})", outcome.PushCalls == 1 && outcome.PushedGenesis);
             because.ItsTrue("and the push outcome says the target holds it", outcome.PushHeld);
         })
         .SoBeHappy()
@@ -100,27 +105,97 @@ public class AccountKeyServiceShould : UnitTestMenuContainer
     [UnitTest]
     public void PushToEveryTargetWhenOneFails()
     {
-        When.A<AccountKeyServiceShould>("creates a profile with four targets: one that verifies, one that throws, one that answers nothing, and another that verifies", () => this, _ =>
+        When.A<AccountKeyServiceShould>("pushes a new genesis to six targets: two that verify, one that throws, one that answers nothing, one that never answers, one whose name throws", () => this, _ =>
         {
             using HardwareLikeStore store = new HardwareLikeStore();
             RecordingPushTarget first = RecordingPushTarget.Verifying("home", ProcessModes.Dev);
             RecordingPushTarget broken = new RecordingPushTarget("broken", _ => throw new HttpRequestException("https://example.test/?token=secret refused"));
             RecordingPushTarget silent = new RecordingPushTarget("silent", _ => null);
+            HangingPushTarget hanging = RecordingPushTarget.Hanging("hanging");
             RecordingPushTarget last = RecordingPushTarget.Verifying("repository", ProcessModes.Dev);
-            AccountCreation created = AccountKit.Service(store, ProcessModes.Dev, first, broken, silent, last).CreateAsync(DeviceKind.Tablet).GetAwaiter().GetResult();
-            IReadOnlyList<ChainPushOutcome> pushes = (created as AccountCreation.Created)?.Pushes ?? Array.Empty<ChainPushOutcome>();
-            return new PushOutcome(created.GetType().Name, pushes.Select(push => push.Target).ToList(), pushes.Select(push => push.Holds).ToList(),
-                pushes.Select(push => push.Failure).ToList(), new[] { first, broken, silent, last }.Select(target => target.Calls.Count).ToList());
+            AccountKeyService service = AccountKit.Service(store, ProcessModes.Dev, TimeSpan.FromMilliseconds(300), first, broken, silent, hanging, new BadNameTarget(), last);
+            AccountCreation.Created made = (AccountCreation.Created)service.CreateAsync(DeviceKind.Tablet).GetAwaiter().GetResult();
+            System.Diagnostics.Stopwatch timer = System.Diagnostics.Stopwatch.StartNew();
+            IReadOnlyList<ChainPushOutcome> pushes = service.PushAsync(made.Profile.AccountId, new[] { made.Genesis.Envelope }).GetAwaiter().GetResult();
+            long timedMs = timer.ElapsedMilliseconds;
+
+            // A long timeout, cancelled by the caller: the hanging target ignores the token, the push still returns.
+            AccountKeyService patient = AccountKit.Service(store, ProcessModes.Dev, TimeSpan.FromMinutes(5), hanging);
+            using CancellationTokenSource cancel = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+            timer.Restart();
+            IReadOnlyList<ChainPushOutcome> cancelled = patient.PushAsync(made.Profile.AccountId, new[] { made.Genesis.Envelope }, cancel.Token).GetAwaiter().GetResult();
+            long cancelledMs = timer.ElapsedMilliseconds;
+
+            return new PushOutcome(pushes.Select(push => push.Target).ToList(), pushes.Select(push => push.Holds).ToList(),
+                pushes.Select(push => push.Failure).ToList(), new[] { first.Calls.Count, broken.Calls.Count, silent.Calls.Count, last.Calls.Count }.ToList(), timedMs,
+                cancelled.Single().Failure, cancelledMs);
         })
         .TheTest
         .ShouldPass<PushOutcome>((because, outcome) =>
         {
-            because.ItsTrue($"the profile is still created ({outcome.Result})", outcome.Result == nameof(AccountCreation.Created));
-            because.ItsTrue($"every target was pushed to once ({string.Join(",", outcome.Calls)})", outcome.Calls.All(count => count == 1));
-            because.ItsTrue($"outcomes come back in the targets' order ({string.Join(",", outcome.Targets)})", outcome.Targets.SequenceEqual(new[] { "home", "broken", "silent", "repository" }));
-            because.ItsTrue($"the two working targets hold it ({string.Join(",", outcome.Holds)})", outcome.Holds.SequenceEqual(new[] { true, false, false, true }));
-            because.ItsTrue($"the broken target's failure names the exception type, not its text ({outcome.Failures[1]})", outcome.Failures[1] == "The push failed: HttpRequestException." && outcome.Failures[0] is null && outcome.Failures[3] is null);
+            because.ItsTrue($"every recording target was pushed to once ({string.Join(",", outcome.Calls)})", outcome.Calls.All(count => count == 1));
+            because.ItsTrue($"outcomes come back in the targets' order ({string.Join(",", outcome.Targets)})", outcome.Targets.SequenceEqual(new[] { "home", "broken", "silent", "hanging", nameof(BadNameTarget), "repository" }));
+            because.ItsTrue($"the working targets hold it, including the one with a bad name ({string.Join(",", outcome.Holds)})", outcome.Holds.SequenceEqual(new[] { true, false, false, false, true, true }));
+            because.ItsTrue($"the broken target's failure names the exception type, not its text ({outcome.Failures[1]})", outcome.Failures[1] == "The push failed: HttpRequestException." && outcome.Failures[0] is null && outcome.Failures[5] is null);
             because.ItsTrue($"a target that answers nothing is a failure too ({outcome.Failures[2]})", outcome.Failures[2] == "The target gave no result.");
+            because.ItsTrue($"a target that never answers times out ({outcome.Failures[3]})", outcome.Failures[3] == "The target didn't answer in time.");
+            because.ItsTrue($"and doesn't hold up the rest past the timeout ({outcome.TimedMs} ms)", outcome.TimedMs < 5000);
+            because.ItsTrue($"cancelling stops the wait on a target that ignores the token ({outcome.CancelledFailure}, {outcome.CancelledMs} ms)", outcome.CancelledFailure == "The push was cancelled." && outcome.CancelledMs < 5000);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void SayWhichPushResultsMeanTheTargetHoldsTheChain()
+    {
+        When.A<AccountKeyServiceShould>("asks Holds of every push result case", () => this, _ =>
+        {
+            using HardwareLikeStore store = new HardwareLikeStore();
+            AccountCreation.Created made = (AccountCreation.Created)AccountKit.Service(store, ProcessModes.Dev).CreateAsync(DeviceKind.Phone).GetAwaiter().GetResult();
+            AccountKeyPushResult[] results =
+            {
+                new AccountKeyPushResult.Extended(made.Genesis.State, 0),
+                new AccountKeyPushResult.AlreadyHeld(),
+                new AccountKeyPushResult.Behind(),
+                new AccountKeyPushResult.Settled(made.Genesis.State, 1, new[] { "h" }),
+                new AccountKeyPushResult.Refused(AccountKeyRefusal.MalformedEntry, 0, "no"),
+                new AccountKeyPushResult.ConflictBelowHead(1, "h", "s"),
+                new AccountKeyPushResult.Fork(1, new[] { "a" }, new[] { "b" }),
+            };
+            return new HoldsOutcome(results.Select(result => new ChainPushOutcome("t", result, null).Holds).ToList(), new ChainPushOutcome("t", null, "failed").Holds);
+        })
+        .TheTest
+        .ShouldPass<HoldsOutcome>((because, outcome) =>
+        {
+            because.ItsTrue($"extended, already held, behind and settled hold; refused, conflict and fork don't ({string.Join(",", outcome.Holds)})", outcome.Holds.SequenceEqual(new[] { true, true, true, true, false, false, false }));
+            because.ItsTrue("a failure doesn't hold", !outcome.FailureHolds);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void KeepEachLevelsKeysInItsOwnScope()
+    {
+        When.A<AccountKeyServiceShould>("creates a dev profile and a test profile in one store, and one with an explicit scope", () => this, _ =>
+        {
+            using HardwareLikeStore store = new HardwareLikeStore();
+            bool dev = AccountKit.Service(store, ProcessModes.Dev).CreateAsync(DeviceKind.Phone).GetAwaiter().GetResult().IsCreated;
+            bool test = AccountKit.Service(store, ProcessModes.Test).CreateAsync(DeviceKind.Phone).GetAwaiter().GetResult().IsCreated;
+            AccountKeyService custom = new AccountKeyService(store, new AccountKeyChainAppender(AccountKit.Verifier(ProcessModes.Prod), store), Array.Empty<IChainPushTarget>(),
+                new AccountKeyServiceOptions { Level = ProcessModes.Prod, Scope = "acct.prod.custom" });
+            bool prod = custom.CreateAsync(DeviceKind.Phone).GetAwaiter().GetResult().IsCreated;
+            return new ScopeOutcome(dev && test && prod, store.Held("acct.dev"), store.Held("acct.test"), store.Held("acct.prod"), store.Held("acct.prod.custom"),
+                AccountKeyServiceOptions.ScopeFor(ProcessModes.Prod));
+        })
+        .TheTest
+        .ShouldPass<ScopeOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("all three profiles are created", outcome.AllCreated);
+            because.ItsTrue($"dev and test keys are listed apart ({outcome.Dev}, {outcome.Test})", outcome.Dev == 2 && outcome.Test == 2);
+            because.ItsTrue($"an explicit scope is used as given ({outcome.ProdDefault}, {outcome.ProdCustom})", outcome.ProdDefault == 0 && outcome.ProdCustom == 2);
+            because.ItsTrue($"the prod default is acct.prod ({outcome.ProdScope})", outcome.ProdScope == "acct.prod");
         })
         .SoBeHappy()
         .UnlessItFailed();
@@ -145,6 +220,19 @@ public class AccountKeyServiceShould : UnitTestMenuContainer
             using HardwareLikeStore noPromptStore = new HardwareLikeStore { SupportedAccess = new[] { DeviceKeyAccess.None } };
             AccountCreation noPrompt = AccountKit.Service(noPromptStore, ProcessModes.Dev, target).CreateAsync(DeviceKind.Phone).GetAwaiter().GetResult();
 
+            List<string> thrown = new List<string>();
+            List<int> thrownHeld = new List<int>();
+            foreach (string step in new[] { "capabilities", "create1", "create2", "get", "sign" })
+            {
+                using HardwareLikeStore throwing = new HardwareLikeStore { ThrowAt = step };
+                thrown.Add(Describe(AccountKit.Service(throwing, ProcessModes.Dev, target).CreateAsync(DeviceKind.Phone).GetAwaiter().GetResult()));
+                thrownHeld.Add(throwing.Held());
+            }
+            using CancellationTokenSource cancelSource = new CancellationTokenSource();
+            using HardwareLikeStore cancelThrowing = new HardwareLikeStore { ThrowAt = "create2", CancelOnThrow = cancelSource };
+            string cancelThrown = Describe(AccountKit.Service(cancelThrowing, ProcessModes.Dev, target).CreateAsync(DeviceKind.Phone, null, cancelSource.Token).GetAwaiter().GetResult());
+            int cancelThrownHeld = cancelThrowing.Held();
+
             // The service writes prod entries, the appender's verifier only accepts dev chains.
             using HardwareLikeStore levelStore = new HardwareLikeStore();
             AccountKeyService mismatched = new AccountKeyService(levelStore, new AccountKeyChainAppender(AccountKit.Verifier(ProcessModes.Dev), levelStore), new IChainPushTarget[] { target }, new AccountKeyServiceOptions { Level = ProcessModes.Prod });
@@ -155,7 +243,8 @@ public class AccountKeyServiceShould : UnitTestMenuContainer
                 Describe(secondKey), secondKeyStore.Creates, secondKeyStore.Held(),
                 Describe(software), softwareStore.Creates,
                 Describe(noPrompt), noPromptStore.Creates,
-                Describe(wrongLevel), levelStore.Held(),
+                Describe(wrongLevel), levelStore.Held("acct.prod"), levelStore.Signs,
+                thrown, thrownHeld, cancelThrown, cancelThrownHeld,
                 target.Calls.Count);
         })
         .TheTest
@@ -169,6 +258,10 @@ public class AccountKeyServiceShould : UnitTestMenuContainer
             because.ItsTrue($"so is a store that can't prompt ({outcome.NoPrompt}, {outcome.NoPromptCreates})", outcome.NoPrompt == "Unsupported" && outcome.NoPromptCreates == 0);
             because.ItsTrue($"a genesis for the wrong level is refused ({outcome.WrongLevel})", outcome.WrongLevel.StartsWith("Refused:", StringComparison.Ordinal));
             because.ItsTrue($"and leaves no key ({outcome.WrongLevelHeld})", outcome.WrongLevelHeld == 0);
+            because.ItsTrue($"without prompting the person first ({outcome.WrongLevelSigns})", outcome.WrongLevelSigns == 0);
+            because.ItsTrue($"a store that throws gives a platform failure at every step ({string.Join(",", outcome.Thrown)})", outcome.Thrown.All(result => result == "DeviceKeyFailed:PlatformFailure"));
+            because.ItsTrue($"and leaves no key at any step ({string.Join(",", outcome.ThrownHeld)})", outcome.ThrownHeld.All(held => held == 0));
+            because.ItsTrue($"a store that throws on a cancelled token gives Cancelled and leaves no key ({outcome.CancelThrown}, {outcome.CancelThrownHeld})", outcome.CancelThrown == "DeviceKeyFailed:Cancelled" && outcome.CancelThrownHeld == 0);
             because.ItsTrue($"none of them pushed anything ({outcome.Pushes})", outcome.Pushes == 0);
         })
         .SoBeHappy()
@@ -186,12 +279,17 @@ public class AccountKeyServiceShould : UnitTestMenuContainer
 
     private sealed record CreatedOutcome(string Result, ProcessModes? ProfileLevel, ProcessModes? GenesisLevel, string? ChainName, DeviceKeyProtection? ChainProtection, string? ProfileLabel,
         bool AccountIdIsDeviceKey, DeviceKeyAccess DeviceAccess, DeviceKeyAccess RequestAccess, bool KeysAskedForHardware, int Signs, List<string?> Reasons, bool PromptTextInEnvelope,
-        bool Verifies, int PushCalls, bool PushedGenesis, bool PushHeld);
+        bool Verifies, int PushesDuringCreate, int PushCalls, bool PushedGenesis, bool PushHeld);
 
     private sealed record LabelOutcome(string[] Labels);
 
-    private sealed record PushOutcome(string Result, List<string> Targets, List<bool> Holds, List<string?> Failures, List<int> Calls);
+    private sealed record PushOutcome(List<string> Targets, List<bool> Holds, List<string?> Failures, List<int> Calls, long TimedMs, string? CancelledFailure, long CancelledMs);
 
     private sealed record FailureOutcome(string Cancelled, int CancelledCreates, int CancelledHeld, string SecondKey, int SecondKeyCreates, int SecondKeyHeld,
-        string Software, int SoftwareCreates, string NoPrompt, int NoPromptCreates, string WrongLevel, int WrongLevelHeld, int Pushes);
+        string Software, int SoftwareCreates, string NoPrompt, int NoPromptCreates, string WrongLevel, int WrongLevelHeld, int WrongLevelSigns,
+        List<string> Thrown, List<int> ThrownHeld, string CancelThrown, int CancelThrownHeld, int Pushes);
+
+    private sealed record HoldsOutcome(List<bool> Holds, bool FailureHolds);
+
+    private sealed record ScopeOutcome(bool AllCreated, int Dev, int Test, int ProdDefault, int ProdCustom, string ProdScope);
 }

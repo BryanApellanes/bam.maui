@@ -14,4 +14,5 @@ bam.maui is a set of .NET MAUI building blocks for the Bam toolkit. Its main lib
 - [Bam.Maui.Passkeys](bam.maui/README.md): the full library reference (platform support, API, HTTP backend, errors, platform setup, screens, security).
 - [Passkey sample](bam.maui.sample/README.md): an installable app built on the library, branded by one settings file per deployment level.
 - [Bam.Maui.DeviceKeys](bam.maui.devicekeys/README.md): signing keys held in the device's hardware.
+- `Bam.Maui.Accounts` (bam.maui.accounts): the app side of the account key chain. Creates a profile whose genesis entry, carrying the level and a neutral device label, is signed with a hardware device key, and pushes chain heads to pluggable targets (bam.maui#36, in progress).
 - [Changelog](CHANGELOG.md).

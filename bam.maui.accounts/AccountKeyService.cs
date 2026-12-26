@@ -8,11 +8,14 @@ namespace Bam.Maui.Accounts;
 /// bam.maui#27 on a device) and bam.protocol's <see cref="AccountKeyChainAppender"/> (bam.protocol#276).
 /// <list type="bullet">
 /// <item>The device key is hardware-backed and asks for a biometric or the passcode before every signature
-/// (<see cref="DeviceKeyAccess.BiometryOrDevicePasscode"/>, the one prompt policy every native store supports). The
-/// request key is hardware-backed and signs without a prompt.</item>
+/// (<see cref="DeviceKeyAccess.BiometryOrDevicePasscode"/>, which the Android and Apple stores support). The request key
+/// is hardware-backed and signs without a prompt. A store without both, such as the Windows TPM store, which offers only
+/// <see cref="DeviceKeyAccess.None"/>, is <see cref="AccountCreation.Unsupported"/>.</item>
+/// <item>Keys go in the level's own scope (<see cref="AccountKeyServiceOptions.EffectiveScope"/>).</item>
 /// <item>The genesis entry names the device by <see cref="NeutralDeviceLabel"/> only, so no friendly name reaches the
 /// chain, and carries <see cref="AccountKeyServiceOptions.Level"/>.</item>
-/// <item>Creation never throws and leaves no key behind when it fails.</item>
+/// <item>Creation never throws, deletes the keys it made when it fails, and pushes nothing, so the caller can save the
+/// profile before any target holds the account.</item>
 /// </list>
 /// </summary>
 public sealed class AccountKeyService : IAccountKeyService
@@ -21,13 +24,14 @@ public sealed class AccountKeyService : IAccountKeyService
     private readonly AccountKeyChainAppender _appender;
     private readonly IReadOnlyList<IChainPushTarget> _targets;
     private readonly AccountKeyServiceOptions _options;
+    private readonly string _scope;
 
     /// <summary>Creates the service.</summary>
     /// <param name="store">The store that holds this device's keys.</param>
     /// <param name="appender">Signs entries with <paramref name="store"/>'s keys; its verifier's level must be <see cref="AccountKeyServiceOptions.Level"/>.</param>
     /// <param name="targets">Where new heads go; may be empty.</param>
-    /// <param name="options">Settings, or null for the defaults.</param>
-    public AccountKeyService(IDeviceKeyStore store, AccountKeyChainAppender appender, IEnumerable<IChainPushTarget> targets, AccountKeyServiceOptions? options = null)
+    /// <param name="options">Settings; <see cref="AccountKeyServiceOptions.Level"/> is required.</param>
+    public AccountKeyService(IDeviceKeyStore store, AccountKeyChainAppender appender, IEnumerable<IChainPushTarget> targets, AccountKeyServiceOptions options)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _appender = appender ?? throw new ArgumentNullException(nameof(appender));
@@ -36,15 +40,56 @@ public sealed class AccountKeyService : IAccountKeyService
         {
             throw new ArgumentException("A push target is null.", nameof(targets));
         }
-        _options = options ?? new AccountKeyServiceOptions();
-        if (string.IsNullOrWhiteSpace(_options.Scope))
+        _options = options ?? throw new ArgumentNullException(nameof(options));
+        _scope = _options.EffectiveScope;
+        if (string.IsNullOrWhiteSpace(_scope))
         {
             throw new ArgumentException("The key scope is empty.", nameof(options));
+        }
+        if (_options.PushTimeout <= TimeSpan.Zero)
+        {
+            throw new ArgumentException("The push timeout must be positive.", nameof(options));
         }
     }
 
     /// <inheritdoc />
     public async Task<AccountCreation> CreateAsync(DeviceKind kind, string? promptReason = null, CancellationToken cancellationToken = default)
+    {
+        DeviceKeyId? deviceId = null;
+        DeviceKeyId? requestId = null;
+        AccountCreation creation;
+        try
+        {
+            creation = await CreateCoreAsync(kind, promptReason, id => deviceId = id, id => requestId = id, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            creation = new AccountCreation.DeviceKeyFailed(new DeviceKeyError(DeviceKeyErrorCategory.Cancelled, "Creating the profile was cancelled."));
+        }
+        catch (Exception ex)
+        {
+            // The type, not the message: a store's message can carry the native key name, which embeds the scope.
+            creation = new AccountCreation.DeviceKeyFailed(new DeviceKeyError(DeviceKeyErrorCategory.PlatformFailure, "The device key store failed: " + ex.GetType().Name + "."));
+        }
+        if (!creation.IsCreated)
+        {
+            await DeleteAsync(deviceId).ConfigureAwait(false);
+            await DeleteAsync(requestId).ConfigureAwait(false);
+        }
+        return creation;
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<ChainPushOutcome>> PushAsync(string accountId, IReadOnlyList<byte[]> envelopes, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(accountId);
+        ArgumentNullException.ThrowIfNull(envelopes);
+        Task<ChainPushOutcome>[] pushes = _targets.Select(target => PushOneAsync(target, accountId, envelopes, cancellationToken)).ToArray();
+        return await Task.WhenAll(pushes).ConfigureAwait(false);
+    }
+
+    // Reports each key's id as soon as it exists, so CreateAsync can delete it whatever happens next.
+    private async Task<AccountCreation> CreateCoreAsync(DeviceKind kind, string? promptReason, Action<DeviceKeyId> madeDevice, Action<DeviceKeyId> madeRequest, CancellationToken cancellationToken)
     {
         DeviceKeyCapabilities capabilities = await _store.GetCapabilitiesAsync(cancellationToken).ConfigureAwait(false);
         string? unsupported = Unsupported(capabilities);
@@ -57,59 +102,41 @@ public sealed class AccountKeyService : IAccountKeyService
         {
             return Failed(device.Error);
         }
+        madeDevice(device.Value.Id);
         DeviceKeyResult<DeviceKeyInfo> request = await CreateKeyAsync(DeviceKeyAccess.None, cancellationToken).ConfigureAwait(false);
         if (!request.Succeeded || request.Value is null)
         {
-            await DeleteAsync(device.Value.Id).ConfigureAwait(false);
             return Failed(request.Error);
         }
+        madeRequest(request.Value.Id);
         string label = NeutralDeviceLabel.For(kind);
         GenesisOperation genesis = new GenesisOperation(
             new AccountDeviceKey(device.Value.PublicKeySpki, request.Value.PublicKeySpki, label, device.Value.Protection), _options.Level);
-        AccountKeyAppendResult begun;
-        try
+        AccountKeyAppendResult begun = await _appender.BeginAsync(genesis, device.Value.Id, promptReason, cancellationToken).ConfigureAwait(false);
+        return begun switch
         {
-            begun = await _appender.BeginAsync(genesis, device.Value.Id, promptReason, cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            // A store that throws on cancellation rather than answering Cancelled; the native stores answer.
-            begun = new AccountKeyAppendResult.DeviceKeyFailed(new DeviceKeyError(DeviceKeyErrorCategory.Cancelled, "Creating the profile was cancelled."));
-        }
-        if (begun is not AccountKeyAppendResult.Appended appended)
-        {
-            await DeleteAsync(device.Value.Id).ConfigureAwait(false);
-            await DeleteAsync(request.Value.Id).ConfigureAwait(false);
-            return begun switch
-            {
-                AccountKeyAppendResult.Refused refused => new AccountCreation.Refused(refused),
-                AccountKeyAppendResult.DeviceKeyFailed failed => new AccountCreation.DeviceKeyFailed(failed.Error),
-                _ => Failed(null)
-            };
-        }
-        AccountProfile profile = new AccountProfile(appended.Entry.AccountId, _options.Level, device.Value.Id, request.Value.Id, label, appended.Chain);
-        IReadOnlyList<ChainPushOutcome> pushes = await PushAsync(profile.AccountId, new[] { appended.Envelope }, cancellationToken).ConfigureAwait(false);
-        return new AccountCreation.Created(profile, appended, pushes);
+            AccountKeyAppendResult.Appended appended => new AccountCreation.Created(
+                new AccountProfile(appended.Entry.AccountId, _options.Level, device.Value.Id, request.Value.Id, label, appended.Chain), appended),
+            AccountKeyAppendResult.Refused refused => new AccountCreation.Refused(refused),
+            AccountKeyAppendResult.DeviceKeyFailed failed => new AccountCreation.DeviceKeyFailed(failed.Error),
+            _ => Failed(null)
+        };
     }
 
-    /// <inheritdoc />
-    public async Task<IReadOnlyList<ChainPushOutcome>> PushAsync(string accountId, IReadOnlyList<byte[]> envelopes, CancellationToken cancellationToken = default)
+    private async Task<ChainPushOutcome> PushOneAsync(IChainPushTarget target, string accountId, IReadOnlyList<byte[]> envelopes, CancellationToken cancellationToken)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(accountId);
-        ArgumentNullException.ThrowIfNull(envelopes);
-        Task<ChainPushOutcome>[] pushes = _targets.Select(target => PushOneAsync(target, accountId, envelopes, cancellationToken)).ToArray();
-        return await Task.WhenAll(pushes).ConfigureAwait(false);
-    }
-
-    private static async Task<ChainPushOutcome> PushOneAsync(IChainPushTarget target, string accountId, IReadOnlyList<byte[]> envelopes, CancellationToken cancellationToken)
-    {
-        string name = string.IsNullOrWhiteSpace(target.Name) ? target.GetType().Name : target.Name;
+        string name = NameOf(target);
         try
         {
-            AccountKeyPushResult? result = await target.PushAsync(accountId, envelopes, cancellationToken).ConfigureAwait(false);
+            // WaitAsync bounds a target that ignores the token: it stops waiting, not the target.
+            AccountKeyPushResult? result = await target.PushAsync(accountId, envelopes, cancellationToken).WaitAsync(_options.PushTimeout, cancellationToken).ConfigureAwait(false);
             return result is null
                 ? new ChainPushOutcome(name, null, "The target gave no result.")
                 : new ChainPushOutcome(name, result, null);
+        }
+        catch (TimeoutException)
+        {
+            return new ChainPushOutcome(name, null, "The target didn't answer in time.");
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -123,6 +150,20 @@ public sealed class AccountKeyService : IAccountKeyService
         }
     }
 
+    // A target's name is only for results and logs: a getter that throws mustn't cost the push.
+    private static string NameOf(IChainPushTarget target)
+    {
+        try
+        {
+            string? name = target.Name;
+            return string.IsNullOrWhiteSpace(name) ? target.GetType().Name : name;
+        }
+        catch (Exception)
+        {
+            return target.GetType().Name;
+        }
+    }
+
     private static string? Unsupported(DeviceKeyCapabilities capabilities)
     {
         if (!capabilities.IsSupported)
@@ -133,33 +174,44 @@ public sealed class AccountKeyService : IAccountKeyService
         {
             return "This device's keys aren't hardware-backed, so it can't hold an account's keys.";
         }
-        if (!capabilities.SupportedAccess.Contains(DeviceKeyAccess.BiometryOrDevicePasscode) || !capabilities.SupportedAccess.Contains(DeviceKeyAccess.None))
+        if (!capabilities.SupportedAccess.Contains(DeviceKeyAccess.BiometryOrDevicePasscode))
         {
             return "This device can't ask for a biometric or the passcode before each signature.";
+        }
+        if (!capabilities.SupportedAccess.Contains(DeviceKeyAccess.None))
+        {
+            return "This device can't hold a key that signs requests without a prompt.";
         }
         return null;
     }
 
+    // Off the caller's thread: a hardware store creates keys synchronously and can take a second or more
+    // (NativeDeviceKeyStore), which would freeze a screen awaiting CreateAsync.
     private Task<DeviceKeyResult<DeviceKeyInfo>> CreateKeyAsync(DeviceKeyAccess access, CancellationToken cancellationToken)
     {
-        return _store.CreateAsync(new DeviceKeyCreateRequest
+        DeviceKeyCreateRequest request = new DeviceKeyCreateRequest
         {
-            Scope = _options.Scope,
+            Scope = _scope,
             Access = access,
             MinimumProtection = DeviceKeyProtection.Hardware
-        }, cancellationToken);
+        };
+        return Task.Run(() => _store.CreateAsync(request, cancellationToken), cancellationToken);
     }
 
     // Best effort and never cancelled: a key left behind by a failed creation would be an orphan nobody lists.
-    private async Task DeleteAsync(DeviceKeyId id)
+    private async Task DeleteAsync(DeviceKeyId? id)
     {
+        if (id is null)
+        {
+            return;
+        }
         try
         {
             await _store.DeleteAsync(id, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception)
         {
-            // Deleting is idempotent; a failure here leaves the key, which the store's own listing still shows.
+            // Deleting is idempotent; a failure here leaves the key in the level's scope, where the store's listing shows it.
         }
     }
 

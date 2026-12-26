@@ -31,13 +31,37 @@ internal sealed class HardwareLikeStore : IDeviceKeyStore, IDisposable
 
     public int? FailCreateNumber { get; set; }
 
+    /// <summary>A step to throw at instead of answering: "capabilities", "create1", "create2", "get" or "sign".</summary>
+    public string? ThrowAt { get; set; }
+
+    /// <summary>When set, the throw cancels this source first and throws as a cancelled store does.</summary>
+    public CancellationTokenSource? CancelOnThrow { get; set; }
+
+    private void MaybeThrow(string step)
+    {
+        if (ThrowAt != step)
+        {
+            return;
+        }
+        if (CancelOnThrow is not null)
+        {
+            CancelOnThrow.Cancel();
+            throw new OperationCanceledException(CancelOnThrow.Token);
+        }
+        throw new InvalidOperationException("native key acct.dev/secret-alias failed");
+    }
+
     public Task<DeviceKeyCapabilities> GetCapabilitiesAsync(CancellationToken cancellationToken = default)
-        => Task.FromResult(new DeviceKeyCapabilities { IsSupported = true, Protection = Protection, SupportedAccess = SupportedAccess });
+    {
+        MaybeThrow("capabilities");
+        return Task.FromResult(new DeviceKeyCapabilities { IsSupported = true, Protection = Protection, SupportedAccess = SupportedAccess });
+    }
 
     public async Task<DeviceKeyResult<DeviceKeyInfo>> CreateAsync(DeviceKeyCreateRequest request, CancellationToken cancellationToken = default)
     {
         Creates++;
         Requests.Add(request);
+        MaybeThrow("create" + Creates);
         if (FailCreateNumber == Creates)
         {
             return DeviceKeyResult<DeviceKeyInfo>.Failure(DeviceKeyErrorCategory.NotSupported, "told to fail");
@@ -55,6 +79,7 @@ internal sealed class HardwareLikeStore : IDeviceKeyStore, IDisposable
     {
         Signs++;
         Reasons.Add(promptReason);
+        MaybeThrow("sign");
         return FailSign is null
             ? _inner.SignAsync(id, data, promptReason, cancellationToken)
             : Task.FromResult(DeviceKeyResult<DeviceKeySignature>.Failure(FailSign.Category, FailSign.Message));
@@ -62,6 +87,7 @@ internal sealed class HardwareLikeStore : IDeviceKeyStore, IDisposable
 
     public async Task<DeviceKeyResult<DeviceKeyInfo>> GetAsync(DeviceKeyId id, CancellationToken cancellationToken = default)
     {
+        MaybeThrow("get");
         DeviceKeyResult<DeviceKeyInfo> found = await _inner.GetAsync(id, cancellationToken);
         return found.Succeeded && found.Value is not null ? DeviceKeyResult<DeviceKeyInfo>.Success(Describe(found.Value)) : found;
     }
@@ -70,7 +96,7 @@ internal sealed class HardwareLikeStore : IDeviceKeyStore, IDisposable
 
     public Task<DeviceKeyResult<bool>> DeleteAsync(DeviceKeyId id, CancellationToken cancellationToken = default) => _inner.DeleteAsync(id, cancellationToken);
 
-    public int Held(string scope = AccountKeyServiceOptions.DefaultScope) => ListAsync(scope).GetAwaiter().GetResult().Value?.Count ?? 0;
+    public int Held(string scope = "acct.dev") => ListAsync(scope).GetAwaiter().GetResult().Value?.Count ?? 0;
 
     public DeviceKeyAccess AccessOf(DeviceKeyId id) => _access.TryGetValue(id, out DeviceKeyAccess access) ? access : DeviceKeyAccess.None;
 
@@ -109,11 +135,41 @@ internal sealed class RecordingPushTarget : IChainPushTarget
         return Task.FromResult(_answer(envelopes)!);
     }
 
+    /// <summary>A target that never answers and ignores the token.</summary>
+    public static HangingPushTarget Hanging(string name) => new HangingPushTarget(name);
+
     /// <summary>A target that verifies what it's sent at <paramref name="level"/> and answers Extended when it verifies.</summary>
     public static RecordingPushTarget Verifying(string name, ProcessModes level) => new RecordingPushTarget(name, envelopes =>
         AccountKit.Verifier(level).Verify(new AccountKeyChain(envelopes)) is AccountKeyVerification.Verified verified
             ? new AccountKeyPushResult.Extended(verified.State, 0)
             : new AccountKeyPushResult.Refused(AccountKeyRefusal.MalformedEntry, 0, "didn't verify"));
+}
+
+/// <summary>A target whose push never completes and ignores cancellation.</summary>
+internal sealed class HangingPushTarget : IChainPushTarget
+{
+    private readonly TaskCompletionSource<AccountKeyPushResult> _never = new TaskCompletionSource<AccountKeyPushResult>();
+
+    public HangingPushTarget(string name) => Name = name;
+
+    public string Name { get; }
+
+    public int Calls { get; private set; }
+
+    public Task<AccountKeyPushResult> PushAsync(string accountId, IReadOnlyList<byte[]> envelopes, CancellationToken cancellationToken = default)
+    {
+        Calls++;
+        return _never.Task;
+    }
+}
+
+/// <summary>A target whose Name getter throws.</summary>
+internal sealed class BadNameTarget : IChainPushTarget
+{
+    public string Name => throw new InvalidOperationException("no name");
+
+    public Task<AccountKeyPushResult> PushAsync(string accountId, IReadOnlyList<byte[]> envelopes, CancellationToken cancellationToken = default)
+        => Task.FromResult<AccountKeyPushResult>(new AccountKeyPushResult.AlreadyHeld());
 }
 
 /// <summary>One push a <see cref="RecordingPushTarget"/> received.</summary>
@@ -125,5 +181,8 @@ internal static class AccountKit
     public static AccountKeyChainVerifier Verifier(ProcessModes level) => new AccountKeyChainVerifier(new AccountKeyChainOptions { ExpectedLevel = level }, new DetachedSignatureVerifier());
 
     public static AccountKeyService Service(HardwareLikeStore store, ProcessModes level, params IChainPushTarget[] targets)
-        => new AccountKeyService(store, new AccountKeyChainAppender(Verifier(level), store), targets, new AccountKeyServiceOptions { Level = level });
+        => Service(store, level, AccountKeyServiceOptions.DefaultPushTimeout, targets);
+
+    public static AccountKeyService Service(HardwareLikeStore store, ProcessModes level, TimeSpan pushTimeout, params IChainPushTarget[] targets)
+        => new AccountKeyService(store, new AccountKeyChainAppender(Verifier(level), store), targets, new AccountKeyServiceOptions { Level = level, PushTimeout = pushTimeout });
 }
