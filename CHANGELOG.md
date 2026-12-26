@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+### Adding a second device as a second authority (bam.maui#36)
+
+- **`DevicePairing` (Q5 a), four text messages the caller carries (a QR code each way, face to face):**
+  1. The existing device makes a `DeviceInvite`: the account, its level, a nonce, and an expiry of five minutes by default, at most 30. It isn't secret.
+  2. The new device runs `JoinAsync`. It makes hardware-backed device and request keys in the level's scope, signs a `JoinRequest` with the new device key behind its owner's prompt, and sends only a `JoinCommitment` to it.
+  3. The existing device runs `AcceptCommitment`, which records the commitment and answers with a random `JoinChallenge`.
+  4. The new device runs `Reveal`, which sends the `JoinReveal` and shows a six-digit code. The owner types that code into the existing device.
+- **The code (`JoinCode`)** is a hash of the committed request, the new device's secret and the existing device's challenge. Someone who sees every message can't make a request with the same code: they are committed before they see the challenge. A request swapped in at the reveal fails the commitment and cancels the invite.
+- **`AddDeviceAsync` checks, all before its prompt:**
+  - an open invite;
+  - the reveal against the commitment;
+  - the code (spaces and dashes ignored, and digits from any script accepted);
+  - account and level;
+  - a signature over every field;
+  - two different keys;
+  - hardware protection;
+  - keys not already on the chain.
+
+  Then it appends `add-device` with a neutral label numbered after the devices already there ("Phone 2").
+- **One challenge per join:** a join answers one challenge, on the instance that started it. The same challenge again gets the same code, so a QR code read twice still works. A different one ends the join, so a middleman can't pick a challenge that makes the owner's code match its own request.
+- **Invites:** each is single-use, held by the `DevicePairing` that issued it, and takes one commitment. The same commitment twice gets the same challenge. A different second commitment cancels it, unless the owner is already approving (then it's only refused). A bad reveal also cancels it, as do, three wrong codes, or a used or expired invite. A cancelled prompt or a store failure leaves it open, and it's released however the add ends. Keep one `DevicePairing` per app process.
+- **Finishing:** the new device reads the new chain with `CompleteJoin` (`Joined`, `NotYet` or `Rejected`) and saves its own profile. `CancelJoinAsync` deletes the keys of a join that won't finish, but keeps them once the chain it's given lists the device. Every failed join deletes what it made.
+- **Clock skew:** the new device allows its clock to run up to two minutes fast when it checks an invite's expiry.
+- **Not covered yet:** the protection a device claims isn't attested (bam.maui#116), and pairing through a relay is bam.maui#117.
+- **`SecondAuthority`:** the choices for the creation step, and the warning shown on skip. A second device works now; a recovery passkey and a security key are "Available soon" until bam.protocol#253.
+
 ### Keeping account profiles between runs (bam.maui#36)
 
 Added

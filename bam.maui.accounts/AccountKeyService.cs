@@ -226,7 +226,7 @@ public sealed class AccountKeyService : IAccountKeyService
         }
     }
 
-    private static string? Unsupported(DeviceKeyCapabilities capabilities)
+    internal static string? Unsupported(DeviceKeyCapabilities capabilities)
     {
         if (!capabilities.IsSupported)
         {
