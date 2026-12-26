@@ -15,8 +15,11 @@
 		<!-- The deployment level: dev, test or prod, each its own relying party (bam.useraccounts#37).  The shell's
 		     build/Bam.Maui.Level.props picks it (bam.maui#30): Debug builds dev and Release builds prod unless
 		     -p:BamSampleLevel (the name the release workflow passes) or -p:BamAppLevel says otherwise.  It embeds
-		     samplesettings.<level>.json as samplesettings.json. -->
-		<BamAppLevel Condition="'$(BamAppLevel)' == ''">$(BamSampleLevel)</BamAppLevel>
+		     samplesettings.<level>.json as samplesettings.json.  BamSampleLevel wins over a BamAppLevel from the environment,
+		     and the two given with different values fail the build (BamSampleCheckLevelAlias), so a variable left exported
+		     can never turn a prod release into a dev build. -->
+		<_BamAppLevelGiven>$(BamAppLevel)</_BamAppLevelGiven>
+		<BamAppLevel Condition="'$(BamSampleLevel)' != ''">$(BamSampleLevel)</BamAppLevel>
 		<BamAppSettingsName>samplesettings</BamAppSettingsName>
 	</PropertyGroup>
 
@@ -93,6 +96,10 @@
 		<ProjectReference Include="..\bam.maui.hosting\bam.maui.hosting.csproj" />
 		<ProjectReference Include="$(BamFrameworkRoot)bam.base\bam.base\bam.base.csproj" />
 	</ItemGroup>
+
+	<Target Name="BamSampleCheckLevelAlias" BeforeTargets="PrepareForBuild">
+		<Error Condition="'$(_BamAppLevelGiven)' != '' And '$(BamSampleLevel)' != '' And '$(_BamAppLevelGiven)' != '$(BamSampleLevel)'" Text="BamSampleLevel is '$(BamSampleLevel)' but BamAppLevel is '$(_BamAppLevelGiven)'; give one level." />
+	</Target>
 
 	<!-- Fail the build instead of shipping a sample with no native code when a library didn't build this platform (bam.maui#91). -->
 	<Import Project="..\build\BamMauiPlatformReference.targets" />

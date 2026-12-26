@@ -49,19 +49,21 @@ public class AppShellShould : UnitTestMenuContainer
             TinyStart start = new TinyStart();
             TinyApp app = new TinyApp(start, new TinySettings { ApplicationName = "Tiny (test)" });
             FixtureApp fixture = new FixtureApp(start, new TinySettings { ApplicationName = "Tiny (dev)" });
+            Window window = app.Open();
+            Window fixtureWindow = fixture.Open();
             return new TitleOutcome(
-                app.Title,
-                app.OpeningPage() is ContentPage { Title: "start" },
-                fixture.OpeningPage() is ContentPage { Title: "fixture" },
+                window.Title,
+                window.Page is ContentPage { Title: "start" },
+                fixtureWindow.Page is ContentPage { Title: "fixture" } && fixtureWindow.Title == "Tiny (dev)",
                 Refused(() => BamApp.WindowTitle(new TinySettings { ApplicationName = " " })),
                 Refused(() => BamApp.WindowTitle(new TinySettings { ApplicationName = "Tiny", Broken = true })));
         })
         .TheTest
         .ShouldPass<TitleOutcome>((because, _, outcome) =>
         {
-            because.ItsTrue($"the window is titled with the level's app name ({outcome.Title})", outcome.Title == "Tiny (test)");
-            because.ItsTrue("it opens on the start page", outcome.OpensOnStart);
-            because.ItsTrue("an app can open on another page first", outcome.FixtureFirst);
+            because.ItsTrue($"the window it creates is titled with the level's app name ({outcome.Title})", outcome.Title == "Tiny (test)");
+            because.ItsTrue("the window opens on the start page", outcome.OpensOnStart);
+            because.ItsTrue("an app can open its window on another page first, with the same title", outcome.FixtureFirst);
             because.ItsTrue($"a blank name is refused ({outcome.Blank})", outcome.Blank == "ArgumentException");
             because.ItsTrue($"settings that don't validate are refused ({outcome.Invalid})", outcome.Invalid == "ArgumentException");
         })
@@ -98,7 +100,7 @@ public class AppShellShould : UnitTestMenuContainer
             because.ItsTrue($"so does pushing ({outcome.NoPush})", outcome.NoPush == "AppWindowClosedException");
             because.ItsTrue("with a window it says so", outcome.HasWindow);
             because.ItsTrue($"a push goes on top of the root, so Back returns ({outcome.Stack})", outcome.Stack == "home,next");
-            because.ItsTrue($"a push onto a root that isn't a navigation page fails ({outcome.PlainRoot})", outcome.PlainRoot == "AppWindowClosedException");
+            because.ItsTrue($"a push onto a root that isn't a navigation page fails as a wiring mistake, not a closed window ({outcome.PlainRoot})", outcome.PlainRoot == "InvalidOperationException");
         })
         .SoBeHappy()
         .UnlessItFailed();
@@ -118,6 +120,9 @@ public class AppShellShould : UnitTestMenuContainer
                 s.Services.AddSingleton<IAppStartPage>(new TinyStart());
             });
             List<Type> services = startup.Services.Select(descriptor => descriptor.ServiceType).ToList();
+            // The built app is the second app itself, made by MAUI from the registrations.
+            IApplication? application = startup.Builder.Build().Services.GetService<IApplication>();
+            string built = application is TinyApp tiny ? "TinyApp|" + tiny.Title + "|" + (tiny.Open().Page as ContentPage)?.Title : application?.GetType().Name ?? "none";
             int badConfigured = 0;
             string bad = Refused(() => BamMauiApp.Prepare<TinySettings, TinyApp>(new TinySettings { ApplicationName = "Tiny", Broken = true }, navigation, _ => badConfigured++));
             return new StartupOutcome(
@@ -126,7 +131,8 @@ public class AppShellShould : UnitTestMenuContainer
                 ReferenceEquals(startup.Registry.Get<TinySettings>(), settings) && ReferenceEquals(startup.Registry.Get<IAppSettings>(), settings) && ReferenceEquals(startup.Registry.Get<AppNavigation>(), navigation),
                 new[] { typeof(TinySettings), typeof(IAppSettings), typeof(AppNavigation), typeof(ServiceRegistry), typeof(IAppStartPage) }.All(services.Contains),
                 bad,
-                badConfigured);
+                badConfigured,
+                built);
         })
         .TheTest
         .ShouldPass<StartupOutcome>((because, _, outcome) =>
@@ -137,6 +143,7 @@ public class AppShellShould : UnitTestMenuContainer
             because.ItsTrue("MAUI's services hold them, the registry and the app's own registration", outcome.ServicesHold);
             because.ItsTrue($"settings that don't validate stop it ({outcome.Bad})", outcome.Bad == "ArgumentException");
             because.ItsTrue("before the app's registrations run", outcome.BadConfigured == 0);
+            because.ItsTrue($"the built app is the second app, titled and opening on its own start page ({outcome.Built})", outcome.Built == "TinyApp|Tiny (dev)|start");
         })
         .SoBeHappy()
         .UnlessItFailed();
@@ -215,11 +222,15 @@ public class AppShellShould : UnitTestMenuContainer
     private sealed class TinyApp : BamApp
     {
         public TinyApp(IAppStartPage start, IAppSettings settings) : base(start, settings) { }
+
+        public Window Open() => CreateWindow(null);
     }
 
     private sealed class FixtureApp : BamApp
     {
         public FixtureApp(IAppStartPage start, IAppSettings settings) : base(start, settings) { }
+
+        public Window Open() => CreateWindow(null);
 
         protected override Page? FirstPage() => new ContentPage { Title = "fixture" };
     }
@@ -230,5 +241,5 @@ public class AppShellShould : UnitTestMenuContainer
 
     private sealed record NavigationOutcome(bool NoneHasWindow, string NoRoot, string NoPush, bool HasWindow, string Stack, string PlainRoot);
 
-    private sealed record StartupOutcome(int Configured, bool GivenParts, bool RegistryHolds, bool ServicesHold, string Bad, int BadConfigured);
+    private sealed record StartupOutcome(int Configured, bool GivenParts, bool RegistryHolds, bool ServicesHold, string Bad, int BadConfigured, string Built);
 }

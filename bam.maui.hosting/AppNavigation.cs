@@ -43,11 +43,14 @@ public sealed class AppNavigation
     /// <summary>Pushes <paramref name="page"/> on top of the window's root navigation page, so Back returns.</summary>
     /// <param name="page">The page to show.</param>
     /// <returns>A task that completes when it's shown.</returns>
-    /// <exception cref="AppWindowClosedException">There is no window, or its root isn't a navigation page.</exception>
+    /// <exception cref="AppWindowClosedException">There is no window.</exception>
+    /// <exception cref="InvalidOperationException">The window's root isn't a navigation page: the app's wiring is wrong, so
+    /// it isn't reported as a closed window, which handlers end quietly on.</exception>
     public Task PushAsync(Page page)
     {
         ArgumentNullException.ThrowIfNull(page);
-        INavigation navigation = (Window.Page as NavigationPage)?.Navigation ?? throw new AppWindowClosedException();
+        INavigation navigation = (Window.Page as NavigationPage)?.Navigation
+            ?? throw new InvalidOperationException("The window's root isn't a navigation page, so there's nothing to push onto.");
         return navigation.PushAsync(page);
     }
 
