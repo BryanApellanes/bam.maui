@@ -338,6 +338,75 @@ public class JoinAttestationShould : UnitTestMenuContainer
         .UnlessItFailed();
     }
 
+    [UnitTest]
+    public void BoundTheStatusReadAndTakeItOnlyFromGoogle()
+    {
+        When.A<GoogleAttestationStatusSource>("reads answers without a length, a redirected answer and an https one from Google",
+            () => new GoogleAttestationStatusSource(new HttpClient(BoundsHandler), new ManualClock()),
+            (source) =>
+            {
+                CountingStream huge = new CountingStream(64L * 1024 * 1024);
+                BoundsHandler.Answers.Enqueue(new HttpResponseMessage(HttpStatusCode.OK) { Content = new UnsizedContent(huge) });
+                AndroidAttestationStatusList? unsizedHuge = source.GetAsync().GetAwaiter().GetResult();
+                HttpResponseMessage redirected = Ok("{\"entries\":{\"abc\":{\"status\":\"REVOKED\"}}}");
+                redirected.RequestMessage = new HttpRequestMessage(HttpMethod.Get, new Uri("https://example.com/attestation/status"));
+                BoundsHandler.Answers.Enqueue(redirected);
+                AndroidAttestationStatusList? fromElsewhere = source.GetAsync().GetAwaiter().GetResult();
+                HttpResponseMessage plain = Ok("{\"entries\":{\"abc\":{\"status\":\"REVOKED\"}}}");
+                plain.RequestMessage = new HttpRequestMessage(HttpMethod.Get, new Uri("http://android.googleapis.com/attestation/status"));
+                BoundsHandler.Answers.Enqueue(plain);
+                AndroidAttestationStatusList? overHttp = source.GetAsync().GetAwaiter().GetResult();
+                byte[] small = System.Text.Encoding.UTF8.GetBytes("{\"entries\":{\"abc\":{\"status\":\"REVOKED\"}}}");
+                BoundsHandler.Answers.Enqueue(new HttpResponseMessage(HttpStatusCode.OK) { Content = new UnsizedContent(new MemoryStream(small)) });
+                AndroidAttestationStatusList? unsizedSmall = source.GetAsync().GetAwaiter().GetResult();
+                return new BoundsOutcome(unsizedHuge is null, huge.BytesRead, fromElsewhere is null, overHttp is null, unsizedSmall?.StatusOf("abc"));
+            })
+        .TheTest
+        .ShouldPass<BoundsOutcome>((because, _, outcome) =>
+        {
+            because.ItsTrue("an answer over 4 MB with no length is refused", outcome.HugeRefused);
+            because.ItsTrue($"and isn't read in full ({outcome.HugeBytesRead} bytes read)", outcome.HugeBytesRead <= 5L * 1024 * 1024);
+            because.ItsTrue("an answer that ended up at another host is refused", outcome.RedirectRefused);
+            because.ItsTrue("an answer over plain http is refused", outcome.HttpRefused);
+            because.ItsTrue($"a small answer with no length reads ({outcome.SmallStatus})", outcome.SmallStatus == "REVOKED");
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void KeepTheInviteOpenWhenTheVerifierTimesOut()
+    {
+        When.A<JoinAttestationShould>("adds an attesting phone whose verifier times out on its own, then tries again", () => this, _ =>
+        {
+            using HardwareLikeStore first = new HardwareLikeStore();
+            using HardwareLikeStore second = new HardwareLikeStore { Attest = AttestWithChallenge };
+            TimingOutVerifier verifier = new TimingOutVerifier();
+            AccountProfile origin = Create(first);
+            DevicePairing onFirst = Pairing(first, verifier);
+            DevicePairing onSecond = Pairing(second, verifier);
+            DeviceInvite invite = onFirst.CreateInvite(origin);
+            JoinStart.Started started = (JoinStart.Started)onSecond.JoinAsync(invite, DeviceKind.Phone).GetAwaiter().GetResult();
+            JoinRevealing.Revealed revealed = (JoinRevealing.Revealed)onSecond.Reveal(started.Pending, ((CommitmentAcceptance.Challenged)onFirst.AcceptCommitment(origin, started.Commitment)).Challenge);
+            int before = first.Signs;
+            DeviceAddition firstTry = onFirst.AddDeviceAsync(origin, revealed.Reveal, revealed.VerificationCode).GetAwaiter().GetResult();
+            int signsAfterFirst = first.Signs - before;
+            DeviceAddition secondTry = onFirst.AddDeviceAsync(origin, revealed.Reveal, revealed.VerificationCode).GetAwaiter().GetResult();
+            return new RetryOutcome(firstTry is DeviceAddition.CheckUnavailable unavailable ? "CheckUnavailable: " + unavailable.Reason : Describe(firstTry), signsAfterFirst, Describe(secondTry));
+        })
+        .TheTest
+        .ShouldPass<RetryOutcome>((because, _, outcome) =>
+        {
+            because.ItsTrue($"the verifier's own timeout is a check that couldn't be made ({outcome.First})", outcome.First.StartsWith("CheckUnavailable: ", StringComparison.Ordinal) && outcome.First.Contains("took too long", StringComparison.Ordinal));
+            because.ItsTrue("nothing was signed", outcome.SignsAfterFirst == 0);
+            because.ItsTrue($"the same reveal and code then add the device ({outcome.Second})", outcome.Second == "Added");
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    private static readonly StubHandler BoundsHandler = new StubHandler();
+
     private static readonly StubHandler Handler = new StubHandler();
 
     // The real chain's device: unlocked, unverified boot, no user authentication. Revocation stays required.
@@ -454,7 +523,10 @@ public class JoinAttestationShould : UnitTestMenuContainer
         {
             Requests++;
             Uris.Add(request.RequestUri);
-            return Task.FromResult(Answers.Count > 0 ? Answers.Dequeue() : new HttpResponseMessage(HttpStatusCode.InternalServerError));
+            HttpResponseMessage answer = Answers.Count > 0 ? Answers.Dequeue() : new HttpResponseMessage(HttpStatusCode.InternalServerError);
+            // As a real handler does; an answer that set its own (a redirect) keeps it.
+            answer.RequestMessage ??= request;
+            return Task.FromResult(answer);
         }
     }
 
@@ -477,6 +549,70 @@ public class JoinAttestationShould : UnitTestMenuContainer
     private sealed record UnverifiedOutcome(JoinHardware Hardware, string? Prompt, DeviceKeyProtection Listed, int VerifierCalls, string Strict, int StrictSigns);
 
     private sealed record RetryOutcome(string First, int SignsAfterFirst, string Second);
+
+    private sealed record BoundsOutcome(bool HugeRefused, long HugeBytesRead, bool RedirectRefused, bool HttpRefused, string? SmallStatus);
+
+    private sealed class TimingOutVerifier : IJoinAttestationVerifier
+    {
+        private int _calls;
+
+        public Task<JoinAttestationVerdict> VerifyAsync(DeviceKeyAttestation attestation, byte[] deviceSpki, byte[] challenge, CancellationToken cancellationToken = default)
+        {
+            if (_calls++ == 0)
+            {
+                using CancellationTokenSource own = new CancellationTokenSource();
+                own.Cancel();
+                throw new OperationCanceledException(own.Token);
+            }
+            return Task.FromResult(new JoinAttestationVerdict(true, DeviceKeyProtection.Hardware, string.Empty));
+        }
+    }
+
+    /// <summary>Content whose length isn't known up front, as a chunked answer.</summary>
+    private sealed class UnsizedContent : HttpContent
+    {
+        private readonly Stream _source;
+
+        public UnsizedContent(Stream source) => _source = source;
+
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) => _source.CopyToAsync(stream);
+
+        protected override Task<Stream> CreateContentReadStreamAsync() => Task.FromResult(_source);
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+    }
+
+    /// <summary>A stream of zeros of a given length that counts what was read from it.</summary>
+    private sealed class CountingStream : Stream
+    {
+        private readonly long _length;
+
+        public CountingStream(long length) => _length = length;
+
+        public long BytesRead { get; private set; }
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => BytesRead; set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            int n = (int)Math.Min(count, _length - BytesRead);
+            Array.Clear(buffer, offset, n);
+            BytesRead += n;
+            return n;
+        }
+    }
 
     private sealed record ClaimOutcome(JoinHardware Hardware, DeviceKeyProtection Listed);
 

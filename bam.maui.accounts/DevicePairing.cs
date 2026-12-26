@@ -413,7 +413,12 @@ public sealed class DevicePairing
             {
                 return new DeviceAddition.DeviceKeyFailed(new DeviceKeyError(DeviceKeyErrorCategory.Cancelled, "Adding the device was cancelled."));
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (OperationCanceledException)
+            {
+                // The verifier's own timeout, not the caller's cancellation: nothing was checked, so the same code can be tried again.
+                verdict = new JoinAttestationVerdict(false, null, "checking its attestation took too long; check this device is online and enter the code again", Retryable: true);
+            }
+            catch (Exception ex)
             {
                 verdict = new JoinAttestationVerdict(false, null, "checking its attestation failed (" + ex.GetType().Name + ")");
             }

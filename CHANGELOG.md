@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### The attestation status fetch is bounded and checked (bam.maui#140)
+
+- `GoogleAttestationStatusSource` reads at most 4 MB of Google's status list, whether or not the answer says its length, and stops reading past that.
+- It takes the list only from `https://android.googleapis.com`, checking the address the answer finally came from, because a host's `HttpClient` may follow redirects.
+- A verifier that gives up on its own timeout makes `AddDeviceAsync` return `DeviceAddition.CheckUnavailable`, as a failed fetch does. Nothing is signed and the same code can be tried again. Before, that exception escaped `AddDeviceAsync`.
+
 ### Pairing checks a joining device's key attestation (bam.maui#116)
 
 - **Why:** a joining device used to say how its keys were held, and the chain recorded that as it was said.
