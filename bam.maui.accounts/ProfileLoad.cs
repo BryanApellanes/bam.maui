@@ -45,4 +45,20 @@ public abstract record ProfileLoad
     /// </summary>
     /// <param name="Reason">Why, for logs; it names no stored value.</param>
     public sealed record Unreadable(string Reason) : ProfileLoad;
+
+    /// <summary>
+    /// The record is good but its chain file is missing or isn't the chain the record names: on iOS, for instance, the
+    /// record and keys survive a reinstall and app files don't. The chain is public, so pull it again (from the account's
+    /// home or another device), build the profile from these values and the chain, and save it: the save checks it as a
+    /// load would. Don't delete the record or its keys for this.
+    /// </summary>
+    /// <param name="AccountId">The account.</param>
+    /// <param name="DeviceKey">This device's key on the account.</param>
+    /// <param name="RequestKey">This device's request key.</param>
+    /// <param name="DeviceLabel">The device's label on the account.</param>
+    /// <param name="ChainLength">The number of entries in the chain last saved.</param>
+    /// <param name="ChainHead">The hash of that chain's last entry, which a pulled chain of that length should end with.</param>
+    /// <param name="Reason">Why, for logs.</param>
+    public sealed record ChainNeeded(string AccountId, Bam.Encryption.DeviceKeys.DeviceKeyId DeviceKey, Bam.Encryption.DeviceKeys.DeviceKeyId RequestKey, string DeviceLabel,
+        long ChainLength, string ChainHead, string Reason) : ProfileLoad;
 }

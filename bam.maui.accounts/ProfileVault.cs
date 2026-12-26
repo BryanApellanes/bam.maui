@@ -9,14 +9,18 @@ namespace Bam.Maui.Accounts;
 /// An <see cref="IProfileVault"/> over an <see cref="ISecureValueStore"/> and an <see cref="IAppFileStore"/>. Each
 /// profile is one small JSON record in the secure store under <c>bam.accounts.&lt;level&gt;.profile.&lt;account id&gt;</c>,
 /// holding the key ids, the label, and the chain's length and head hash. The chain itself, public and signed but growing
-/// with every entry, is a file named <c>bam.accounts.&lt;level&gt;.chain.&lt;hash of the account id&gt;</c>. The level's
+/// with every entry, is a file named for the account and for that chain:
+/// <c>bam.accounts.&lt;level&gt;.chain.&lt;account hash&gt;.&lt;length&gt;.&lt;head hash&gt;</c>. The level's
 /// index of account ids is under <c>bam.accounts.&lt;level&gt;.index</c> with a backup copy at <c>index.backup</c>, so a
 /// dev build and a prod build on one device keep apart, as their keys do.
 /// <list type="bullet">
-/// <item>The chain file must start with the chain the record describes: the same length or longer (a stop between
-/// writing the file and the record), with the head hash matching at the recorded length. A file that's shorter or
-/// different, because it was rolled back or replaced, is <see cref="ProfileLoad.Unreadable"/>. Version 1 records, with
-/// the chain inside, still load, and are written as version 2 at their next save.</item>
+/// <item>A save writes the new chain's file, then the record, then removes the account's other chain files, so the
+/// record is the one commit point: a stop at any step loads the old profile or the new one, whether or not the new
+/// chain extends the old. The file the record names must hold exactly that chain; when it's missing or holds another,
+/// the load is <see cref="ProfileLoad.ChainNeeded"/>, with what's needed to pull the chain again. Version 1 records,
+/// with the chain inside, still load, and are written as version 2 at their next save.</item>
+/// <item>Loads, saves and deletes over one secure store are serialized, so a load never reads a record and then a chain
+/// file a save has just replaced.</item>
 /// <item>Loading and saving make the same checks: the chain verifies with the level's verifier and belongs to the
 /// account and level; both key ids are valid, different, and in the level's key scope; the device key is in the device
 /// key store and is a current device on the chain; the request key is the one the chain lists for that device. A key
@@ -120,15 +124,18 @@ public sealed class ProfileVault : IProfileVault
             {
                 throw new InvalidOperationException("The profile index can't be completed now (its copies are unusable and the device key store's listing failed); nothing was saved.");
             }
-            // The index, then the chain file, then the record: a stop after the index leaves an entry that loads as
-            // NotFound, never a record nothing lists; a stop after the chain file leaves a chain that starts with the
-            // one the old record describes, which loads.
+            // The index, then the new chain's file, then the record, then the old files. A stop after the index leaves an
+            // entry that loads as NotFound, never a record nothing lists. Until the record is written it names the old
+            // chain's file, which is untouched; after it, the new one. Old files are removed only after that, and one
+            // that can't be is removed by a later save or delete.
             if (!current.AccountIds.Contains(profile.AccountId, StringComparer.Ordinal))
             {
                 await WriteIndexAsync(current.AccountIds.Append(profile.AccountId)).ConfigureAwait(false);
             }
-            await _files.WriteAsync(ChainName(profile.AccountId), chainFile).ConfigureAwait(false);
+            string chainName = ChainName(profile.AccountId, profile.Chain.NextSeq, profile.Chain.NextPrev);
+            await _files.WriteAsync(chainName, chainFile).ConfigureAwait(false);
             await _store.SetAsync(ProfileKey(profile.AccountId), JsonSerializer.Serialize(record)).ConfigureAwait(false);
+            await RemoveChainFilesAsync(profile.AccountId, chainName).ConfigureAwait(false);
         }
         finally
         {
@@ -138,6 +145,19 @@ public sealed class ProfileVault : IProfileVault
 
     /// <inheritdoc />
     public async Task<ProfileLoad> LoadAsync(string accountId)
+    {
+        await _indexLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            return await LoadUnderLockAsync(accountId).ConfigureAwait(false);
+        }
+        finally
+        {
+            _indexLock.Release();
+        }
+    }
+
+    private async Task<ProfileLoad> LoadUnderLockAsync(string accountId)
     {
         if (!IsAccountId(accountId))
         {
@@ -186,7 +206,7 @@ public sealed class ProfileVault : IProfileVault
             byte[]? file;
             try
             {
-                file = await _files.ReadAsync(ChainName(accountId)).ConfigureAwait(false);
+                file = await _files.ReadAsync(ChainName(accountId, record.ChainLength!.Value, record.ChainHead!)).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -194,7 +214,7 @@ public sealed class ProfileVault : IProfileVault
             }
             if (file is null)
             {
-                return new ProfileLoad.Unreadable("The saved chain file is missing.");
+                return ChainNeeded(record, accountId, "The saved chain file is missing.");
             }
             try
             {
@@ -202,19 +222,20 @@ public sealed class ProfileVault : IProfileVault
             }
             catch (Exception ex) when (ex is JsonException or ArgumentException or NotSupportedException)
             {
-                return new ProfileLoad.Unreadable("The saved chain file isn't valid JSON.");
+                return ChainNeeded(record, accountId, "The saved chain file isn't valid JSON.");
             }
             if (saved is null)
             {
-                return new ProfileLoad.Unreadable("The saved chain file is empty.");
+                return ChainNeeded(record, accountId, "The saved chain file is empty.");
             }
         }
+        bool inFile = record.Version == CurrentVersion;
         List<byte[]> envelopes = new List<byte[]>();
         foreach (string? envelope in saved!)
         {
             if (envelope is null)
             {
-                return new ProfileLoad.Unreadable("The saved chain has an empty entry.");
+                return inFile ? ChainNeeded(record, accountId, "The saved chain has an empty entry.") : new ProfileLoad.Unreadable("The saved chain has an empty entry.");
             }
             try
             {
@@ -222,18 +243,14 @@ public sealed class ProfileVault : IProfileVault
             }
             catch (FormatException)
             {
-                return new ProfileLoad.Unreadable("The saved chain isn't valid base64.");
+                return inFile ? ChainNeeded(record, accountId, "The saved chain isn't valid base64.") : new ProfileLoad.Unreadable("The saved chain isn't valid base64.");
             }
         }
-        if (record.Version == CurrentVersion)
+        // The file must hold exactly the chain the record names: not a longer one, a shorter one, or another.
+        if (inFile && (envelopes.Count != record.ChainLength
+            || !string.Equals(new AccountKeyChain(envelopes).NextPrev, record.ChainHead, StringComparison.Ordinal)))
         {
-            // The file may run ahead of the record (a stop between the two writes), never behind it or apart from it.
-            long length = record.ChainLength!.Value;
-            if (length < 1 || length > envelopes.Count
-                || !string.Equals(new AccountKeyChain(envelopes.Take((int)length)).NextPrev, record.ChainHead, StringComparison.Ordinal))
-            {
-                return new ProfileLoad.Unreadable("The saved chain doesn't match the profile: it was replaced or rolled back.");
-            }
+            return ChainNeeded(record, accountId, "The saved chain file doesn't hold the chain the profile names: it was replaced or rolled back.");
         }
         DeviceKeyId deviceKey = new DeviceKeyId(record.DeviceKey.Scope, record.DeviceKey.Alias);
         DeviceKeyId requestKey = new DeviceKeyId(record.RequestKey.Scope, record.RequestKey.Alias);
@@ -281,8 +298,10 @@ public sealed class ProfileVault : IProfileVault
             // The record first, then the index: a stop between the two leaves an index entry with nothing behind it,
             // which loads as NotFound. A rebuild keeps only ids with a record, so a forgotten profile doesn't come back,
             // and the id is scrubbed from the kept damaged copies too.
+            // The account's chain files go after the record, so a stop leaves files no record names, which a later delete
+            // or save of the account removes; a file that can't be removed is left for that too.
             bool removed = await _store.RemoveAsync(ProfileKey(accountId)).ConfigureAwait(false);
-            removed |= await _files.DeleteAsync(ChainName(accountId)).ConfigureAwait(false);
+            removed |= await RemoveChainFilesAsync(accountId, null).ConfigureAwait(false);
             ProfileList current = await ReadOrRebuildIndexAsync().ConfigureAwait(false);
             bool listed = current.AccountIds.Contains(accountId, StringComparer.Ordinal);
             if (listed && current.State != ProfileListState.Incomplete)
@@ -310,10 +329,55 @@ public sealed class ProfileVault : IProfileVault
 
     private string ProfileKey(string accountId) => _prefix + "profile." + accountId;
 
-    // Account ids may hold ':', which file names can't: the file is named for the id's hash, and the chain inside must
-    // still name the account.
-    private string ChainName(string accountId)
-        => _prefix + "chain." + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(accountId)));
+    // Account ids may hold ':', which file names can't: files are named for hashes, and the chain inside must still name
+    // the account and match the record.
+    private string ChainPrefix(string accountId) => _prefix + "chain." + Hash(accountId) + ".";
+
+    private string ChainName(string accountId, long length, string head) => ChainPrefix(accountId) + length + "." + Hash(head);
+
+    private static string Hash(string text) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)))[..32];
+
+    // Removes the account's chain files other than keep. Best effort: a file left now is removed by a later save or delete.
+    private async Task<bool> RemoveChainFilesAsync(string accountId, string? keep)
+    {
+        bool removed = false;
+        IReadOnlyList<string> names;
+        try
+        {
+            names = await _files.ListAsync(ChainPrefix(accountId)).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+        foreach (string name in names.Where(name => !string.Equals(name, keep, StringComparison.Ordinal)))
+        {
+            try
+            {
+                removed |= await _files.DeleteAsync(name).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Left for a later save or delete.
+            }
+        }
+        return removed;
+    }
+
+    // ChainNeeded only for a record whose own fields would pass the checks, so the app never builds a profile from bad
+    // key ids; anything else is Unreadable.
+    private ProfileLoad ChainNeeded(ProfileRecord record, string accountId, string reason)
+    {
+        DeviceKeyId deviceKey = new DeviceKeyId(record.DeviceKey!.Scope!, record.DeviceKey.Alias!);
+        DeviceKeyId requestKey = new DeviceKeyId(record.RequestKey!.Scope!, record.RequestKey.Alias!);
+        if (!deviceKey.IsValid || !requestKey.IsValid || deviceKey == requestKey || string.IsNullOrWhiteSpace(record.DeviceLabel)
+            || !string.Equals(deviceKey.Scope, _scope, StringComparison.Ordinal) || !string.Equals(requestKey.Scope, _scope, StringComparison.Ordinal)
+            || record.ChainLength is not >= 1 || string.IsNullOrEmpty(record.ChainHead))
+        {
+            return new ProfileLoad.Unreadable("The saved profile's chain file is unusable and its record doesn't check out either.");
+        }
+        return new ProfileLoad.ChainNeeded(accountId, deviceKey, requestKey, record.DeviceLabel!, record.ChainLength.Value, record.ChainHead!, reason);
+    }
 
     // The checks a record must pass to load, and a profile to be saved. Unavailable when a store fails, so a passing
     // failure never reads as a bad record.

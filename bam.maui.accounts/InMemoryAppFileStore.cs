@@ -24,4 +24,11 @@ public sealed class InMemoryAppFileStore : IAppFileStore
 
     /// <inheritdoc />
     public Task<bool> DeleteAsync(string name) => Task.FromResult(_files.TryRemove(AppFileName.Checked(name), out _));
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<string>> ListAsync(string prefix)
+    {
+        ArgumentNullException.ThrowIfNull(prefix);
+        return Task.FromResult<IReadOnlyList<string>>(_files.Keys.Where(name => name.StartsWith(prefix, StringComparison.Ordinal)).ToList());
+    }
 }

@@ -5,10 +5,15 @@
 ### Account chains move out of the secure store (bam.maui#36)
 
 - **Why:** the secure store (MAUI's `SecureStorage`) is meant for small values, but a profile record carried its whole chain: about 1 KB at genesis, and up to 1,024 entries.
-- **The record (version 2)** now holds the key ids, the label, and the chain's length and head hash. The chain, which is public and signed, is a file in a new `IAppFileStore`, named for the hash of the account id.
-- **Loading:** the chain file must start with the chain the record describes. A file that runs ahead of the record (a stop between the two writes) loads the longer chain. A file that's shorter or different, rolled back or replaced, is `Unreadable`. A missing file is `Unreadable`, and a file store that fails is `Unavailable`.
-- **Saving** writes the index, then the chain file, then the record. A delete removes the chain file too. Version 1 records, with the chain inside, still load, and their next save writes version 2.
-- **`DirectoryAppFileStore`** keeps files in one folder: on a device, a folder in MAUI's `FileSystem.AppDataDirectory`. Each write goes to a temporary file in the same folder that then replaces the file, so a stop leaves the old content whole. Only plain ASCII names are accepted, so nothing leaves the folder. **`InMemoryAppFileStore`** is for tests.
+- **The record (version 2)** now holds the key ids, the label, and the chain's length and head hash. The chain, which is public and signed, is a file in a new `IAppFileStore`, named for the account and for that chain (`bam.accounts.<level>.chain.<account hash>.<length>.<head hash>`).
+- **The record is the one commit point.** A save writes the new chain's file, then the record, then removes the account's other chain files. A stop at any step loads the old profile or the new one, whether or not the new chain extends the old (a fork, or a shorter chain). A clean-up that fails doesn't fail the save; a later save or delete removes the leftover.
+- **Loading:** the file the record names must hold exactly that chain. When it's missing or holds another (rolled back or replaced, or app files lost on an iOS reinstall), the load is the new `ProfileLoad.ChainNeeded`. It carries the account, both key ids, the label, and the length and head, so the app can pull the chain again and save. It's only returned when the record's own fields check out; otherwise the load is `Unreadable`. A file store that fails is `Unavailable`.
+- **Loads, saves and deletes over one secure store are serialized,** so a load never meets a save halfway. A delete removes the record, then the account's chain files; a file that can't be removed is left for a later delete or save. Version 1 records, with the chain inside, still load, and their next save writes version 2.
+- **`DirectoryAppFileStore`** keeps files in one folder: on a device, a folder in MAUI's `FileSystem.AppDataDirectory`.
+  - Each write goes to a temporary file in the same folder that then replaces the file, so a stop leaves the old content whole. A delete also removes temporary files a stopped write left behind.
+  - Reads, writes and deletes of one file are serialized within the process (Windows refuses a replace or delete on an open file), and reads share the file with other processes.
+  - **`AppFileName`** accepts only names that mean the same file everywhere: lowercase ASCII letters, digits, `.`, `-` and `_`; not starting or ending with `.`; and not a Windows device name.
+- **`InMemoryAppFileStore`** is for tests. `IAppFileStore.ListAsync(prefix)` lists names.
 - **Breaking (preview):** `ProfileVault`'s constructor takes the file store after the secure store. Pair one file store with one secure store.
 
 ### Adding a second device as a second authority (bam.maui#36)
