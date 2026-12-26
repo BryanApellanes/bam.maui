@@ -23,7 +23,9 @@ public enum JoinHardware
 /// <param name="Verified">Whether the attestation verified.</param>
 /// <param name="Protection">The protection it proved, when verified.</param>
 /// <param name="Reason">Why it didn't verify, for the person; empty when verified.</param>
-public sealed record JoinAttestationVerdict(bool Verified, DeviceKeyProtection? Protection, string Reason);
+/// <param name="Retryable">The check couldn't be made this time (a status list fetch failed), not that the attestation is
+/// bad: the invite stays open for another try (<see cref="DeviceAddition.CheckUnavailable"/>).</param>
+public sealed record JoinAttestationVerdict(bool Verified, DeviceKeyProtection? Protection, string Reason, bool Retryable = false);
 
 /// <summary>
 /// Checks a joining device's key attestation on the existing device, before its owner is asked to approve.
@@ -110,14 +112,22 @@ public sealed class AndroidJoinAttestationVerifier : IJoinAttestationVerifier
             StatusList = list,
             Policy = _policy,
         });
-        return result.Verified
-            ? new JoinAttestationVerdict(true, result.Protection, string.Empty)
-            : new JoinAttestationVerdict(false, null, ReasonFor(result.Refusal));
+        if (result.Verified)
+        {
+            return new JoinAttestationVerdict(true, result.Protection, string.Empty);
+        }
+        if (result.Refusal == AndroidKeyAttestationRefusal.RevocationNotChecked)
+        {
+            // Not the joining device's fault: either this host gave no status source, or the fetch failed just now.
+            return _statusSource is null
+                ? new JoinAttestationVerdict(false, null, "this device isn't set up to check Android attestations (it has no status list source)")
+                : new JoinAttestationVerdict(false, null, "Google's list of revoked attestation keys couldn't be fetched; check this device is online and enter the code again", Retryable: true);
+        }
+        return new JoinAttestationVerdict(false, null, ReasonFor(result.Refusal));
     }
 
     private static string ReasonFor(AndroidKeyAttestationRefusal? refusal) => refusal switch
     {
-        AndroidKeyAttestationRefusal.RevocationNotChecked => "Google's list of revoked attestation keys couldn't be fetched; try again when online",
         AndroidKeyAttestationRefusal.Revoked => "its attestation key has been revoked",
         AndroidKeyAttestationRefusal.RootOfTrustRejected => "its boot state or bootloader lock doesn't meet the policy",
         AndroidKeyAttestationRefusal.SoftwareSecurityLevel => "its keys aren't in secure hardware (an emulator or a software key store)",

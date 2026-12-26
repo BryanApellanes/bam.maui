@@ -394,6 +394,12 @@ public sealed class DevicePairing
             }
             hardware = JoinHardware.Unverified;
             promptReason = WithSentence(promptReason, "Its hardware can't be checked.");
+            // Only Android reports StrongBox, and Android attests: a StrongBox claim with no attestation is recorded as
+            // hardware, so "strongbox" on an entry added here always means proved.
+            if (protection > DeviceKeyProtection.Hardware)
+            {
+                protection = DeviceKeyProtection.Hardware;
+            }
         }
         else
         {
@@ -410,6 +416,10 @@ public sealed class DevicePairing
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 verdict = new JoinAttestationVerdict(false, null, "checking its attestation failed (" + ex.GetType().Name + ")");
+            }
+            if (!verdict.Verified && verdict.Retryable)
+            {
+                return new DeviceAddition.CheckUnavailable("This device couldn't check the new device's hardware: " + verdict.Reason + ".");
             }
             if (!verdict.Verified || verdict.Protection is null or < DeviceKeyProtection.Hardware)
             {

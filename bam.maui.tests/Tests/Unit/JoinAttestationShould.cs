@@ -1,4 +1,6 @@
 using System.Net;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using Bam.DependencyInjection;
 using Bam.Encryption.DeviceKeys;
 using Bam.Maui.Accounts;
@@ -75,7 +77,7 @@ public class JoinAttestationShould : UnitTestMenuContainer
             foreach (IJoinAttestationVerifier verifier in new IJoinAttestationVerifier[]
             {
                 new RecordingVerifier(new JoinAttestationVerdict(false, null, "its attestation key has been revoked")),
-                new RecordingVerifier(null),
+                new RecordingVerifier((JoinAttestationVerdict?)null),
                 new RecordingVerifier(new JoinAttestationVerdict(true, null, string.Empty)),
                 new RecordingVerifier(new JoinAttestationVerdict(true, DeviceKeyProtection.Software, string.Empty)),
             })
@@ -166,6 +168,100 @@ public class JoinAttestationShould : UnitTestMenuContainer
     }
 
     [UnitTest]
+    public void PassWhatItIsGivenToTheAndroidVerifier()
+    {
+        When.A<JoinAttestationShould>("checks a real Android chain (challenge abc) through AndroidJoinAttestationVerifier with each input changed", () => this, _ =>
+        {
+            DeviceKeyAttestation real = new DeviceKeyAttestation { Format = DeviceKeyAttestation.AndroidKey, Certificates = RealChain() };
+            byte[] spki = RealLeafSpki();
+            byte[] abc = System.Text.Encoding.ASCII.GetBytes("abc");
+            using ECDsa other = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            AndroidAttestationStatusList clean = new AndroidAttestationStatusList(new Dictionary<string, string> { ["123456"] = "REVOKED" });
+            AndroidAttestationStatusList revoking = new AndroidAttestationStatusList(new Dictionary<string, string> { [RealLeafSerial()] = "REVOKED" });
+            JoinAttestationVerdict Check(IAttestationStatusSource? source, AndroidKeyAttestationPolicy? policy, byte[] key, byte[] challenge)
+                => new AndroidJoinAttestationVerifier(source, policy, new FixedClock()).VerifyAsync(real, key, challenge).GetAwaiter().GetResult();
+            return new Dictionary<string, JoinAttestationVerdict>
+            {
+                ["clean"] = Check(new StaticSource(clean), DevicePolicy, spki, abc),
+                ["other key"] = Check(new StaticSource(clean), DevicePolicy, other.ExportSubjectPublicKeyInfo(), abc),
+                ["other challenge"] = Check(new StaticSource(clean), DevicePolicy, spki, System.Text.Encoding.ASCII.GetBytes("abd")),
+                ["revoked"] = Check(new StaticSource(revoking), DevicePolicy, spki, abc),
+                ["no source"] = Check(null, DevicePolicy, spki, abc),
+                ["no list"] = Check(new StaticSource(null), DevicePolicy, spki, abc),
+                ["source throws"] = Check(new StaticSource(null) { Throws = true }, DevicePolicy, spki, abc),
+                ["default policy"] = Check(new StaticSource(clean), null, spki, abc),
+            };
+        })
+        .TheTest
+        .ShouldPass<Dictionary<string, JoinAttestationVerdict>>((because, _, verdicts) =>
+        {
+            because.ItsTrue($"the real chain verifies with a clean list ({verdicts["clean"]})", verdicts["clean"].Verified && verdicts["clean"].Protection == DeviceKeyProtection.Hardware);
+            because.ItsTrue($"another key is refused ({verdicts["other key"].Reason})", !verdicts["other key"].Verified && verdicts["other key"].Reason == "its attestation was made for another key or invite");
+            because.ItsTrue($"another challenge is refused ({verdicts["other challenge"].Reason})", !verdicts["other challenge"].Verified && verdicts["other challenge"].Reason == "its attestation was made for another key or invite");
+            because.ItsTrue($"a revoked serial is refused ({verdicts["revoked"].Reason})", !verdicts["revoked"].Verified && verdicts["revoked"].Reason == "its attestation key has been revoked");
+            because.ItsTrue($"no source is this host's setup, not retryable ({verdicts["no source"]})", !verdicts["no source"].Verified && !verdicts["no source"].Retryable && verdicts["no source"].Reason.Contains("isn't set up", StringComparison.Ordinal));
+            because.ItsTrue($"a source with no list is retryable ({verdicts["no list"]})", !verdicts["no list"].Verified && verdicts["no list"].Retryable);
+            because.ItsTrue($"so is a source that throws ({verdicts["source throws"]})", !verdicts["source throws"].Verified && verdicts["source throws"].Retryable);
+            because.ItsTrue($"the default policy refuses this development device ({verdicts["default policy"].Reason})", !verdicts["default policy"].Verified && !verdicts["default policy"].Retryable);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void KeepTheInviteOpenWhenTheCheckCannotBeMade()
+    {
+        When.A<JoinAttestationShould>("adds an attesting phone whose first check can't fetch the status list, then tries the same reveal and code again", () => this, _ =>
+        {
+            using HardwareLikeStore first = new HardwareLikeStore();
+            using HardwareLikeStore second = new HardwareLikeStore { Attest = AttestWithChallenge };
+            RecordingVerifier verifier = new RecordingVerifier(new JoinAttestationVerdict(false, null, "Google's list couldn't be fetched", Retryable: true),
+                new JoinAttestationVerdict(true, DeviceKeyProtection.Hardware, string.Empty));
+            AccountProfile origin = Create(first);
+            DevicePairing onFirst = Pairing(first, verifier);
+            DevicePairing onSecond = Pairing(second, verifier);
+            DeviceInvite invite = onFirst.CreateInvite(origin);
+            JoinStart.Started started = (JoinStart.Started)onSecond.JoinAsync(invite, DeviceKind.Phone).GetAwaiter().GetResult();
+            JoinRevealing.Revealed revealed = (JoinRevealing.Revealed)onSecond.Reveal(started.Pending, ((CommitmentAcceptance.Challenged)onFirst.AcceptCommitment(origin, started.Commitment)).Challenge);
+            int before = first.Signs;
+            DeviceAddition firstTry = onFirst.AddDeviceAsync(origin, revealed.Reveal, revealed.VerificationCode).GetAwaiter().GetResult();
+            int signsAfterFirst = first.Signs - before;
+            DeviceAddition secondTry = onFirst.AddDeviceAsync(origin, revealed.Reveal, revealed.VerificationCode).GetAwaiter().GetResult();
+            return new RetryOutcome(firstTry is DeviceAddition.CheckUnavailable unavailable ? "CheckUnavailable: " + unavailable.Reason : Describe(firstTry), signsAfterFirst, Describe(secondTry));
+        })
+        .TheTest
+        .ShouldPass<RetryOutcome>((because, _, outcome) =>
+        {
+            because.ItsTrue($"a failed fetch says so and asks for nothing ({outcome.First})", outcome.First == "CheckUnavailable: This device couldn't check the new device's hardware: Google's list couldn't be fetched.");
+            because.ItsTrue("nothing was signed", outcome.SignsAfterFirst == 0);
+            because.ItsTrue($"the same reveal and code then add the device ({outcome.Second})", outcome.Second == "Added");
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void RecordAnUnattestedStrongBoxClaimAsHardware()
+    {
+        When.A<JoinAttestationShould>("pairs a phone that claims StrongBox and sends no attestation", () => this, _ =>
+        {
+            using HardwareLikeStore first = new HardwareLikeStore();
+            using HardwareLikeStore second = new HardwareLikeStore { Protection = DeviceKeyProtection.StrongBox };
+            AccountProfile origin = Create(first);
+            DeviceAddition.Added added = (DeviceAddition.Added)Join(Pairing(first, null), Pairing(second, null), origin);
+            return new ClaimOutcome(added.Hardware, added.Appended.State.Devices.Values.Last().Key.Protection);
+        })
+        .TheTest
+        .ShouldPass<ClaimOutcome>((because, _, outcome) =>
+        {
+            because.ItsTrue($"it joins unverified ({outcome.Hardware})", outcome.Hardware == JoinHardware.Unverified);
+            because.ItsTrue($"and the chain says hardware, never an unproved StrongBox ({outcome.Listed})", outcome.Listed == DeviceKeyProtection.Hardware);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
     public void CarryAndBoundTheAttestationInTheJoinRequest()
     {
         When.A<JoinAttestationShould>("writes join requests with and without attestations, and reads back bad ones", () => this, _ =>
@@ -240,6 +336,30 @@ public class JoinAttestationShould : UnitTestMenuContainer
 
     private static readonly StubHandler Handler = new StubHandler();
 
+    // The real chain's device: unlocked, unverified boot, no user authentication. Revocation stays required.
+    private static readonly AndroidKeyAttestationPolicy DevicePolicy = new AndroidKeyAttestationPolicy
+    {
+        AllowedBootStates = AndroidKeyAttestationPolicy.Development.AllowedBootStates,
+        RequireDeviceLocked = false,
+        RequireUserAuthentication = false,
+    };
+
+    private static string VectorFolder => Path.Combine(AppContext.BaseDirectory, "TestData", "AndroidKeyAttestation", "EC_SecurityLevel_TEE");
+
+    private static byte[][] RealChain() => Enumerable.Range(0, 4).Select(i => File.ReadAllBytes(Path.Combine(VectorFolder, $"cert{i}.der"))).ToArray();
+
+    private static byte[] RealLeafSpki()
+    {
+        using X509Certificate2 leaf = X509CertificateLoader.LoadCertificate(RealChain()[0]);
+        return leaf.PublicKey.ExportSubjectPublicKeyInfo();
+    }
+
+    private static string RealLeafSerial()
+    {
+        using X509Certificate2 leaf = X509CertificateLoader.LoadCertificate(RealChain()[0]);
+        return leaf.SerialNumber.TrimStart('0').ToLowerInvariant();
+    }
+
     private static readonly ManualClock Clock = new ManualClock();
 
     private static HttpResponseMessage Ok(string body) => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) };
@@ -270,12 +390,17 @@ public class JoinAttestationShould : UnitTestMenuContainer
         _ => addition.GetType().Name
     };
 
-    // Answers with the given verdict, or throws when it's null, and records what it was asked.
+    // Answers with the given verdicts in turn (the last one repeats), or throws when it's null, and records what it was asked.
     private sealed class RecordingVerifier : IJoinAttestationVerifier
     {
-        private readonly JoinAttestationVerdict? _verdict;
+        private readonly Queue<JoinAttestationVerdict?> _verdicts;
+        private JoinAttestationVerdict? _verdict;
 
-        public RecordingVerifier(JoinAttestationVerdict? verdict) => _verdict = verdict;
+        public RecordingVerifier(params JoinAttestationVerdict?[] verdicts)
+        {
+            _verdicts = new Queue<JoinAttestationVerdict?>(verdicts);
+            _verdict = verdicts.Length > 0 ? verdicts[0] : null;
+        }
 
         public List<VerifierCall> Calls { get; } = new List<VerifierCall>();
 
@@ -287,8 +412,30 @@ public class JoinAttestationShould : UnitTestMenuContainer
         {
             Calls.Add(new VerifierCall(attestation, deviceSpki, challenge));
             SignsWhenCalled = Watched?.Signs;
+            if (_verdicts.Count > 0)
+            {
+                _verdict = _verdicts.Dequeue();
+            }
             return _verdict is null ? throw new InvalidOperationException("told to throw") : Task.FromResult(_verdict);
         }
+    }
+
+    private sealed class StaticSource : IAttestationStatusSource
+    {
+        private readonly AndroidAttestationStatusList? _list;
+
+        public StaticSource(AndroidAttestationStatusList? list) => _list = list;
+
+        public bool Throws { get; init; }
+
+        public Task<AndroidAttestationStatusList?> GetAsync(CancellationToken cancellationToken = default)
+            => Throws ? throw new HttpRequestException("offline") : Task.FromResult(_list);
+    }
+
+    // The day the vectors were fetched, inside every certificate's validity.
+    private sealed class FixedClock : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => new DateTimeOffset(2026, 12, 26, 12, 0, 0, TimeSpan.Zero);
     }
 
     private sealed class StubHandler : HttpMessageHandler
@@ -324,6 +471,10 @@ public class JoinAttestationShould : UnitTestMenuContainer
     private sealed record RefusedOutcome(List<string> Results, List<int> Signs);
 
     private sealed record UnverifiedOutcome(JoinHardware Hardware, string? Prompt, DeviceKeyProtection Listed, int VerifierCalls, string Strict, int StrictSigns);
+
+    private sealed record RetryOutcome(string First, int SignsAfterFirst, string Second);
+
+    private sealed record ClaimOutcome(JoinHardware Hardware, DeviceKeyProtection Listed);
 
     private sealed record BoundOutcome(bool RoundTrip, bool PayloadBinds, List<bool> Refused);
 

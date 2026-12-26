@@ -45,6 +45,11 @@ public abstract record DeviceAddition
     /// <param name="Reason">Why, to show or log; it repeats nothing from the request.</param>
     public sealed record Rejected(string Reason) : DeviceAddition;
 
+    /// <summary>The new device's attestation couldn't be checked this time (Google's status list couldn't be fetched).
+    /// Nothing was signed, and the invite stays open: the same reveal and code can be tried again.</summary>
+    /// <param name="Reason">Why, to show.</param>
+    public sealed record CheckUnavailable(string Reason) : DeviceAddition;
+
     /// <summary>The chain refused the entry.</summary>
     /// <param name="Refusal">The appender's refusal.</param>
     public sealed record Refused(AccountKeyAppendResult.Refused Refusal) : DeviceAddition;
