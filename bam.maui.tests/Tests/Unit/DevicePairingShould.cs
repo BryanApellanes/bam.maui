@@ -94,8 +94,6 @@ public class DevicePairingShould : UnitTestMenuContainer
                 ["a flipped signature byte"] = (good, _) => good with { Signature = Flip(good.Signature) },
                 ["another device key"] = (good, otherKeys) => good with { DeviceSpki = otherKeys.DeviceSpki },
                 ["another request key"] = (good, otherKeys) => good with { RequestSpki = otherKeys.RequestSpki },
-                ["the same key twice"] = (good, _) => good with { RequestSpki = good.DeviceSpki },
-                ["a software key"] = (good, _) => good with { Protection = DeviceKeyProtection.Software },
                 ["not a key"] = (good, _) => good with { DeviceSpki = new byte[] { 1, 2, 3 } }
             };
             Dictionary<string, string> results = new Dictionary<string, string>();
@@ -105,7 +103,8 @@ public class DevicePairingShould : UnitTestMenuContainer
                 JoinRequest good = Join(onSecond, fresh).Pending.Request;
                 JoinRequest otherKeys = Join(onSecond, fresh).Pending.Request;
                 JoinRequest tampered = pair.Value(good, otherKeys);
-                // The sender commits to the tampered request under the real invite's nonce, so only the flaw under test can refuse it.
+                // The sender commits to the tampered request under the real invite's nonce. These aren't signed again, so the
+                // signature check may refuse them first; the rules a re-signed request reaches are tested in CloseEveryGap.
                 results[pair.Key] = Describe(Answer(onFirst, origin, tampered with { Nonce = fresh.Nonce }, pair.Key == "another nonce" ? tampered.Nonce : null));
             }
             return new BadRequestOutcome(results, first.Signs - signsBefore);
@@ -235,6 +234,123 @@ public class DevicePairingShould : UnitTestMenuContainer
             because.ItsTrue($"a dev invite doesn't join a test-level app ({outcome.OtherLevelJoin}, {outcome.TestLevelKeys})", outcome.OtherLevelJoin == "InviteRejected" && outcome.TestLevelKeys == 0);
             because.ItsTrue($"a nonce that isn't canonical is refused ({outcome.SpacedNonce})", outcome.SpacedNonce == "InviteRejected");
             because.ItsTrue($"a challenge for another invite isn't answered ({outcome.WrongChallenge})", outcome.WrongChallenge == "Rejected");
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void AnswerOnlyOneChallengePerJoin()
+    {
+        When.A<DevicePairingShould>("plays a middleman who sends the owner's new device two challenges", () => this, _ =>
+        {
+            using HardwareLikeStore first = new HardwareLikeStore();
+            using HardwareLikeStore second = new HardwareLikeStore();
+            ManualClock clock = new ManualClock();
+            AccountProfile origin = Create(first);
+            DevicePairing onFirst = Pairing(first, clock);
+            DevicePairing onSecond = Pairing(second, clock);
+            DeviceInvite invite = onFirst.CreateInvite(origin);
+            JoinStart.Started started = Join(onSecond, invite);
+            JoinChallenge chosen = new JoinChallenge(invite.Nonce, System.Security.Cryptography.RandomNumberGenerator.GetBytes(JoinCode.RandomBytes));
+            JoinChallenge searched = new JoinChallenge(invite.Nonce, System.Security.Cryptography.RandomNumberGenerator.GetBytes(JoinCode.RandomBytes));
+            JoinRevealing firstAnswer = onSecond.Reveal(started.Pending, chosen);
+            JoinRevealing repeated = onSecond.Reveal(started.Pending, chosen);
+            JoinRevealing secondAnswer = onSecond.Reveal(started.Pending, searched);
+            JoinRevealing afterEnd = onSecond.Reveal(started.Pending, chosen);
+            JoinStart.Started elsewhere = Join(onSecond, invite);
+            JoinRevealing otherInstance = Pairing(second, clock).Reveal(elsewhere.Pending, chosen);
+            return new OneChallengeOutcome(firstAnswer.GetType().Name, (repeated as JoinRevealing.Revealed)?.VerificationCode == (firstAnswer as JoinRevealing.Revealed)?.VerificationCode,
+                Reason(secondAnswer), Reason(afterEnd), Reason(otherInstance));
+        })
+        .TheTest
+        .ShouldPass<OneChallengeOutcome>((because, outcome) =>
+        {
+            because.ItsTrue($"the first challenge is answered ({outcome.First})", outcome.First == "Revealed");
+            because.ItsTrue("the same challenge again, a QR code read twice, gets the same code", outcome.RepeatSameCode);
+            because.ItsTrue($"a different second challenge is refused and shows no code ({outcome.Second})", outcome.Second.StartsWith("Rejected: A second, different challenge", StringComparison.Ordinal));
+            because.ItsTrue($"and the join is over, even for the first challenge ({outcome.AfterEnd})", outcome.AfterEnd.StartsWith("Rejected: This join was cancelled", StringComparison.Ordinal));
+            because.ItsTrue($"a pending join another instance started isn't answered ({outcome.OtherInstance})", outcome.OtherInstance.StartsWith("Rejected: This join wasn't started here", StringComparison.Ordinal));
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void CloseEveryGap()
+    {
+        When.A<DevicePairingShould>("re-signs bad requests, reuses keys, damages the saved chain, repeats a commitment and cancels from the store", () => this, _ =>
+        {
+            using HardwareLikeStore first = new HardwareLikeStore();
+            using HardwareLikeStore second = new HardwareLikeStore();
+            ManualClock clock = new ManualClock();
+            AccountProfile origin = Create(first);
+            DevicePairing onFirst = Pairing(first, clock);
+            DevicePairing onSecond = Pairing(second, clock);
+            int signsBefore = first.Signs;
+
+            // Signed again by the joining device's own key, so each reaches the rule it breaks.
+            JoinStart.Started softStart = Join(onSecond, onFirst.CreateInvite(origin));
+            JoinRequest soft = Resign(second, softStart.Pending, softStart.Pending.Request with { Protection = DeviceKeyProtection.Software });
+            string software = Describe(Answer(onFirst, origin, soft));
+            JoinStart.Started twiceStart = Join(onSecond, onFirst.CreateInvite(origin));
+            JoinRequest twice = Resign(second, twiceStart.Pending, twiceStart.Pending.Request with { RequestSpki = twiceStart.Pending.Request.DeviceSpki });
+            string sameKey = Describe(Answer(onFirst, origin, twice));
+
+            // A damaged saved chain: whatever the verifier makes of it, the add is refused before the prompt.
+            JoinStart.Started damagedStart = Join(onSecond, onFirst.CreateInvite(origin));
+            AccountProfile damaged = origin with { Chain = new AccountKeyChain(new[] { origin.Chain.Envelopes[0], null! }) };
+            string damagedChain = Describe(Answer(onFirst, damaged, damagedStart.Pending.Request));
+            int signsForBad = first.Signs - signsBefore;
+
+            // Keys already on the account: the joined device answers a new invite with the same keys.
+            JoinStart.Started joined = Join(onSecond, onFirst.CreateInvite(origin));
+            DeviceAddition.Added added = Pair(onFirst, onSecond, origin, joined);
+            DeviceInvite again = onFirst.CreateInvite(added.Profile);
+            JoinRequest reused = Resign(second, joined.Pending, joined.Pending.Request with { Nonce = again.Nonce });
+            string alreadyOn = Describe(Answer(onFirst, added.Profile, reused));
+
+            // The same commitment twice gets the same challenge; a different one while the owner approves is refused
+            // without cancelling, and the approval still adds the device.
+            DeviceInvite open = onFirst.CreateInvite(added.Profile);
+            JoinStart.Started third = Join(onSecond, open);
+            JoinChallenge one = ((CommitmentAcceptance.Challenged)onFirst.AcceptCommitment(added.Profile, third.Commitment)).Challenge;
+            JoinChallenge two = ((CommitmentAcceptance.Challenged)onFirst.AcceptCommitment(added.Profile, third.Commitment)).Challenge;
+            JoinRevealing.Revealed thirdRevealed = (JoinRevealing.Revealed)onSecond.Reveal(third.Pending, one);
+            first.SignGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task<DeviceAddition> approving = Task.Run(() => onFirst.AddDeviceAsync(added.Profile, thirdRevealed.Reveal, thirdRevealed.VerificationCode));
+            first.SignWaiting.Task.Wait(TimeSpan.FromSeconds(10));
+            string whileApproving = Describe(onFirst.AcceptCommitment(added.Profile, Join(onSecond, open).Commitment));
+            first.SignGate.SetResult(true);
+            string approved = approving.Wait(TimeSpan.FromSeconds(10)) ? Describe(approving.Result) : "hung";
+            first.SignGate = null;
+
+            // A cancellation the caller didn't ask for comes out of the store: the appender reports it, and the invite stays open.
+            DeviceInvite released = onFirst.CreateInvite(added.Profile);
+            JoinStart.Started fourth = Join(onSecond, released);
+            JoinRevealing.Revealed fourthRevealed = (JoinRevealing.Revealed)onSecond.Reveal(fourth.Pending, ((CommitmentAcceptance.Challenged)onFirst.AcceptCommitment(added.Profile, fourth.Commitment)).Challenge);
+            using CancellationTokenSource unrelated = new CancellationTokenSource();
+            first.ThrowAt = "sign";
+            first.CancelOnThrow = unrelated;
+            string storeCancel = Describe(onFirst.AddDeviceAsync(added.Profile, fourthRevealed.Reveal, fourthRevealed.VerificationCode).GetAwaiter().GetResult());
+            first.ThrowAt = null;
+            first.CancelOnThrow = null;
+            string afterRethrow = Describe(onFirst.AddDeviceAsync(added.Profile, fourthRevealed.Reveal, fourthRevealed.VerificationCode).GetAwaiter().GetResult());
+            return new GapOutcome(software, sameKey, damagedChain, signsForBad, alreadyOn, one.Challenge.AsSpan().SequenceEqual(two.Challenge), whileApproving, approved, storeCancel, afterRethrow);
+        })
+        .TheTest
+        .ShouldPass<GapOutcome>((because, outcome) =>
+        {
+            because.ItsTrue($"a signed request for a software key is refused for that ({outcome.Software})", outcome.Software.StartsWith("Rejected: The join request's device can't hold", StringComparison.Ordinal));
+            because.ItsTrue($"a signed request listing one key twice is refused for that ({outcome.SameKey})", outcome.SameKey.StartsWith("Rejected: The join request lists one key twice", StringComparison.Ordinal));
+            because.ItsTrue($"a damaged saved chain is refused ({outcome.DamagedChain})", outcome.DamagedChain.StartsWith("Rejected: This device's saved chain", StringComparison.Ordinal));
+            because.ItsTrue($"none of those reached the prompt ({outcome.SignsForBad})", outcome.SignsForBad == 0);
+            because.ItsTrue($"keys already on the account are refused ({outcome.AlreadyOn})", outcome.AlreadyOn.StartsWith("Rejected: That device's keys are already on the account", StringComparison.Ordinal));
+            because.ItsTrue("the same commitment twice gets the same challenge", outcome.SameChallenge);
+            because.ItsTrue($"another device answering while the owner approves is refused without cancelling ({outcome.WhileApproving})", outcome.WhileApproving.StartsWith("Rejected: Another device already answered", StringComparison.Ordinal));
+            because.ItsTrue($"and the approval still adds the device ({outcome.Approved})", outcome.Approved == "Added");
+            because.ItsTrue($"a cancellation from the store that the caller didn't ask for is reported ({outcome.StoreCancel})", outcome.StoreCancel == "DeviceKeyFailed");
+            because.ItsTrue($"and the invite stays open, so the next try adds the device ({outcome.AfterRethrow})", outcome.AfterRethrow == "Added");
         })
         .SoBeHappy()
         .UnlessItFailed();
@@ -449,6 +565,11 @@ public class DevicePairingShould : UnitTestMenuContainer
         return existing.AddDeviceAsync(profile, new JoinReveal(revealed, secret), JoinCode.For(revealed, secret, challenged.Challenge.Challenge)).GetAwaiter().GetResult();
     }
 
+    private static JoinRequest Resign(HardwareLikeStore store, PendingJoin pending, JoinRequest changed)
+        => changed with { Signature = store.SignAsync(pending.DeviceKey, changed.SignedPayload()).GetAwaiter().GetResult().Value!.Der };
+
+    private static string Reason(JoinRevealing revealing) => revealing is JoinRevealing.Rejected rejected ? "Rejected: " + rejected.Reason : revealing.GetType().Name;
+
     private static DeviceAddition.Added Pair(DevicePairing existing, DevicePairing joining, AccountProfile profile, JoinStart.Started started)
     {
         JoinRevealing.Revealed revealed = (JoinRevealing.Revealed)joining.Reveal(started.Pending, ((CommitmentAcceptance.Challenged)existing.AcceptCommitment(profile, started.Commitment)).Challenge);
@@ -517,6 +638,11 @@ public class DevicePairingShould : UnitTestMenuContainer
         string Reused, string StaleProfile, string Recommit, int SignsOnReuse, List<string> Slips, List<string> Wrong, string FullWidthRight, List<string> ThreeWrong,
         string RightAfterLimit, string NotIssuedHere, string ExpiredCommit, string JoinSkewed, string JoinTooLate, int TooLateKeys, string OtherLevelJoin,
         int TestLevelKeys, string SpacedNonce, string WrongChallenge);
+
+    private sealed record OneChallengeOutcome(string First, bool RepeatSameCode, string Second, string AfterEnd, string OtherInstance);
+
+    private sealed record GapOutcome(string Software, string SameKey, string DamagedChain, int SignsForBad, string AlreadyOn, bool SameChallenge, string WhileApproving,
+        string Approved, string StoreCancel, string AfterRethrow);
 
     private sealed record HoldOutcome(string Cancelled, string Threw, string Duplicate, int SignsForDuplicate, string Approved, string? Prompt);
 

@@ -21,7 +21,8 @@
   - keys not already on the chain.
 
   Then it appends `add-device` with a neutral label numbered after the devices already there ("Phone 2").
-- **Invites:** each is single-use, held by the `DevicePairing` that issued it, and takes one commitment. A second commitment cancels it, as do a bad reveal, three wrong codes, or a used or expired invite. A cancelled prompt or a store failure leaves it open, and it's released however the add ends. Keep one `DevicePairing` per app process.
+- **One challenge per join:** a join answers one challenge, on the instance that started it. The same challenge again gets the same code, so a QR code read twice still works. A different one ends the join, so a middleman can't pick a challenge that makes the owner's code match its own request.
+- **Invites:** each is single-use, held by the `DevicePairing` that issued it, and takes one commitment. The same commitment twice gets the same challenge. A different second commitment cancels it, unless the owner is already approving (then it's only refused). A bad reveal also cancels it, as do, three wrong codes, or a used or expired invite. A cancelled prompt or a store failure leaves it open, and it's released however the add ends. Keep one `DevicePairing` per app process.
 - **Finishing:** the new device reads the new chain with `CompleteJoin` (`Joined`, `NotYet` or `Rejected`) and saves its own profile. `CancelJoinAsync` deletes the keys of a join that won't finish, but keeps them once the chain it's given lists the device. Every failed join deletes what it made.
 - **Clock skew:** the new device allows its clock to run up to two minutes fast when it checks an invite's expiry.
 - **Not covered yet:** the protection a device claims isn't attested (bam.maui#116), and pairing through a relay is bam.maui#117.

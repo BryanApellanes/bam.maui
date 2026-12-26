@@ -25,7 +25,8 @@ namespace Bam.Maui.Accounts;
 /// a stand-in has one chance in a million, and the owner's own device then fails to join, which they see.
 /// Invites are single-use and held by this instance: one commitment per invite; an answer to an invite it didn't
 /// issue, has used, or that expired is refused; a bad reveal or <see cref="MaxCodeAttempts"/> wrong codes use it up;
-/// a cancelled prompt or a store failure leaves it open. Keep one instance for the life of the app process (register
+/// a cancelled prompt, a refusal or a store failure leaves it open. A join answers one challenge: the same one again gets
+/// the same answer, a different one ends the join. A join answers only on the instance that started it. Keep one instance for the life of the app process (register
 /// it as a singleton); an invite outlived by its instance is simply lost, which at five minutes costs a new QR code.
 /// The chain names the new device by <see cref="NeutralDeviceLabel"/> only. Nothing here pushes: the caller saves the
 /// profile and pushes the head, as after creation. Results never throw for what the other device sent; argument
@@ -41,6 +42,7 @@ public sealed class DevicePairing
     private readonly DetachedSignatureVerifier _signatures = new DetachedSignatureVerifier();
     private readonly Dictionary<string, IssuedInvite> _issued = new Dictionary<string, IssuedInvite>(StringComparer.Ordinal);
     private readonly object _issuedLock = new object();
+    private readonly Dictionary<string, StartedJoin> _joins = new Dictionary<string, StartedJoin>(StringComparer.Ordinal);
 
     /// <summary>Wrong codes an invite takes before it's used up.</summary>
     public const int MaxCodeAttempts = 3;
@@ -140,8 +142,12 @@ public sealed class DevicePairing
             JoinRequest joinRequest = new JoinRequest(invite.AccountId, invite.Level, invite.Nonce, device.PublicKeySpki, request.PublicKeySpki, device.Protection, kind, signed.Value.Der);
             AccountDeviceKey listed = new AccountDeviceKey(device.PublicKeySpki, request.PublicKeySpki, string.Empty, device.Protection);
             byte[] secret = System.Security.Cryptography.RandomNumberGenerator.GetBytes(JoinCode.RandomBytes);
-            start = new JoinStart.Started(new JoinCommitment(invite.Nonce, JoinCode.Commit(joinRequest, secret)),
-                new PendingJoin(invite, kind, device.Id, request.Id, listed.DeviceFingerprint, listed.RequestFingerprint, joinRequest, secret));
+            PendingJoin pendingJoin = new PendingJoin(invite, kind, device.Id, request.Id, listed.DeviceFingerprint, listed.RequestFingerprint, joinRequest, secret);
+            lock (_issuedLock)
+            {
+                _joins[listed.DeviceFingerprint] = new StartedJoin();
+            }
+            start = new JoinStart.Started(new JoinCommitment(invite.Nonce, JoinCode.Commit(joinRequest, secret)), pendingJoin);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -175,8 +181,18 @@ public sealed class DevicePairing
             }
             if (issued.Commitment is not null)
             {
-                // One commitment per invite: a second can only be a retry or someone else, and either way the owner
-                // starts again with a new invite rather than this device choosing between them.
+                if (System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(issued.Commitment, commitment.Commitment) && issued.Challenge is not null)
+                {
+                    // The same commitment again (a QR code read twice): the same challenge, which gives nothing away.
+                    return new CommitmentAcceptance.Challenged(new JoinChallenge(commitment.Nonce, (byte[])issued.Challenge.Clone()));
+                }
+                if (issued.InUse)
+                {
+                    // The owner is already approving the first device; refuse this one without disturbing that.
+                    return new CommitmentAcceptance.Rejected("Another device already answered this invite.");
+                }
+                // One commitment per invite: a different second one can only be someone else or a restarted join, and
+                // either way the owner starts again with a new invite rather than this device choosing between them.
                 _issued.Remove(commitment.Nonce);
                 return new CommitmentAcceptance.Rejected("Two devices answered this invite, so it's cancelled. Make a new invite and scan it only with your new device.");
             }
@@ -197,6 +213,28 @@ public sealed class DevicePairing
         if (!string.Equals(challenge.Nonce, pending.Invite.Nonce, StringComparison.Ordinal) || challenge.Challenge is null || challenge.Challenge.Length != JoinCode.RandomBytes)
         {
             return new JoinRevealing.Rejected("That challenge isn't for this join.");
+        }
+        lock (_issuedLock)
+        {
+            if (pending.DeviceFingerprint is null || !_joins.TryGetValue(pending.DeviceFingerprint, out StartedJoin? started))
+            {
+                return new JoinRevealing.Rejected("This join wasn't started here, or has ended. Start again.");
+            }
+            if (started.Ended)
+            {
+                return new JoinRevealing.Rejected("This join was cancelled. Start again.");
+            }
+            if (started.Answered is null)
+            {
+                started.Answered = (byte[])challenge.Challenge.Clone();
+            }
+            else if (!System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(started.Answered, challenge.Challenge))
+            {
+                // One challenge per join, or a middleman could answer the owner's device with a challenge it chose to make
+                // the codes match. A different second challenge ends the join for good.
+                started.Ended = true;
+                return new JoinRevealing.Rejected("A second, different challenge arrived, so this join is cancelled. Start again with a new invite.");
+            }
         }
         return new JoinRevealing.Revealed(new JoinReveal(pending.Request, pending.Secret), JoinCode.For(pending.Request, pending.Secret, challenge.Challenge));
     }
@@ -289,7 +327,8 @@ public sealed class DevicePairing
                 }
                 else
                 {
-                    // The owner cancelled, signing failed, or the store threw: the invite stays open for another try.
+                    // The owner cancelled, signing failed, the chain refused the entry, or something threw: the invite stays
+                    // open for another try. The appender reports store failures itself, so a throw here is unexpected.
                     issued.InUse = false;
                 }
             }
@@ -302,8 +341,15 @@ public sealed class DevicePairing
         {
             return new DeviceAddition.Rejected("The join request's device can't hold an account's keys.");
         }
-        if (request.DeviceSpki is null || request.RequestSpki is null || request.Signature is null
-            || request.DeviceSpki.AsSpan().SequenceEqual(request.RequestSpki) || !SignatureVerifies(request))
+        if (request.DeviceSpki is null || request.RequestSpki is null || request.Signature is null)
+        {
+            return new DeviceAddition.Rejected("The join request isn't well formed.");
+        }
+        if (request.DeviceSpki.AsSpan().SequenceEqual(request.RequestSpki))
+        {
+            return new DeviceAddition.Rejected("The join request lists one key twice.");
+        }
+        if (!SignatureVerifies(request))
         {
             return new DeviceAddition.Rejected("The join request's signature doesn't verify.");
         }
@@ -312,8 +358,9 @@ public sealed class DevicePairing
         {
             saved = _verifier.Verify(profile.Chain);
         }
-        catch (Exception ex) when (ex is ArgumentException or FormatException or InvalidOperationException)
+        catch (Exception)
         {
+            // Whatever a damaged saved chain makes the verifier throw: the profile needs loading again.
             return new DeviceAddition.Rejected("This device's saved chain can't be read; load the profile again.");
         }
         if (saved is not AccountKeyVerification.Verified verified
@@ -408,6 +455,10 @@ public sealed class DevicePairing
         {
             return false;
         }
+        lock (_issuedLock)
+        {
+            _joins.Remove(pending.DeviceFingerprint);
+        }
         await DeleteAsync(pending.DeviceKey).ConfigureAwait(false);
         await DeleteAsync(pending.RequestKey).ConfigureAwait(false);
         return true;
@@ -420,6 +471,13 @@ public sealed class DevicePairing
         {
             _issued.Remove(nonce);
         }
+    }
+
+    private sealed class StartedJoin
+    {
+        public byte[]? Answered { get; set; }
+
+        public bool Ended { get; set; }
     }
 
     private sealed class IssuedInvite
