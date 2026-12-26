@@ -41,6 +41,12 @@ public sealed class SampleSettings
     /// <summary>Whether sign-up asks for an invite code, for a level whose sign-up is by invite (bam.maui#38).</summary>
     public bool AskForInviteCode { get; set; }
 
+    /// <summary>
+    /// The level whose account profiles the Account tab holds (bam.maui#119): <c>Dev</c>, <c>Test</c> or <c>Prod</c>,
+    /// matching the build. Null hides the tab.
+    /// </summary>
+    public ProcessModes? AccountLevel { get; set; }
+
     /// <summary>Reads settings from JSON.</summary>
     /// <param name="json">The settings document.</param>
     /// <returns>The settings.</returns>

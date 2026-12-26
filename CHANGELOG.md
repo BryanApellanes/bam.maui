@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### The sample app has an Account tab (bam.maui#119)
+
+- **Where:** an **Account** item in the sign-in page's toolbar. It works without signing in, because a profile is this device's keys, not a session. It's there when the settings name an `accountLevel` (`Dev`, `Test` or `Prod`, matching the build), and each bundled settings file now does.
+- **What it does:** lists the profiles saved on this device at that level, creates one (with the device's own prompt, then the skip warning, since adding a second device comes next), and deletes one on a second tap of its button, removing the record and then its keys.
+- **What it won't do:**
+  - it never offers to delete a profile whose history file can be fetched again (`ChainNeeded`), and never saves one;
+  - it never shows a key's protection as verified;
+  - one operation runs at a time.
+- **If creating fails:** when the save fails, the new keys are deleted unless the profile turns out to be there after all. A cancelled prompt creates nothing.
+- **Storage:** `MauiSecureValueStore` puts `ISecureValueStore` over MAUI's `SecureStorage`, and the chain files go in `DirectoryAppFileStore` under the app-data folder's `accounts` directory. Neither is backed up: Android's manifest sets `allowBackup="false"`. An integrator who turns backups on must leave both out.
+
 ### Account chains move out of the secure store (bam.maui#36)
 
 - **Why:** the secure store (MAUI's `SecureStorage`) is meant for small values, but a profile record carried its whole chain: about 1 KB at genesis, and up to 1,024 entries.
