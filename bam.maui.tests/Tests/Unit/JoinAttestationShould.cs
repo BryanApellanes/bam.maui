@@ -190,6 +190,8 @@ public class JoinAttestationShould : UnitTestMenuContainer
                 ["no list"] = Check(new StaticSource(null), DevicePolicy, spki, abc),
                 ["source throws"] = Check(new StaticSource(null) { Throws = true }, DevicePolicy, spki, abc),
                 ["default policy"] = Check(new StaticSource(clean), null, spki, abc),
+                ["default policy, no source"] = Check(null, null, spki, abc),
+                ["default policy, no list"] = Check(new StaticSource(null), null, spki, abc),
             };
         })
         .TheTest
@@ -203,6 +205,8 @@ public class JoinAttestationShould : UnitTestMenuContainer
             because.ItsTrue($"a source with no list is retryable ({verdicts["no list"]})", !verdicts["no list"].Verified && verdicts["no list"].Retryable);
             because.ItsTrue($"so is a source that throws ({verdicts["source throws"]})", !verdicts["source throws"].Verified && verdicts["source throws"].Retryable);
             because.ItsTrue($"the default policy refuses this development device ({verdicts["default policy"].Reason})", !verdicts["default policy"].Verified && !verdicts["default policy"].Retryable);
+            because.ItsTrue($"the default policy needs a status source ({verdicts["default policy, no source"]})", !verdicts["default policy, no source"].Verified && verdicts["default policy, no source"].Reason.Contains("isn't set up", StringComparison.Ordinal));
+            because.ItsTrue($"and needs the list itself, so a missing one is retryable ({verdicts["default policy, no list"]})", !verdicts["default policy, no list"].Verified && verdicts["default policy, no list"].Retryable);
         })
         .SoBeHappy()
         .UnlessItFailed();

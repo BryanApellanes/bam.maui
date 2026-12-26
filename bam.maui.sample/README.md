@@ -84,7 +84,7 @@ adb logcat -d -s BamProbe:I
 | `sign` | Shows the device's prompt. `ok verified=true` once the PIN is entered (the signature is checked against the public key); `cancelled` after Back; `invalidated` once the lock screen is cleared (`adb shell locksettings clear --old 1234`) |
 | `delete` | `ok existed=<bool>` |
 
-Wait for the prompt before typing the PIN or pressing Back: look for its title, `Sign the probe's challenge`, in a fresh `uiautomator dump`. Delete `/sdcard/ui.xml` before each dump, or a failed dump leaves an old file to read. A key pressed before the prompt is up doesn't reach it. An emulator makes `Software` keys whose attestation chain roots in a software key, so check `protection`, never StrongBox. Install a Debug APK built with `-p:EmbedAssembliesIntoApk=true`; without it, Fast Deployment leaves the assemblies out and the app exits on launch.
+Wait for the prompt before typing the PIN or pressing Back: look for its description, `Sign the probe's challenge` (the title is the fixed `Confirm it's you`), in a fresh `uiautomator dump`. Delete `/sdcard/ui.xml` before each dump, or a failed dump leaves an old file to read. A key pressed before the prompt is up doesn't reach it. An emulator makes `Software` keys whose attestation chain roots in a software key, so check `protection`, never StrongBox. Install a Debug APK built with `-p:EmbedAssembliesIntoApk=true`; without it, Fast Deployment leaves the assemblies out and the app exits on launch.
 
 ## Name fixtures (dev and test builds)
 
