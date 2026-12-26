@@ -396,7 +396,7 @@ public sealed class ProfileVault : IProfileVault
         return removed;
     }
 
-    // Whether the saved record is still the one a ChainNeeded came from.
+    // Whether the saved record is still the one a ChainNeeded came from: version, chain length and head, label and key ids.
     private static bool StillAnchoredAt(string? existing, ProfileLoad.ChainNeeded anchor)
     {
         if (existing is null)
@@ -407,7 +407,10 @@ public sealed class ProfileVault : IProfileVault
         {
             ProfileRecord? record = JsonSerializer.Deserialize<ProfileRecord>(existing);
             return record is not null && record.Version == CurrentVersion && record.ChainLength == anchor.ChainLength
-                && string.Equals(record.ChainHead, anchor.ChainHead, StringComparison.Ordinal);
+                && string.Equals(record.ChainHead, anchor.ChainHead, StringComparison.Ordinal)
+                && string.Equals(record.DeviceLabel, anchor.DeviceLabel, StringComparison.Ordinal)
+                && record.DeviceKey is not null && record.DeviceKey.Scope == anchor.DeviceKey.Scope && record.DeviceKey.Alias == anchor.DeviceKey.Alias
+                && record.RequestKey is not null && record.RequestKey.Scope == anchor.RequestKey.Scope && record.RequestKey.Alias == anchor.RequestKey.Alias;
         }
         catch (Exception ex) when (ex is JsonException or ArgumentException or NotSupportedException)
         {
@@ -450,13 +453,21 @@ public sealed class ProfileVault : IProfileVault
         {
             return Check.Bad("A key is outside this level's key scope.");
         }
-        if (_verifier.Verify(chain) is not AccountKeyVerification.Verified verified)
+        AccountKeyVerification verification = _verifier.Verify(chain);
+        if (verification is not AccountKeyVerification.Verified verified)
         {
-            return Check.BadChain("The chain doesn't verify.");
+            // A chain for another level or account means the record names the wrong chain, which no pulled chain can
+            // repair; any other refusal (an entry changed below the head, say) is the file's fault, which one can.
+            return verification is AccountKeyVerification.Refused { Code: AccountKeyRefusal.WrongLevel or AccountKeyRefusal.WrongAccount }
+                ? Check.Bad("The chain is for another account or level.")
+                : Check.BadChain("The chain doesn't verify.");
         }
         if (!string.Equals(verified.State.AccountId, accountId, StringComparison.Ordinal) || verified.State.Level != _level)
         {
-            return Check.BadChain("The chain belongs to another account or level.");
+            // After the load's head check, the file holds exactly the chain the record names: a chain for another account
+            // or level means the record is wrong, which no pulled chain can repair, so it's Unreadable. A chain that
+            // doesn't verify (an entry changed below the head) is the file's fault, which pulling the chain repairs.
+            return Check.Bad("The chain belongs to another account or level.");
         }
         DeviceKeyResult<DeviceKeyInfo> device;
         DeviceKeyResult<DeviceKeyInfo> request;

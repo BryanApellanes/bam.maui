@@ -141,8 +141,9 @@ public class ProfileVaultShould : UnitTestMenuContainer
                 "a prod-scope device key", "an invalid key name", "the same key twice", "another account's request key", "another account's device key",
                 "another account's chain file", "a chain file that isn't JSON", "a missing chain length", "a chain head that doesn't match"
             };
-            // A bad chain in the file the record names asks for the chain again; anything else in the record is unreadable.
-            HashSet<int> chainNeeded = new HashSet<int> { 2, 4, 5, 11, 12, 14 };
+            // A bad chain in the file the record names asks for the chain again; a fault in the record, including a head that
+            // names another level's chain (#5), is unreadable, since no pulled chain could repair it.
+            HashSet<int> chainNeeded = new HashSet<int> { 2, 4, 11, 12, 14 };
             for (int i = 0; i < names.Length; i++)
             {
                 string expected = chainNeeded.Contains(i) ? "ChainNeeded:" : "Unreadable:";
@@ -524,6 +525,13 @@ public class ProfileVaultShould : UnitTestMenuContainer
             // A ChainNeeded from before a later save no longer applies.
             vault.SaveAsync(three).GetAwaiter().GetResult();
             bool staleRefused = Throws<InvalidOperationException>(() => vault.SaveRecoveredAsync(needed, three.Chain).GetAwaiter().GetResult());
+            // The same chain re-saved under a new label also makes an older ChainNeeded stale.
+            vault.SaveAsync(two).GetAwaiter().GetResult();
+            files.DeleteAsync(name).GetAwaiter().GetResult();
+            ProfileLoad.ChainNeeded again = (ProfileLoad.ChainNeeded)vault.LoadAsync(one.AccountId).GetAwaiter().GetResult();
+            vault.SaveRecoveredAsync(again, two.Chain).GetAwaiter().GetResult();
+            vault.SaveAsync(two with { DeviceLabel = "Phone renamed" }).GetAwaiter().GetResult();
+            staleRefused &= Throws<InvalidOperationException>(() => vault.SaveRecoveredAsync(again, two.Chain).GetAwaiter().GetResult());
             vault.SaveAsync(two).GetAwaiter().GetResult();
             // An entry changed below the head keeps the length and head: the file is still at fault.
             byte[] firstFlipped = two.Chain.Envelopes[0].ToArray();

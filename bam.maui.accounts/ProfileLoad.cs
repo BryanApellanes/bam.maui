@@ -51,7 +51,8 @@ public abstract record ProfileLoad
     /// instance, the record and keys survive a reinstall and app files don't. The chain is public, so pull it again (from
     /// the account's home or another device) and save it with <see cref="ProfileVault.SaveRecoveredAsync"/>, which
     /// refuses a pulled chain that doesn't reach this record's length and head (<see cref="Admits"/>), so a stale source
-    /// can't move the device back. Don't delete the record or its keys for this.
+    /// can't move the device back. Never recover through <see cref="ProfileVault.SaveAsync"/>, which takes any chain that
+    /// verifies, older ones included, for deliberate fork saves. Don't delete the record or its keys for this.
     /// </summary>
     /// <param name="AccountId">The account.</param>
     /// <param name="DeviceKey">This device's key on the account.</param>
@@ -65,7 +66,7 @@ public abstract record ProfileLoad
     {
         /// <summary>Whether <paramref name="chain"/> reaches the saved anchor: at least <see cref="ChainLength"/> entries, the first that many ending in <see cref="ChainHead"/>.</summary>
         /// <param name="chain">A pulled chain.</param>
-        /// <returns>Whether it extends, or is, the chain last saved.</returns>
+        /// <returns>Whether it reaches the chain last saved. It doesn't verify the chain: <see cref="ProfileVault.SaveRecoveredAsync"/> does, so never treat this alone as acceptance.</returns>
         public bool Admits(Bam.Protocol.Accounts.AccountKeyChain chain)
         {
             ArgumentNullException.ThrowIfNull(chain);
