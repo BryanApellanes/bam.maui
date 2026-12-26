@@ -7,8 +7,9 @@ namespace Bam.Maui.Sample;
 /// <param name="AccountId">The account id.</param>
 /// <param name="Title">The heading.</param>
 /// <param name="Detail">What the profile holds, or what's wrong with it.</param>
-/// <param name="CanDelete">Whether the tab offers to delete it. A profile whose history file can be fetched again isn't offered.</param>
-public sealed record AccountRow(string AccountId, string Title, string Detail, bool CanDelete);
+/// <param name="CanDelete">Whether the tab offers to delete it. A profile that can still be recovered isn't offered.</param>
+/// <param name="AtRisk">Whether this device is the profile's only device, so losing it loses the profile.</param>
+public sealed record AccountRow(string AccountId, string Title, string Detail, bool CanDelete, bool AtRisk = false);
 
 /// <summary>
 /// The sample's Account tab (bam.maui#119), without the UI: it lists the profiles saved on this device, creates one,
@@ -16,14 +17,20 @@ public sealed record AccountRow(string AccountId, string Title, string Detail, b
 /// the tests drive it over in-memory stores; <see cref="AccountPage"/> shows it.
 /// </summary>
 /// <remarks>
-/// One operation runs at a time; a second one started while another runs returns at once and changes nothing. A
-/// profile whose history file is lost or damaged (<see cref="ProfileLoad.ChainNeeded"/>) is shown but never saved
-/// here: only <see cref="ProfileVault.SaveRecoveredAsync"/> may save it, once fetching the history is built.
+/// <para>One operation runs at a time; a second one started while another runs returns at once and changes nothing.
+/// <see cref="Changed"/> is raised when an operation ends, so a page opened meanwhile can show the result.</para>
+/// <para>A profile that can still be recovered isn't offered for delete and is never saved here: one whose history file is
+/// lost or damaged (<see cref="ProfileLoad.ChainNeeded"/>, which only <see cref="ProfileVault.SaveRecoveredAsync"/> may
+/// save), and one whose keys stopped working (<see cref="ProfileLoad.KeysUnusable"/>, whose chain is where recovery
+/// starts).</para>
 /// </remarks>
 public sealed class AccountTab
 {
     /// <summary>The reason the device shows when it asks to use its key while creating a profile.</summary>
     public const string CreatePrompt = "Create your account profile";
+
+    /// <summary>Added to the lockout warning while adding a device isn't built in the sample.</summary>
+    public const string AddDeviceLater = "Adding a second device comes in a later version of this sample.";
 
     private readonly IProfileVault _vault;
     private readonly IAccountKeyService? _service;
@@ -42,7 +49,13 @@ public sealed class AccountTab
         _service = service;
         _keys = keys;
         _kind = kind;
+        CreateUnavailableReason = service is null || keys is null ? NoKeyStore : null;
     }
+
+    private const string NoKeyStore = "This device has no key store, so it can't hold a profile.";
+
+    /// <summary>Raised when an operation ends, on the thread that ran it.</summary>
+    public event EventHandler? Changed;
 
     /// <summary>The saved profiles, as of the last refresh.</summary>
     public IReadOnlyList<AccountRow> Rows { get; private set; } = Array.Empty<AccountRow>();
@@ -50,19 +63,26 @@ public sealed class AccountTab
     /// <summary>What happened last.</summary>
     public string Status { get; private set; } = string.Empty;
 
-    /// <summary>The warning to show after a profile is created without a second device or key, or null.</summary>
-    public string? Warning { get; private set; }
+    /// <summary>
+    /// The lockout warning while a listed profile has this device as its only device, or null. It follows the profiles,
+    /// so it's there after a restart and gone once the profile is deleted.
+    /// </summary>
+    public string? Warning => Rows.Any(row => row.AtRisk) ? SecondAuthority.SkipWarning + " " + AddDeviceLater : null;
 
-    /// <summary>Whether this device can create a profile.</summary>
-    public bool CanCreate => _service is not null && _keys is not null;
+    /// <summary>Why this device can't create a profile, or null when it can; known after the first refresh.</summary>
+    public string? CreateUnavailableReason { get; private set; }
+
+    /// <summary>Whether this device can create a profile, as far as is known.</summary>
+    public bool CanCreate => CreateUnavailableReason is null;
 
     /// <summary>Whether an operation is running.</summary>
     public bool IsBusy => Volatile.Read(ref _busy) == 1;
 
-    /// <summary>Reads the saved profiles again.</summary>
+    /// <summary>Reads the saved profiles again, and whether this device can create one.</summary>
     /// <returns>Whether it ran; false when another operation was running.</returns>
     public Task<bool> RefreshAsync() => RunAsync(async () =>
     {
+        await CheckCanCreateAsync().ConfigureAwait(false);
         Status = await ReadRowsAsync().ConfigureAwait(false);
     });
 
@@ -71,10 +91,9 @@ public sealed class AccountTab
     /// <returns>Whether it ran; false when another operation was running.</returns>
     public Task<bool> CreateAsync(CancellationToken cancellationToken = default) => RunAsync(async () =>
     {
-        Warning = null;
         if (_service is null || _keys is null)
         {
-            Status = "This device has no key store, so it can't hold a profile.";
+            Status = NoKeyStore;
             return;
         }
         AccountCreation creation = await _service.CreateAsync(_kind, CreatePrompt, cancellationToken).ConfigureAwait(false);
@@ -92,8 +111,8 @@ public sealed class AccountTab
     });
 
     /// <summary>
-    /// Deletes a profile from this device: its record, then its keys when the record named them. The account itself is
-    /// unchanged elsewhere; telling its other devices and server comes later.
+    /// Deletes a profile from this device: its record, then both keys it names. The account itself is unchanged
+    /// elsewhere; telling its other devices and server comes later.
     /// </summary>
     /// <param name="accountId">The account id.</param>
     /// <returns>Whether it ran; false when another operation was running.</returns>
@@ -106,23 +125,18 @@ public sealed class AccountTab
             Status = "That profile can't be deleted here.";
             return;
         }
-        // Read it again: the keys to delete come from the record as it is now, and a profile that became fetchable
-        // again since the list was read isn't deleted.
-        ProfileLoad load = await _vault.LoadAsync(accountId).ConfigureAwait(false);
-        if (load is ProfileLoad.ChainNeeded or ProfileLoad.SavedByNewerVersion or ProfileLoad.Unavailable)
+        // Read it again: the keys to delete come from the record as it is now, and a profile that became recoverable
+        // since the list was read isn't deleted.
+        ProfileLoad load = await LoadQuietlyAsync(accountId).ConfigureAwait(false);
+        if (load is not (ProfileLoad.Found or ProfileLoad.Unreadable))
         {
             Status = "That profile changed, so it wasn't deleted. " + await ReadRowsAsync().ConfigureAwait(false);
             return;
         }
-        // The record goes first, so a failure part way leaves unused keys rather than a record naming deleted ones.
-        await _vault.DeleteAsync(accountId).ConfigureAwait(false);
-        bool keysLeft = false;
-        if (load is ProfileLoad.Found found)
-        {
-            keysLeft = !await DeleteKeysAsync(found.Profile.DeviceKey, found.Profile.RequestKey).ConfigureAwait(false);
-        }
+        DeviceKeyId[] keys = load is ProfileLoad.Found found ? new[] { found.Profile.DeviceKey, found.Profile.RequestKey } : Array.Empty<DeviceKeyId>();
+        string outcome = await DeleteRecordAndKeysAsync(accountId, keys).ConfigureAwait(false);
         string list = await ReadRowsAsync().ConfigureAwait(false);
-        Status = (keysLeft ? "Deleted, but the device kept one of its keys." : "Deleted.") + (list.Length == 0 ? string.Empty : " " + list);
+        Status = list.Length == 0 ? outcome : outcome + " " + list;
     });
 
     /// <summary>Shortens an account id for display.</summary>
@@ -143,29 +157,104 @@ public sealed class AccountTab
         finally
         {
             Volatile.Write(ref _busy, 0);
+            Changed?.Invoke(this, EventArgs.Empty);
         }
         return true;
     }
 
+    private async Task CheckCanCreateAsync()
+    {
+        if (_service is null || _keys is null)
+        {
+            return;
+        }
+        try
+        {
+            CreateUnavailableReason = AccountKeyService.Unsupported(await _keys.GetCapabilitiesAsync().ConfigureAwait(false));
+        }
+        catch (Exception)
+        {
+            // Unknown: leave create offered, and let CreateAsync report what the store says.
+            CreateUnavailableReason = null;
+        }
+    }
+
     private async Task<string> SaveCreatedAsync(AccountProfile profile)
     {
+        bool threw = false;
         try
         {
             await _vault.SaveAsync(profile).ConfigureAwait(false);
         }
         catch (Exception)
         {
-            // A save can fail after its record was written. Keep the keys unless the profile is really not there.
-            ProfileLoad after = await LoadQuietlyAsync(profile.AccountId).ConfigureAwait(false);
-            if (after is not ProfileLoad.NotFound)
-            {
-                return "The profile may not have saved completely. Check it below.";
-            }
-            await DeleteKeysAsync(profile.DeviceKey, profile.RequestKey).ConfigureAwait(false);
-            return "The profile couldn't be saved, so nothing was kept. Try again.";
+            threw = true;
         }
-        Warning = SecondAuthority.SkipWarning;
-        return "Created.";
+        // Read it back: a secure store can drop a write and report success, and a save can throw after its record was
+        // written. Only a profile that isn't there loses its keys.
+        ProfileLoad after = await LoadQuietlyAsync(profile.AccountId).ConfigureAwait(false);
+        if (after is ProfileLoad.Found)
+        {
+            return threw ? "Created, though the save reported a problem. Check the profile below." : "Created.";
+        }
+        if (after is not ProfileLoad.NotFound)
+        {
+            return "The profile may not have saved completely. Check it below.";
+        }
+        string outcome = await DeleteRecordAndKeysAsync(profile.AccountId, new[] { profile.DeviceKey, profile.RequestKey }).ConfigureAwait(false);
+        return outcome.StartsWith("Deleted.", StringComparison.Ordinal)
+            ? "The profile couldn't be saved, so nothing was kept. Try again."
+            : "The profile couldn't be saved. " + outcome;
+    }
+
+    // Removes the record, then each key, so a stop part way leaves unused keys rather than a record naming deleted ones.
+    // A record removal that fails after the record is gone still deletes the keys.
+    private async Task<string> DeleteRecordAndKeysAsync(string accountId, DeviceKeyId[] keys)
+    {
+        try
+        {
+            await _vault.DeleteAsync(accountId).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            if (await LoadQuietlyAsync(accountId).ConfigureAwait(false) is not ProfileLoad.NotFound)
+            {
+                return "It couldn't be deleted. Try again.";
+            }
+        }
+        if (keys.Length == 0)
+        {
+            return "Deleted. Its record was damaged, so its keys couldn't be found and may still be on this device.";
+        }
+        int left = 0;
+        foreach (DeviceKeyId id in keys)
+        {
+            left += await DeleteKeyAsync(id).ConfigureAwait(false) ? 0 : 1;
+        }
+        return left == 0 ? "Deleted." : "Deleted, but the device kept " + (left == 1 ? "one of its keys." : "both of its keys.");
+    }
+
+    private async Task<bool> DeleteKeyAsync(DeviceKeyId id)
+    {
+        if (_keys is null)
+        {
+            return false;
+        }
+        try
+        {
+            DeviceKeyResult<bool> deleted = await _keys.DeleteAsync(id, CancellationToken.None).ConfigureAwait(false);
+            if (deleted.Succeeded)
+            {
+                return true;
+            }
+            // A key already gone is deleted as far as this device is concerned.
+            DeviceKeyResult<DeviceKeyInfo> still = await _keys.GetAsync(id, CancellationToken.None).ConfigureAwait(false);
+            return still.Error?.Category == DeviceKeyErrorCategory.KeyNotFound;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 
     private async Task<ProfileLoad> LoadQuietlyAsync(string accountId)
@@ -176,30 +265,9 @@ public sealed class AccountTab
         }
         catch (Exception exception)
         {
-            return new ProfileLoad.Unavailable(exception.Message);
+            // The type only: a message can carry a stored value.
+            return new ProfileLoad.Unavailable(exception.GetType().Name);
         }
-    }
-
-    private async Task<bool> DeleteKeysAsync(params DeviceKeyId[] ids)
-    {
-        if (_keys is null)
-        {
-            return false;
-        }
-        bool all = true;
-        foreach (DeviceKeyId id in ids)
-        {
-            try
-            {
-                DeviceKeyResult<bool> deleted = await _keys.DeleteAsync(id, CancellationToken.None).ConfigureAwait(false);
-                all &= deleted.Succeeded;
-            }
-            catch (Exception)
-            {
-                all = false;
-            }
-        }
-        return all;
     }
 
     // Reads every saved profile into Rows and returns what to add to the status about the list itself.
@@ -239,12 +307,16 @@ public sealed class AccountTab
         string title = "Account " + Short(accountId);
         return load switch
         {
+            // A chain of one entry is genesis alone: this device is the account's only device.
             ProfileLoad.Found found => new AccountRow(accountId, title,
                 "This device: " + found.Profile.DeviceLabel + "\nLevel: " + found.Profile.Level + "\nHistory: " + Entries(found.Profile.Chain.Envelopes.Count)
-                + "\nKey protection is as the device reports it; it isn't verified yet.", true),
+                + "\nKey protection is as the device reports it; it isn't verified yet."
+                + (found.Profile.Chain.Envelopes.Count == 1 ? "\nThis is the account's only device: deleting it here loses the account for good." : string.Empty),
+                true, found.Profile.Chain.Envelopes.Count == 1),
             ProfileLoad.ChainNeeded => new AccountRow(accountId, title,
                 "Its history file is missing or damaged. Keep it: the history can be fetched again from the account's other device or server once that's built.", false),
-            ProfileLoad.KeysUnusable unusable => new AccountRow(accountId, title, "This device's keys for it no longer work: " + unusable.Reason, true),
+            ProfileLoad.KeysUnusable unusable => new AccountRow(accountId, title,
+                "This device's keys for it no longer work (" + unusable.Reason + "). Keep it: its history is where recovering the account or re-adding this device starts, once that's built.", false),
             ProfileLoad.Unreadable unreadable => new AccountRow(accountId, title, "Damaged: " + unreadable.Reason, true),
             ProfileLoad.SavedByNewerVersion newer => new AccountRow(accountId, title, "Saved by a newer version of the app (format " + newer.Version + "). Update the app to use it.", false),
             ProfileLoad.Unavailable unavailable => new AccountRow(accountId, title, "Can't be read right now: " + unavailable.Reason, false),

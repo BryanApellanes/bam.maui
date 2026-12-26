@@ -4,14 +4,21 @@
 
 ### The sample app has an Account tab (bam.maui#119)
 
-- **Where:** an **Account** item in the sign-in page's toolbar. It works without signing in, because a profile is this device's keys, not a session. It's there when the settings name an `accountLevel` (`Dev`, `Test` or `Prod`, matching the build), and each bundled settings file now does.
-- **What it does:** lists the profiles saved on this device at that level, creates one (with the device's own prompt, then the skip warning, since adding a second device comes next), and deletes one on a second tap of its button, removing the record and then its keys.
+- **Where:** an **Account** item in the sign-in page's toolbar, with no sign-in needed: a profile is this device's keys, not a session. It's there when the settings name an `accountLevel`. Dev and test do; prod leaves it out until adding a second device ships.
+- **What it does:** lists the profiles saved on this device at that level, creates one with the device's own prompt, and deletes one on a separate second tap within 5 seconds. Deleting removes the record, then both keys it names.
 - **What it won't do:**
-  - it never offers to delete a profile whose history file can be fetched again (`ChainNeeded`), and never saves one;
-  - it never shows a key's protection as verified;
-  - one operation runs at a time.
-- **If creating fails:** when the save fails, the new keys are deleted unless the profile turns out to be there after all. A cancelled prompt creates nothing.
-- **Storage:** `MauiSecureValueStore` puts `ISecureValueStore` over MAUI's `SecureStorage`, and the chain files go in `DirectoryAppFileStore` under the app-data folder's `accounts` directory. Neither is backed up: Android's manifest sets `allowBackup="false"`. An integrator who turns backups on must leave both out.
+  - **Profiles that can still be recovered** aren't offered for delete, and the tab never saves them. That's one whose history file can be fetched again (`ChainNeeded`), and one whose keys stopped working (`KeysUnusable`, which the library says to recover, not delete). A delete reads the profile again first.
+  - **Protection** is never shown as verified.
+  - **One operation at a time.** A page opened during one shows that it's working, and shows the result when it ends.
+  - **Create** isn't offered where it can't work, such as Windows' TPM store, which can't prompt. The tab shows the reason instead.
+- **The lockout warning follows the profiles:** it shows while this device is a listed profile's only device, after a restart too, and goes once the profile is deleted.
+- **Failures:**
+  - A create is called created only when the profile reads back. A save that fails, or a write the store drops, deletes the new keys and the chain file.
+  - A vault that fails after removing a record still gets the keys deleted.
+  - A damaged record's keys can't be found, and the tab says they may remain.
+- **Storage:** `MauiSecureValueStore` puts `ISecureValueStore` over MAUI's `SecureStorage`. It reads every write back, because MAUI's Android store can drop one and report success. `RemoveAsync` says whether there was a value. Chain files go in `DirectoryAppFileStore` under the app-data folder's `accounts` directory.
+- **Nothing is backed up or transferred:** Android's manifest now has data extraction rules that exclude every domain from cloud backup and device-to-device transfer, since `allowBackup="false"` alone doesn't stop transfers on some Android 12+ devices. The sample README's "Account profiles" section tells integrators what to do.
+- **`AccountKeyService.Unsupported(capabilities)`** is public, so a screen can check before offering Create.
 
 ### Account chains move out of the secure store (bam.maui#36)
 

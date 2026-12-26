@@ -32,6 +32,7 @@
     <Compile Include="..\bam.maui.sample\AccountTab.cs" Link="Sample\AccountTab.cs" />
     <Compile Include="..\bam.maui.sample\AccountPage.cs" Link="Sample\AccountPage.cs" />
     <Compile Include="..\bam.maui.sample\SampleAccounts.cs" Link="Sample\SampleAccounts.cs" />
+    <Compile Include="..\bam.maui.sample\MauiSecureValueStore.cs" Link="Sample\MauiSecureValueStore.cs" />
     <Compile Include="..\bam.maui.sample\Fixtures\*.cs" Link="Sample\Fixtures\%(Filename)%(Extension)" />
     <EmbeddedResource Include="..\bam.maui.sample\samplesettings.prod.json" LogicalName="samplesettings.json" Link="Sample\samplesettings.prod.json" />
     <EmbeddedResource Include="..\bam.maui.sample\samplesettings.test.json" LogicalName="samplesettings.test.json" Link="Sample\samplesettings.test.json" />
