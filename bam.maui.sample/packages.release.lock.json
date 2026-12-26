@@ -1306,10 +1306,24 @@
           "bam.base.transformers": "[1.0.0, )"
         }
       },
+      "bam.maui.accounts": {
+        "type": "Project",
+        "dependencies": {
+          "bam.encryption": "[1.0.0, )",
+          "bam.protocol.accounts": "[3.0.0, )"
+        }
+      },
       "bam.maui.devicekeys": {
         "type": "Project",
         "dependencies": {
           "Microsoft.Maui.Controls": "[10.0.20, )",
+          "bam.encryption": "[1.0.0, )"
+        }
+      },
+      "bam.protocol.accounts": {
+        "type": "Project",
+        "dependencies": {
+          "BamToolkit.Base": "[3.1.0, )",
           "bam.encryption": "[1.0.0, )"
         }
       },
@@ -1629,10 +1643,24 @@
           "bam.base.transformers": "[1.0.0, )"
         }
       },
+      "bam.maui.accounts": {
+        "type": "Project",
+        "dependencies": {
+          "bam.encryption": "[1.0.0, )",
+          "bam.protocol.accounts": "[3.0.0, )"
+        }
+      },
       "bam.maui.devicekeys": {
         "type": "Project",
         "dependencies": {
           "Microsoft.Maui.Controls": "[10.0.20, )",
+          "bam.encryption": "[1.0.0, )"
+        }
+      },
+      "bam.protocol.accounts": {
+        "type": "Project",
+        "dependencies": {
+          "BamToolkit.Base": "[3.1.0, )",
           "bam.encryption": "[1.0.0, )"
         }
       },
