@@ -27,6 +27,8 @@ internal sealed class HardwareLikeStore : IDeviceKeyStore, IDisposable
 
     public List<DeviceKeyCreateRequest> Requests { get; } = new List<DeviceKeyCreateRequest>();
 
+    public List<int> CreateThreads { get; } = new List<int>();
+
     public DeviceKeyError? FailSign { get; set; }
 
     public int? FailCreateNumber { get; set; }
@@ -61,6 +63,7 @@ internal sealed class HardwareLikeStore : IDeviceKeyStore, IDisposable
     {
         Creates++;
         Requests.Add(request);
+        CreateThreads.Add(Environment.CurrentManagedThreadId);
         MaybeThrow("create" + Creates);
         if (FailCreateNumber == Creates)
         {
@@ -160,6 +163,40 @@ internal sealed class HangingPushTarget : IChainPushTarget
     {
         Calls++;
         return _never.Task;
+    }
+}
+
+/// <summary>A target that blocks its caller before returning a task.</summary>
+internal sealed class BlockingPushTarget : IChainPushTarget
+{
+    public string Name => "blocking";
+
+    public Task<AccountKeyPushResult> PushAsync(string accountId, IReadOnlyList<byte[]> envelopes, CancellationToken cancellationToken = default)
+    {
+        Thread.Sleep(3000);
+        return Task.FromResult<AccountKeyPushResult>(new AccountKeyPushResult.AlreadyHeld());
+    }
+}
+
+/// <summary>A target that waits on its token and records when it is cancelled.</summary>
+internal sealed class TokenHonouringTarget : IChainPushTarget
+{
+    public string Name => "honouring";
+
+    public TaskCompletionSource<bool> SawCancel { get; } = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public async Task<AccountKeyPushResult> PushAsync(string accountId, IReadOnlyList<byte[]> envelopes, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            SawCancel.TrySetResult(true);
+            throw;
+        }
+        return new AccountKeyPushResult.AlreadyHeld();
     }
 }
 

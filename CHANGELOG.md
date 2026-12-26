@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Keeping account profiles between runs (bam.maui#36)
+
+Added
+- `IProfileVault` and `ProfileVault`: save, list, load and forget this device's account profiles. A profile holds the account id, level, device label, the store ids of its keys, and the chain. Each level keeps its own records and index under `bam.accounts.<level>.`, so a dev build and a prod build on one device keep apart, as their keys do.
+- Loading re-verifies the saved chain with the level's verifier and checks that it belongs to the saved account and level. A damaged, swapped or other-level record loads as `ProfileLoad.Unreadable` and is left in place, rather than being trusted.
+- Forgetting a profile leaves its device keys alone. Deleting them is the "delete my profile" step, which comes later.
+- `ISecureValueStore` is the seam the vault stores through, with `InMemorySecureValueStore` for tests. The MAUI `SecureStorage` adapter comes with the account screens.
+
+Changed
+- Each push target now starts on its own task, so a target that blocks before returning can't hold up the caller or the targets after it. Its token is cancelled at the push timeout as well as by the caller.
+- `PushTimeout` must be at most `AccountKeyServiceOptions.MaxPushTimeout` (about 24.8 days).
+
 ### Creating an account profile in the app (bam.maui#36)
 
 Added

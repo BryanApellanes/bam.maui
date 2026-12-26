@@ -46,9 +46,9 @@ public sealed class AccountKeyService : IAccountKeyService
         {
             throw new ArgumentException("The key scope is empty.", nameof(options));
         }
-        if (_options.PushTimeout <= TimeSpan.Zero)
+        if (_options.PushTimeout <= TimeSpan.Zero || _options.PushTimeout > AccountKeyServiceOptions.MaxPushTimeout)
         {
-            throw new ArgumentException("The push timeout must be positive.", nameof(options));
+            throw new ArgumentException("The push timeout must be positive and at most " + AccountKeyServiceOptions.MaxPushTimeout + ".", nameof(options));
         }
     }
 
@@ -126,21 +126,27 @@ public sealed class AccountKeyService : IAccountKeyService
     private async Task<ChainPushOutcome> PushOneAsync(IChainPushTarget target, string accountId, IReadOnlyList<byte[]> envelopes, CancellationToken cancellationToken)
     {
         string name = NameOf(target);
+        // The target's token is cancelled at the timeout as well as by the caller, so a target that honours it stops
+        // instead of landing a request nobody waits for.
+        using CancellationTokenSource bounded = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        bounded.CancelAfter(_options.PushTimeout);
         try
         {
-            // WaitAsync bounds a target that ignores the token: it stops waiting, not the target.
-            AccountKeyPushResult? result = await target.PushAsync(accountId, envelopes, cancellationToken).WaitAsync(_options.PushTimeout, cancellationToken).ConfigureAwait(false);
+            // Task.Run so a target that blocks before returning its task can't hold up the caller or the targets after
+            // it; WaitAsync so one that ignores its token is still bounded: the service stops waiting, not the target.
+            AccountKeyPushResult? result = await Task.Run(() => target.PushAsync(accountId, envelopes, bounded.Token), CancellationToken.None)
+                .WaitAsync(bounded.Token).ConfigureAwait(false);
             return result is null
                 ? new ChainPushOutcome(name, null, "The target gave no result.")
                 : new ChainPushOutcome(name, result, null);
         }
-        catch (TimeoutException)
-        {
-            return new ChainPushOutcome(name, null, "The target didn't answer in time.");
-        }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             return new ChainPushOutcome(name, null, "The push was cancelled.");
+        }
+        catch (OperationCanceledException) when (bounded.IsCancellationRequested)
+        {
+            return new ChainPushOutcome(name, null, "The target didn't answer in time.");
         }
         catch (Exception ex)
         {

@@ -8,7 +8,8 @@ namespace Bam.Maui.Accounts;
 /// </summary>
 /// <param name="Target">The target's <see cref="IChainPushTarget.Name"/>.</param>
 /// <param name="Result">The target's result, or null when the push failed before it answered.</param>
-/// <param name="Failure">Why the push failed, or null when the target answered.</param>
+/// <param name="Failure">Why the push failed, or null when the target answered. A target that ignores its token may
+/// still land a push reported as timed out or cancelled; pushing again is harmless (it answers <c>AlreadyHeld</c>).</param>
 public sealed record ChainPushOutcome(string Target, AccountKeyPushResult? Result, string? Failure)
 {
     /// <summary>

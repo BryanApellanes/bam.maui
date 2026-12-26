@@ -147,6 +147,67 @@ public class AccountKeyServiceShould : UnitTestMenuContainer
     }
 
     [UnitTest]
+    public void BoundTargetsThatBlockOrRunOn()
+    {
+        When.A<AccountKeyServiceShould>("pushes to a target that blocks before returning and one that waits on its token, with a 300 ms timeout", () => this, _ =>
+        {
+            using HardwareLikeStore store = new HardwareLikeStore();
+            BlockingPushTarget blocking = new BlockingPushTarget();
+            TokenHonouringTarget honouring = new TokenHonouringTarget();
+            RecordingPushTarget after = RecordingPushTarget.Verifying("after", ProcessModes.Dev);
+            AccountKeyService service = AccountKit.Service(store, ProcessModes.Dev, TimeSpan.FromMilliseconds(300), blocking, honouring, after);
+            AccountCreation.Created made = (AccountCreation.Created)service.CreateAsync(DeviceKind.Phone).GetAwaiter().GetResult();
+            System.Diagnostics.Stopwatch timer = System.Diagnostics.Stopwatch.StartNew();
+            IReadOnlyList<ChainPushOutcome> pushes = service.PushAsync(made.Profile.AccountId, new[] { made.Genesis.Envelope }).GetAwaiter().GetResult();
+            long elapsedMs = timer.ElapsedMilliseconds;
+            bool tokenCancelled = honouring.SawCancel.Task.Wait(TimeSpan.FromSeconds(2));
+
+            bool tooLong = false;
+            try
+            {
+                AccountKeyService unused = new AccountKeyService(store, new AccountKeyChainAppender(AccountKit.Verifier(ProcessModes.Dev), store), Array.Empty<IChainPushTarget>(),
+                    new AccountKeyServiceOptions { Level = ProcessModes.Dev, PushTimeout = TimeSpan.MaxValue });
+            }
+            catch (ArgumentException)
+            {
+                tooLong = true;
+            }
+            return new BoundOutcome(elapsedMs, pushes.Select(push => push.Failure).ToList(), pushes[2].Holds, tokenCancelled, tooLong);
+        })
+        .TheTest
+        .ShouldPass<BoundOutcome>((because, outcome) =>
+        {
+            because.ItsTrue($"a target that blocks for 3 s doesn't hold the push past its timeout ({outcome.ElapsedMs} ms)", outcome.ElapsedMs < 2000);
+            because.ItsTrue($"both slow targets time out ({outcome.Failures[0]}; {outcome.Failures[1]})", outcome.Failures[0] == "The target didn't answer in time." && outcome.Failures[1] == "The target didn't answer in time.");
+            because.ItsTrue("the target after the blocking one still holds the chain", outcome.AfterHolds);
+            because.ItsTrue("a target that honours its token sees it cancelled at the timeout", outcome.TokenCancelled);
+            because.ItsTrue("a timeout too long for the timer is refused", outcome.TooLongRefused);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void CreateKeysOffTheCallersThread()
+    {
+        When.A<AccountKeyServiceShould>("creates a profile and records which thread the store's creates ran on", () => this, _ =>
+        {
+            using HardwareLikeStore store = new HardwareLikeStore();
+            int caller = Environment.CurrentManagedThreadId;
+            bool created = AccountKit.Service(store, ProcessModes.Dev).CreateAsync(DeviceKind.Phone).GetAwaiter().GetResult().IsCreated;
+            return new ThreadOutcome(created, caller, store.CreateThreads.ToList());
+        })
+        .TheTest
+        .ShouldPass<ThreadOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("the profile is created", outcome.Created);
+            because.ItsTrue($"neither key was created on the caller's thread ({outcome.Caller}: {string.Join(",", outcome.CreateThreads)})", outcome.CreateThreads.Count == 2 && outcome.CreateThreads.All(thread => thread != outcome.Caller));
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
     public void SayWhichPushResultsMeanTheTargetHoldsTheChain()
     {
         When.A<AccountKeyServiceShould>("asks Holds of every push result case", () => this, _ =>
@@ -288,6 +349,10 @@ public class AccountKeyServiceShould : UnitTestMenuContainer
     private sealed record FailureOutcome(string Cancelled, int CancelledCreates, int CancelledHeld, string SecondKey, int SecondKeyCreates, int SecondKeyHeld,
         string Software, int SoftwareCreates, string NoPrompt, int NoPromptCreates, string WrongLevel, int WrongLevelHeld, int WrongLevelSigns,
         List<string> Thrown, List<int> ThrownHeld, string CancelThrown, int CancelThrownHeld, int Pushes);
+
+    private sealed record BoundOutcome(long ElapsedMs, List<string?> Failures, bool AfterHolds, bool TokenCancelled, bool TooLongRefused);
+
+    private sealed record ThreadOutcome(bool Created, int Caller, List<int> CreateThreads);
 
     private sealed record HoldsOutcome(List<bool> Holds, bool FailureHolds);
 
