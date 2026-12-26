@@ -6,7 +6,7 @@
 
 Changed
 - `build/release-bamtk.commit` moves to bamtk `9fe5cc57` (bamtk#502). That commit includes bam.encryption#80, so a release ships device-key messages without the scope, and bam.maui#105's build and emulator jobs passed on it. The package set is unchanged, so the lock file is too.
-- The release job's "tag is on main" check and `build/checkout-bamtk-pin.sh` compare against `refs/remotes/origin/main` and `refs/remotes/origin/bamtk`. A tag named `origin/main` or `origin/bamtk` would otherwise have been read in place of the branch. The pin script's test now covers a shadowing tag, and the old script fails it.
+- The release job's "tag is on main" check, the nuget workflow's two such checks, and `build/checkout-bamtk-pin.sh` compare against `refs/remotes/origin/main` and `refs/remotes/origin/bamtk`. A tag named `origin/main` or `origin/bamtk` would otherwise have been read in place of the branch. The pin script's test now covers a shadowing tag, and the old script fails it.
 
 ### The sample's release builds a framework and package set its tag names (bam.maui#102)
 
