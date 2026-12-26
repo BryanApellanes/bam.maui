@@ -123,6 +123,23 @@ public sealed class AccountKeyService : IAccountKeyService
         };
     }
 
+    // A finished push's own outcome. The type, not the message: a message can carry a server's text or a URL with a
+    // token in it. One target failing never stops the others.
+    private static ChainPushOutcome Completed(string name, Task<AccountKeyPushResult> push)
+    {
+        if (push.IsCompletedSuccessfully)
+        {
+            AccountKeyPushResult? result = push.Result;
+            return result is null ? new ChainPushOutcome(name, null, "The target gave no result.") : new ChainPushOutcome(name, result, null);
+        }
+        if (push.IsCanceled)
+        {
+            return new ChainPushOutcome(name, null, "The push failed: TaskCanceledException.");
+        }
+        Exception failure = push.Exception?.InnerException ?? (Exception?)push.Exception ?? new InvalidOperationException();
+        return new ChainPushOutcome(name, null, "The push failed: " + failure.GetType().Name + ".");
+    }
+
     private async Task<ChainPushOutcome> PushOneAsync(IChainPushTarget target, string accountId, IReadOnlyList<byte[]> envelopes, CancellationToken cancellationToken)
     {
         string name = NameOf(target);
@@ -144,25 +161,22 @@ public sealed class AccountKeyService : IAccountKeyService
                 ? new ChainPushOutcome(name, null, "The target gave no result.")
                 : new ChainPushOutcome(name, result, null);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested && !push.IsCompleted)
+        catch (Exception) when (push.IsCompleted)
+        {
+            // The target finished, whatever the wait threw (its own exception, or our timer or the caller's cancel
+            // firing just as it finished): its own outcome stands.
+            return Completed(name, push);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             return new ChainPushOutcome(name, null, "The push was cancelled.");
         }
-        catch (TimeoutException) when (push.IsCompletedSuccessfully)
+        catch (TimeoutException)
         {
-            // The target answered just as the timer fired: its answer stands.
-            AccountKeyPushResult? late = push.Result;
-            return late is null ? new ChainPushOutcome(name, null, "The target gave no result.") : new ChainPushOutcome(name, late, null);
-        }
-        catch (TimeoutException) when (!push.IsCompleted)
-        {
-            // Ours, not one the target threw: a target's own exception means its task has completed.
             return new ChainPushOutcome(name, null, "The target didn't answer in time.");
         }
         catch (Exception ex)
         {
-            // One target failing never stops the others. The type, not the message: a message can carry a server's
-            // text or a URL with a token in it.
             return new ChainPushOutcome(name, null, "The push failed: " + ex.GetType().Name + ".");
         }
         finally

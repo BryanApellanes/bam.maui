@@ -16,12 +16,12 @@ public enum ProfileListState
 
     /// <summary>
     /// The index and its backup are both unusable and the device key store's listing failed, so accounts may be
-    /// missing. Nothing was rewritten, and a save throws rather than write a shorter index. Try again.
+    /// missing. The ids found in damaged copies are listed, nothing was rewritten, and a save throws rather than write a shorter index. Try again.
     /// </summary>
     Incomplete
 }
 
 /// <summary>The account ids saved at a vault's level.</summary>
-/// <param name="AccountIds">The ids, in the order they were first saved (a rebuilt list is in key-store order).</param>
+/// <param name="AccountIds">The ids, in the order they were first saved (a rebuilt list: the backup's order, then ids found in damaged copies, then by device key).</param>
 /// <param name="State">How complete the list is.</param>
 public sealed record ProfileList(IReadOnlyList<string> AccountIds, ProfileListState State);

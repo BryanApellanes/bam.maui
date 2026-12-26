@@ -152,6 +152,20 @@ public class ProfileVaultShould : UnitTestMenuContainer
             store.SetAsync(key, Edit(good, node => { node["Version"] = 2; node["DeviceLabel"] = 7; })).GetAwaiter().GetResult();
             string newer = Describe(vault.LoadAsync(profile.AccountId).GetAwaiter().GetResult());
             bool newerNotOverwritten = Throws<InvalidOperationException>(() => vault.SaveAsync(profile).GetAwaiter().GetResult());
+            store.SetAsync(key, Edit(good, node => node["Version"] = 2.5)).GetAwaiter().GetResult();
+            string fractional = Describe(vault.LoadAsync(profile.AccountId).GetAwaiter().GetResult());
+            List<string> oddVersions = new List<string>();
+            foreach (string odd in new[] { "\"1\"", "\"2\"", "null", "true", "{}", "[2]" })
+            {
+                JsonNode edited = JsonNode.Parse(good)!;
+                edited["Version"] = JsonNode.Parse(odd);
+                store.SetAsync(key, edited.ToJsonString()).GetAwaiter().GetResult();
+                oddVersions.Add(Describe(vault.LoadAsync(profile.AccountId).GetAwaiter().GetResult()));
+            }
+            store.SetAsync(key, "{\"Ver\\ud800\":1}").GetAwaiter().GetResult();
+            oddVersions.Add(Describe(vault.LoadAsync(profile.AccountId).GetAwaiter().GetResult()));
+            vault.SaveAsync(profile).GetAwaiter().GetResult();
+            bool savedOverOdd = Describe(vault.LoadAsync(profile.AccountId).GetAwaiter().GetResult()) == "Found";
             store.SetAsync(key, good).GetAwaiter().GetResult();
 
             keys.DeleteAsync(profile.RequestKey).GetAwaiter().GetResult();
@@ -159,7 +173,7 @@ public class ProfileVaultShould : UnitTestMenuContainer
 
             store.SetAsync(key, "{\"Version\":1,\"DeviceLabel\":\"\ud800\"}").GetAwaiter().GetResult();
             string loneSurrogate = Describe(vault.LoadAsync(profile.AccountId).GetAwaiter().GetResult());
-            return new StoreFailureOutcome(throwing, keyStoreDown, saveWhileDown, newer, newerNotOverwritten, keyGone, loneSurrogate);
+            return new StoreFailureOutcome(throwing, keyStoreDown, saveWhileDown, newer, newerNotOverwritten, fractional, oddVersions, savedOverOdd, keyGone, loneSurrogate);
         })
         .TheTest
         .ShouldPass<StoreFailureOutcome>((because, outcome) =>
@@ -169,6 +183,9 @@ public class ProfileVaultShould : UnitTestMenuContainer
             because.ItsTrue("and a save can't check the keys then, so it throws InvalidOperationException", outcome.SaveWhileDown);
             because.ItsTrue($"a newer version's record, with a field of another type, is kept, not called bad ({outcome.Newer})", outcome.Newer == "SavedByNewerVersion:2");
             because.ItsTrue("and a save won't overwrite it", outcome.NewerNotOverwritten);
+            because.ItsTrue($"a fractional newer version is newer too ({outcome.Fractional})", outcome.Fractional == "SavedByNewerVersion:3");
+            because.ItsTrue($"a version that isn't a number, or an unreadable name, is Unreadable, never thrown ({string.Join(",", outcome.OddVersions)})", outcome.OddVersions.Count == 7 && outcome.OddVersions.All(result => result == "Unreadable"));
+            because.ItsTrue("and a good profile saves over it", outcome.SavedOverOdd);
             because.ItsTrue($"a key gone from the device is KeysUnusable with the chain to recover from, not bad data ({outcome.KeyGone})", outcome.KeyGone == "KeysUnusable:1");
             because.ItsTrue($"a stored string the JSON reader rejects doesn't throw ({outcome.LoneSurrogate})", outcome.LoneSurrogate == "Unreadable");
         })
@@ -270,6 +287,12 @@ public class ProfileVaultShould : UnitTestMenuContainer
             ProfileList fromText = vault.ListAsync().GetAwaiter().GetResult();
             string damagedCopies = store.GetAsync("bam.accounts.dev.index.damaged").GetAwaiter().GetResult() ?? "";
 
+            // A quote changed to a letter in both copies: the hex id ran into it, and is still found.
+            string glued = "[\"" + created.AccountId + "\",\"" + joined.AccountId + "x]";
+            store.SetAsync("bam.accounts.dev.index", glued).GetAwaiter().GetResult();
+            store.SetAsync("bam.accounts.dev.index.backup", glued).GetAwaiter().GetResult();
+            ProfileList fromGlued = vault.ListAsync().GetAwaiter().GetResult();
+
             vault.SaveAsync(third).GetAwaiter().GetResult();
             ProfileList afterThird = vault.ListAsync().GetAwaiter().GetResult();
 
@@ -284,7 +307,7 @@ public class ProfileVaultShould : UnitTestMenuContainer
             ProfileList recovered = vault.ListAsync().GetAwaiter().GetResult();
             return new RebuildOutcome(fromBackup.State, Same(fromBackup, both), fromText.State, Same(fromText, both),
                 damagedCopies.Contains("not json", StringComparison.Ordinal) && damagedCopies.Contains("trunc", StringComparison.Ordinal) && damagedCopies.Contains("garbage", StringComparison.Ordinal),
-                afterThird.AccountIds.Count, afterThird.State, incomplete.State, saveRefused && nothingWritten, recovered.State, recovered.AccountIds.Count);
+                Same(fromGlued, both), afterThird.AccountIds.Count, afterThird.State, incomplete.State, saveRefused && nothingWritten, recovered.State, recovered.AccountIds.Count);
         })
         .TheTest
         .ShouldPass<RebuildOutcome>((because, outcome) =>
@@ -292,6 +315,7 @@ public class ProfileVaultShould : UnitTestMenuContainer
             because.ItsTrue($"a damaged index comes back from its backup with the joined account ({outcome.BackupState})", outcome.BackupState == ProfileListState.Rebuilt && outcome.BackupBoth);
             because.ItsTrue($"with both copies damaged, the joined id is read from the damaged text and the created one from its key ({outcome.TextState})", outcome.TextState == ProfileListState.Rebuilt && outcome.TextBoth);
             because.ItsTrue("every damaged copy is kept, not only the first", outcome.EveryCopyKept);
+            because.ItsTrue("an id with a neighbouring character run into it is still found", outcome.GluedBoth);
             because.ItsTrue($"a third save then lists all three ({outcome.AfterThirdCount}, {outcome.AfterThirdState})", outcome.AfterThirdCount == 3 && outcome.AfterThirdState == ProfileListState.Listed);
             because.ItsTrue($"with both copies gone and the listing down, it says incomplete ({outcome.IncompleteState})", outcome.IncompleteState == ProfileListState.Incomplete);
             because.ItsTrue("and a save throws without writing a shorter index", outcome.SaveRefusedNothingWritten);
@@ -414,14 +438,14 @@ public class ProfileVaultShould : UnitTestMenuContainer
 
     private sealed record DamageOutcome(List<string> Results, List<bool> LeftInPlace);
 
-    private sealed record StoreFailureOutcome(string Throwing, string KeyStoreDown, bool SaveWhileDown, string Newer, bool NewerNotOverwritten, string KeyGone, string LoneSurrogate);
+    private sealed record StoreFailureOutcome(string Throwing, string KeyStoreDown, bool SaveWhileDown, string Newer, bool NewerNotOverwritten, string Fractional, List<string> OddVersions, bool SavedOverOdd, string KeyGone, string LoneSurrogate);
 
     private sealed record SaveRefusalOutcome(List<bool> Refused, bool Unchanged, string Load);
 
     private sealed record DeleteOutcome(bool First, bool Second, int Listed, string Loaded, int Records, int KeysHeld, bool IdInDamagedCopies);
 
     private sealed record RebuildOutcome(ProfileListState BackupState, bool BackupBoth, ProfileListState TextState, bool TextBoth, bool EveryCopyKept,
-        int AfterThirdCount, ProfileListState AfterThirdState, ProfileListState IncompleteState, bool SaveRefusedNothingWritten, ProfileListState RecoveredState, int RecoveredCount);
+        bool GluedBoth, int AfterThirdCount, ProfileListState AfterThirdState, ProfileListState IncompleteState, bool SaveRefusedNothingWritten, ProfileListState RecoveredState, int RecoveredCount);
 
     private sealed record BoundsOutcome(string Traversal, bool DeletedOutside, bool OutsideKept, bool SaveRefused, int Indexed);
 }

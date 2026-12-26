@@ -32,6 +32,8 @@ public sealed class ProfileVault : IProfileVault
 
     private static readonly ConditionalWeakTable<ISecureValueStore, SemaphoreSlim> Locks = new ConditionalWeakTable<ISecureValueStore, SemaphoreSlim>();
 
+    private static readonly System.Text.RegularExpressions.Regex HexId = new System.Text.RegularExpressions.Regex("(?=([0-9a-f]{64}))", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
     private static readonly System.Text.RegularExpressions.Regex IdLike = new System.Text.RegularExpressions.Regex("[A-Za-z0-9_:-]{16,128}", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     private readonly ISecureValueStore _store;
@@ -345,6 +347,9 @@ public sealed class ProfileVault : IProfileVault
 
         List<string> candidates = new List<string>(backup ?? new List<string>());
         candidates.AddRange(damaged.SelectMany(text => IdLike.Matches(text).Select(match => match.Value)));
+        // Ids are hex fingerprints, so overlapping hex windows also find one whose neighbours ran into it (a changed
+        // quote, or "\u0022" in a serialized copy).
+        candidates.AddRange(damaged.SelectMany(text => HexId.Matches(text).Select(match => match.Groups[1].Value)));
         bool listedKeys = false;
         try
         {
@@ -359,10 +364,6 @@ public sealed class ProfileVault : IProfileVault
         {
             // A listing that throws counts as one that failed.
         }
-        if (backup is null && !listedKeys)
-        {
-            return new ProfileList(Array.Empty<string>(), ProfileListState.Incomplete);
-        }
         List<string> found = new List<string>();
         foreach (string id in candidates.Where(IsAccountId).Distinct(StringComparer.Ordinal))
         {
@@ -370,6 +371,11 @@ public sealed class ProfileVault : IProfileVault
             {
                 found.Add(id);
             }
+        }
+        if (backup is null && !listedKeys)
+        {
+            // What could be found is shown, but nothing is written: the list may be short.
+            return new ProfileList(found, ProfileListState.Incomplete);
         }
         if (found.Count == 0 && primaryText is null && backupText is null)
         {
@@ -421,10 +427,19 @@ public sealed class ProfileVault : IProfileVault
         try
         {
             using JsonDocument document = JsonDocument.Parse(json);
-            return document.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty("Version", out JsonElement version)
-                && version.TryGetInt32(out int value) ? value : null;
+            if (document.RootElement.ValueKind != JsonValueKind.Object || !document.RootElement.TryGetProperty("Version", out JsonElement version)
+                || version.ValueKind != JsonValueKind.Number)
+            {
+                return null;
+            }
+            if (version.TryGetInt32(out int value))
+            {
+                return value;
+            }
+            // A number that isn't an int (2.5, 99999999999): newer if it's above ours, so it's kept, not overwritten.
+            return version.TryGetDouble(out double number) && number > CurrentVersion ? (int)Math.Min(Math.Ceiling(number), int.MaxValue) : null;
         }
-        catch (Exception ex) when (ex is JsonException or ArgumentException)
+        catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException)
         {
             return null;
         }

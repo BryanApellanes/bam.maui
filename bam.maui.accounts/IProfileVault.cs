@@ -23,7 +23,7 @@ public interface IProfileVault
     Task<ProfileLoad> LoadAsync(string accountId);
 
     /// <summary>The account ids saved at this vault's level, rebuilding the index if it's missing or damaged.</summary>
-    /// <returns>The ids and how complete they are.</returns>
+    /// <returns>The ids and how complete they are. A listed id can load as <see cref="ProfileLoad.NotFound"/>: a save writes the index before the record.</returns>
     /// <exception cref="Exception">Whatever the secure store throws; unlike <see cref="LoadAsync"/>, listing passes store failures on.</exception>
     Task<ProfileList> ListAsync();
 
