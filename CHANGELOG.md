@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Adding a second device as a second authority (bam.maui#36)
+
+- **`DevicePairing` (Q5 a):**
+  - The existing device makes a `DeviceInvite`: the account, its level, a one-time nonce, and an expiry of five minutes by default, at most 30. It's short text for a QR code.
+  - The new device answers with `JoinAsync`. It makes hardware-backed device and request keys in the level's scope, then signs a `JoinRequest` with the new device key, behind its owner's prompt.
+  - The existing device checks the request against the invite before any prompt: account, level, nonce, expiry, a signature over every field, two different keys, hardware protection, and keys not already on the chain. Then it appends `add-device` with a neutral label numbered after the devices already there ("Phone 2").
+  - The new device reads the new chain with `CompleteJoin` (`Joined`, `NotYet` or `Rejected`) and saves its own profile. `CancelJoinAsync` deletes the keys of a join that won't finish, and every failed join deletes what it made.
+  - Carrying the invite and request between the devices is the caller's job: a QR code, or a linked domain.
+- **`SecondAuthority`:** the choices for the creation step, and the warning shown on skip. A second device works now; a recovery passkey and a security key are "Available soon" until bam.protocol#253.
+
 ### Keeping account profiles between runs (bam.maui#36)
 
 Added
