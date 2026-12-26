@@ -58,10 +58,12 @@ jobs:
           git config --global url."https://github.com/".insteadOf "git@github.com:"
           bash submodules/bam.maui/build/init-framework.sh --depth 1
 
-      - name: Test the bamtk pin script
+      - name: Test the bamtk pin and toolchain scripts
         working-directory: bamtk/submodules/bam.maui
         shell: bash
-        run: bash build/checkout-bamtk-pin.test.sh
+        run: |
+          bash build/checkout-bamtk-pin.test.sh
+          bash build/load-release-toolchain.test.sh
 
       - name: Install .NET 10 and the MAUI workload
         shell: pwsh
@@ -313,8 +315,8 @@ jobs:
           git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main || { echo "::error::$GITHUB_REF_NAME points at a commit that isn't on main."; exit 1; }
 
       # The framework this bam.maui commit names (bam.maui#102), not bamtk's tip. Move build/release-bamtk.commit forward
-      # only to a bamtk commit the build and emulator jobs have passed on, and Release-restore the sample in the same PR
-      # with the release SDK so packages.release.lock.json matches. repo-ci's pointer chain doesn't touch this file.
+      # only to a bamtk commit the build and emulator jobs have passed on, and regenerate both packages.release.lock.json
+      # files in the same PR (bam.maui.sample/README.md, "Moving them"). repo-ci's pointer chain doesn't touch this file.
       - name: Move bamtk to the commit this release names
         working-directory: bamtk
         shell: bash

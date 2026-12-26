@@ -10,6 +10,7 @@
 set -euo pipefail
 
 file="$(dirname "${BASH_SOURCE[0]}")/release-toolchain.pins"
+[ -f "$file" ] || { echo "::error::$file is missing."; exit 1; }
 value() { sed -n "s/^$1=\\([^[:space:]]*\\)[[:space:]]*\$/\\1/p" "$file" | tr -d '\r'; }
 sdk=$(value RELEASE_DOTNET_SDK)
 sha=$(value RELEASE_DOTNET_SDK_SHA512)
