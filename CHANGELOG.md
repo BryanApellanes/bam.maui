@@ -2,10 +2,11 @@
 
 ## Unreleased
 
-### Windows: a cancel that lands before the prompt opens still closes it (bam.maui#8)
+### Windows: a cancel that lands before the prompt opens is sent again (bam.maui#8)
 
 - **Why:** on a device (WebAuthn API 9, 2026-12-26), `webauthn.dll` ignored a cancel sent just before `WebAuthNAuthenticatorGetAssertion` started. The Windows Hello prompt opened anyway and stayed until the user dismissed it. #61 already discards a result that comes back after a cancel; this closes the prompt too.
 - **What changed:** when the token fires, `WindowsWebAuthnApi` sends the cancel at once, then sends it again every 100 ms (at most 50 times) until the blocking call returns (`RepeatingCancel`). A cancel that was too early is repeated once the operation is running.
+- **Expected, not yet confirmed:** the prompt should then close by itself. That outcome waits on the owner's device re-check, recorded on bam.maui#8.
 
 ### Account chains move out of the secure store (bam.maui#36)
 

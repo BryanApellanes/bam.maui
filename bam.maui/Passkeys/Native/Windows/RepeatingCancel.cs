@@ -42,8 +42,9 @@ internal sealed class RepeatingCancel : IDisposable
     internal Task Repeats { get; private set; } = Task.CompletedTask;
 
     /// <summary>
-    /// Sends the cancel now and starts repeating it. Only the first call does anything, and nothing is sent after
-    /// <see cref="Dispose"/>.
+    /// Sends the cancel now and starts repeating it. Only the first call does anything. A <see cref="Start"/> after
+    /// <see cref="Dispose"/> sends nothing; a <see cref="Dispose"/> that races a repeat can let that one send go out,
+    /// which is harmless because each call has its own cancellation id.
     /// </summary>
     internal void Start()
     {
