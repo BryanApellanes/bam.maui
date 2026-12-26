@@ -23,6 +23,9 @@ run() { printf '%s\n' "$1" > "$work/pin"; (cd "$work/bamtk" && bash "$script" "$
 check "an off-branch commit is refused" "$(run "$side")" 1
 check "  with a reason" "$(grep -c "isn't on bamtk's bamtk branch" "$work/out")" 1
 check "  and the checkout doesn't move" "$(git -C "$work/bamtk" rev-parse HEAD)" "$tip"
+git -C "$work/bamtk" fetch -q origin "+refs/heads/side:refs/tags/origin/bamtk"
+check "an off-branch commit is refused when a tag named origin/bamtk points at it" "$(run "$side")" 1
+git -C "$work/bamtk" tag -d origin/bamtk > /dev/null
 check "a short id is refused" "$(run "${merged:0:12}")" 1
 check "an unknown commit is refused" "$(run 0123456789abcdef0123456789abcdef01234567)" 1
 rm -f "$work/pin"

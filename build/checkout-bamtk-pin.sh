@@ -20,6 +20,7 @@ fi
 # A commit only on another branch isn't fetched above; fetch it by id so the refusal can say why.
 git cat-file -e "$pin^{commit}" 2>/dev/null || git fetch -q --no-tags origin "$pin" 2>/dev/null || true
 git cat-file -e "$pin^{commit}" 2>/dev/null || { echo "::error::bamtk has no commit $pin."; exit 1; }
-git merge-base --is-ancestor "$pin" origin/bamtk || { echo "::error::$pin isn't on bamtk's bamtk branch; pin a merged commit."; exit 1; }
+# The full ref name: a tag called origin/bamtk would shadow the short one (bam.maui#106).
+git merge-base --is-ancestor "$pin" refs/remotes/origin/bamtk || { echo "::error::$pin isn't on bamtk's bamtk branch; pin a merged commit."; exit 1; }
 git checkout -q --detach "$pin"
 echo "bamtk at $pin"
