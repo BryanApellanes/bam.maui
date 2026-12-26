@@ -539,6 +539,27 @@ public class ProfileVaultShould : UnitTestMenuContainer
             files.WriteAsync(name, System.Text.Encoding.UTF8.GetBytes(ChainText(new AccountKeyChain(new[] { firstFlipped, two.Chain.Envelopes[1] })))).GetAwaiter().GetResult();
             string belowHead = Describe(vault.LoadAsync(one.AccountId).GetAwaiter().GetResult());
             vault.SaveAsync(two).GetAwaiter().GetResult();
+            // Genesis rewritten in the file only, keeping its signature: to another level, and to another account. The
+            // verifier stops at the genesis with WrongLevel or WrongAccount, but the broken link shows the file is at fault.
+            AccountProfile stranger = Create(keys, ProcessModes.Dev);
+            List<string> genesisEdits = new List<string>();
+            foreach (Func<AccountKeyEntry, AccountKeyEntry> edit in new Func<AccountKeyEntry, AccountKeyEntry>[]
+            {
+                entry => entry with { Operation = ((GenesisOperation)entry.Operation) with { Level = ProcessModes.Test } },
+                entry => entry with { AccountId = stranger.AccountId }
+            })
+            {
+                files.WriteAsync(name, System.Text.Encoding.UTF8.GetBytes(ChainText(new AccountKeyChain(new[] { Reenvelope(two.Chain.Envelopes[0], edit), two.Chain.Envelopes[1] })))).GetAwaiter().GetResult();
+                ProfileLoad edited = vault.LoadAsync(one.AccountId).GetAwaiter().GetResult();
+                string result = Describe(edited);
+                if (edited is ProfileLoad.ChainNeeded editedNeeded)
+                {
+                    vault.SaveRecoveredAsync(editedNeeded, two.Chain).GetAwaiter().GetResult();
+                    result += "," + Describe(vault.LoadAsync(one.AccountId).GetAwaiter().GetResult());
+                }
+                genesisEdits.Add(result);
+                vault.SaveAsync(two).GetAwaiter().GetResult();
+            }
             string unavailable = Describe(new ProfileVault(store, new FlakyFiles(files) { FailRead = true }, keys, AccountKit.Verifier(ProcessModes.Dev), new AccountKeyServiceOptions { Level = ProcessModes.Dev })
                 .LoadAsync(one.AccountId).GetAwaiter().GetResult());
 
@@ -556,7 +577,7 @@ public class ProfileVaultShould : UnitTestMenuContainer
             JsonNode rewritten = JsonNode.Parse(store.GetAsync(key).GetAwaiter().GetResult()!)!;
             bool movedOut = (int)rewritten["Version"]! == 2 && rewritten["Envelopes"] is null && files.Names.Count == 1;
             return new ChainFileOutcome(record.Length, rolledBack, lost.GetType().Name, carriesWhatsNeeded, recovered, unavailable, versionOne, movedOut,
-                olderRefused, recordUntouched, longerAdmitted, staleRefused, belowHead);
+                olderRefused, recordUntouched, longerAdmitted, staleRefused, belowHead, genesisEdits);
         })
         .TheTest
         .ShouldPass<ChainFileOutcome>((because, outcome) =>
@@ -571,6 +592,8 @@ public class ProfileVaultShould : UnitTestMenuContainer
             because.ItsTrue($"and saving the pulled chain through the anchor check loads ({outcome.Recovered})", outcome.Recovered == "Found:2");
             because.ItsTrue("a ChainNeeded from before a later save is refused", outcome.StaleRefused);
             because.ItsTrue($"an entry changed below the head asks for the chain again, not a delete ({outcome.BelowHead})", outcome.BelowHead == nameof(ProfileLoad.ChainNeeded));
+            because.ItsTrue($"so does a genesis rewritten in the file to another level or account, and recovery loads ({string.Join("; ", outcome.GenesisEdits)})",
+                outcome.GenesisEdits.Count == 2 && outcome.GenesisEdits.All(result => result == nameof(ProfileLoad.ChainNeeded) + ",Found:2"));
             because.ItsTrue($"a file store that throws is unavailable ({outcome.Unavailable})", outcome.Unavailable == "Unavailable");
             because.ItsTrue($"a version 1 record with the chain inside still loads ({outcome.VersionOne})", outcome.VersionOne == "Found:2");
             because.ItsTrue("and its next save moves the chain out to one file", outcome.MovedOut);
@@ -735,6 +758,15 @@ public class ProfileVaultShould : UnitTestMenuContainer
         return profile with { Chain = added.Chain };
     }
 
+    // Re-encodes an envelope's entry after an edit, keeping the original signature.
+    private static byte[] Reenvelope(byte[] encoded, Func<AccountKeyEntry, AccountKeyEntry> edit)
+    {
+        AccountKeyEnvelope envelope = AccountKeyEnvelopeCodec.Decode(encoded).Value!;
+        AccountKeyEntry entry = AccountKeyEntryCodec.Decode(envelope.Payload).Value!;
+        byte[] payload = AccountKeyEntryCodec.Encode(edit(entry)).Value!;
+        return AccountKeyEnvelopeCodec.Encode(AccountKeyEnvelope.Der(payload, envelope.Signature)).Value!;
+    }
+
     private static string Reason(ProfileLoad load) => load is ProfileLoad.Unreadable unreadable ? "Unreadable:" + unreadable.Reason : load.GetType().Name;
 
     private sealed class FlakyFiles : IAppFileStore
@@ -887,7 +919,7 @@ public class ProfileVaultShould : UnitTestMenuContainer
     private sealed record Saved(string Record, string Chain);
 
     private sealed record ChainFileOutcome(int RecordLength, string RolledBack, string Lost, bool CarriesWhatsNeeded, string Recovered, string Unavailable, string VersionOne, bool MovedOut,
-        bool OlderRefused, bool RecordUntouched, bool LongerAdmitted, bool StaleRefused, string BelowHead);
+        bool OlderRefused, bool RecordUntouched, bool LongerAdmitted, bool StaleRefused, string BelowHead, List<string> GenesisEdits);
 
     private sealed record CommitOutcome(bool DeleteStopThrew, string AfterRecordRemoveStop, string DuringSave, bool SaveFinished, string AfterSave, bool FileStopThrew, string AfterFileStop, bool RecordStopThrew, string AfterRecordStop, int FilesAfterRecordStop, string AfterRetry, int FilesAfterRetry,
         string AfterCleanupStop, int FilesAfterCleanupStop, int FilesAfterNextSave, string AfterShorter, bool Deleted, string AfterDeleteStop, int FilesAfterDeleteStop, int FilesAfterSecondDelete);

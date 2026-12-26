@@ -396,6 +396,26 @@ public sealed class ProfileVault : IProfileVault
         return removed;
     }
 
+    // Whether every entry after genesis decodes and names the hash of the envelope before it, so the head hash pins the
+    // whole chain.
+    private static bool LinksIntact(AccountKeyChain chain)
+    {
+        for (int i = 1; i < chain.Envelopes.Count; i++)
+        {
+            AccountKeyCodecResult<AccountKeyEnvelope> envelope = AccountKeyEnvelopeCodec.Decode(chain.Envelopes[i]);
+            if (!envelope.Succeeded || envelope.Value is null)
+            {
+                return false;
+            }
+            AccountKeyCodecResult<AccountKeyEntry> entry = AccountKeyEntryCodec.Decode(envelope.Value.Payload);
+            if (!entry.Succeeded || entry.Value is null || !string.Equals(entry.Value.Prev, AccountKeyEnvelopeCodec.Hash(chain.Envelopes[i - 1]), StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
     // Whether the saved record is still the one a ChainNeeded came from: version, chain length and head, label and key ids.
     private static bool StillAnchoredAt(string? existing, ProfileLoad.ChainNeeded anchor)
     {
@@ -456,17 +476,18 @@ public sealed class ProfileVault : IProfileVault
         AccountKeyVerification verification = _verifier.Verify(chain);
         if (verification is not AccountKeyVerification.Verified verified)
         {
-            // A chain for another level or account means the record names the wrong chain, which no pulled chain can
-            // repair; any other refusal (an entry changed below the head, say) is the file's fault, which one can.
-            return verification is AccountKeyVerification.Refused { Code: AccountKeyRefusal.WrongLevel or AccountKeyRefusal.WrongAccount }
+            // The head check pins the entries below the head only through their links. With every link intact, the file
+            // is the chain the record names, so a chain for another level or account means the record is wrong, which no
+            // pulled chain can repair. With a link broken, an entry below the head was changed: the file's fault, which
+            // pulling the chain repairs, whatever the verifier stopped at first.
+            return verification is AccountKeyVerification.Refused { Code: AccountKeyRefusal.WrongLevel or AccountKeyRefusal.WrongAccount } && LinksIntact(chain)
                 ? Check.Bad("The chain is for another account or level.")
                 : Check.BadChain("The chain doesn't verify.");
         }
         if (!string.Equals(verified.State.AccountId, accountId, StringComparison.Ordinal) || verified.State.Level != _level)
         {
-            // After the load's head check, the file holds exactly the chain the record names: a chain for another account
-            // or level means the record is wrong, which no pulled chain can repair, so it's Unreadable. A chain that
-            // doesn't verify (an entry changed below the head) is the file's fault, which pulling the chain repairs.
+            // Verified, so every link is intact: the file is the chain the record names, and it's another account's or
+            // level's, so the record is wrong.
             return Check.Bad("The chain belongs to another account or level.");
         }
         DeviceKeyResult<DeviceKeyInfo> device;
