@@ -80,7 +80,7 @@ internal sealed class WindowsWebAuthnApi : IWindowsWebAuthnApi
             bPreferResidentKey = canPrefer && call.PreferResidentKey ? 1 : 0
         };
 
-        using CancellationTokenRegistration cancellation = RegisterCancellation(blocks, cancellationToken, out IntPtr cancellationId);
+        using CancelRegistration cancellation = RegisterCancellation(blocks, cancellationToken, out IntPtr cancellationId);
         options.pCancellationId = cancellationId;
         if (cancellationToken.IsCancellationRequested)
         {
@@ -128,7 +128,7 @@ internal sealed class WindowsWebAuthnApi : IWindowsWebAuthnApi
             dwUserVerificationRequirement = call.UserVerificationRequirement
         };
 
-        using CancellationTokenRegistration cancellation = RegisterCancellation(blocks, cancellationToken, out IntPtr cancellationId);
+        using CancelRegistration cancellation = RegisterCancellation(blocks, cancellationToken, out IntPtr cancellationId);
         options.pCancellationId = cancellationId;
         if (cancellationToken.IsCancellationRequested)
         {
@@ -184,7 +184,8 @@ internal sealed class WindowsWebAuthnApi : IWindowsWebAuthnApi
     }
 
     // Gives the call a cancellation id and cancels it when the token fires.  Without an id the call still runs; it just cannot be cancelled.
-    private static CancellationTokenRegistration RegisterCancellation(NativeBlocks blocks, CancellationToken cancellationToken, out IntPtr cancellationId)
+    // The cancel is repeated until the call returns: webauthn.dll ignores one sent before the operation starts (bam.maui#8, see RepeatingCancel).
+    private static CancelRegistration RegisterCancellation(NativeBlocks blocks, CancellationToken cancellationToken, out IntPtr cancellationId)
     {
         cancellationId = IntPtr.Zero;
         if (!cancellationToken.CanBeCanceled || WebAuthNGetCancellationId(out Guid id) != WindowsPasskeyErrors.Success)
@@ -192,11 +193,31 @@ internal sealed class WindowsWebAuthnApi : IWindowsWebAuthnApi
             return default;
         }
         cancellationId = blocks.Value(id);
-        return cancellationToken.Register(() =>
+        RepeatingCancel repeater = new RepeatingCancel(() =>
         {
             Guid copy = id;
             WebAuthNCancelCurrentOperation(ref copy);
-        });
+        }, RepeatingCancel.DefaultInterval, RepeatingCancel.DefaultMaximumAttempts);
+        return new CancelRegistration(cancellationToken.Register(repeater.Start), repeater);
+    }
+
+    // Ends at the close of the call: stops listening to the token, then stops any repeats still running.
+    private readonly struct CancelRegistration : IDisposable
+    {
+        private readonly CancellationTokenRegistration _registration;
+        private readonly RepeatingCancel? _repeater;
+
+        internal CancelRegistration(CancellationTokenRegistration registration, RepeatingCancel repeater)
+        {
+            _registration = registration;
+            _repeater = repeater;
+        }
+
+        public void Dispose()
+        {
+            _registration.Dispose();
+            _repeater?.Dispose();
+        }
     }
 
     private static byte[]? Copy(IntPtr source, int length)
