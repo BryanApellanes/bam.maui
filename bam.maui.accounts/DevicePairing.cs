@@ -7,22 +7,29 @@ namespace Bam.Maui.Accounts;
 
 /// <summary>
 /// Adds a second device to a profile as a second authority (bam.maui#36, Q5 a), so losing one device doesn't lose the
-/// account. Three steps, with the transport between devices left to the caller (a QR code, or a linked domain):
+/// account. The messages between the devices are text the caller carries, by QR code face to face or through a relay:
 /// <list type="number">
-/// <item>The existing device makes a <see cref="DeviceInvite"/> (<see cref="CreateInvite"/>) and shows it.</item>
-/// <item>The new device answers with <see cref="JoinAsync"/>: it makes hardware-backed device and request keys in the
-/// level's scope and signs a <see cref="JoinRequest"/> with the new device key, behind its owner's prompt.</item>
-/// <item>The new device shows <see cref="PendingJoin.VerificationCode"/>. The owner types it into the existing device,
-/// which checks the request and adds the new device with <see cref="AddDeviceAsync"/>, behind its own owner's prompt.
-/// The new device then reads the new chain with <see cref="CompleteJoin"/> and saves its own profile.</item>
+/// <item>Existing device: <see cref="CreateInvite"/> gives a <see cref="DeviceInvite"/> to show.</item>
+/// <item>New device: <see cref="JoinAsync"/> makes hardware-backed device and request keys in the level's scope, signs a
+/// <see cref="JoinRequest"/> with the new device key behind its owner's prompt, and sends only a
+/// <see cref="JoinCommitment"/> to it.</item>
+/// <item>Existing device: <see cref="AcceptCommitment"/> records the commitment and answers with a random
+/// <see cref="JoinChallenge"/>.</item>
+/// <item>New device: <see cref="Reveal"/> sends the <see cref="JoinReveal"/> and shows the six-digit code.</item>
+/// <item>Existing device: the owner types that code, and <see cref="AddDeviceAsync"/> checks the reveal against the
+/// commitment, the code, and the request itself, then appends <c>add-device</c> behind its own owner's prompt.</item>
+/// <item>New device: <see cref="CompleteJoin"/> reads the new chain and gives the profile to save.</item>
 /// </list>
-/// Invites are single-use and held by this instance: <see cref="AddDeviceAsync"/> finds the invite by the request's
-/// nonce, refuses one it didn't issue, has used, or that expired, and uses it up on success or after
-/// <see cref="MaxCodeAttempts"/> wrong codes. Keep one instance for the life of the app process; an invite outlived by
-/// its instance is simply lost, which at five minutes costs a new QR code.
-/// The chain names the new device by <see cref="NeutralDeviceLabel"/> only, numbered after the devices already on it.
-/// Nothing here pushes: the caller saves the profile and pushes the head, as after creation. Results never throw for
-/// bad input from the other device; argument errors from this device's own caller do.
+/// The code comes from the committed request, the new device's secret and the existing device's challenge
+/// (<see cref="JoinCode"/>), so a device that sees the real messages can't produce a request with the same code:
+/// a stand-in has one chance in a million, and the owner's own device then fails to join, which they see.
+/// Invites are single-use and held by this instance: one commitment per invite; an answer to an invite it didn't
+/// issue, has used, or that expired is refused; a bad reveal or <see cref="MaxCodeAttempts"/> wrong codes use it up;
+/// a cancelled prompt or a store failure leaves it open. Keep one instance for the life of the app process (register
+/// it as a singleton); an invite outlived by its instance is simply lost, which at five minutes costs a new QR code.
+/// The chain names the new device by <see cref="NeutralDeviceLabel"/> only. Nothing here pushes: the caller saves the
+/// profile and pushes the head, as after creation. Results never throw for what the other device sent; argument
+/// errors from this device's own caller do.
 /// </summary>
 public sealed class DevicePairing
 {
@@ -132,8 +139,9 @@ public sealed class DevicePairing
             }
             JoinRequest joinRequest = new JoinRequest(invite.AccountId, invite.Level, invite.Nonce, device.PublicKeySpki, request.PublicKeySpki, device.Protection, kind, signed.Value.Der);
             AccountDeviceKey listed = new AccountDeviceKey(device.PublicKeySpki, request.PublicKeySpki, string.Empty, device.Protection);
-            start = new JoinStart.Started(joinRequest, new PendingJoin(invite, kind, device.Id, request.Id, listed.DeviceFingerprint, listed.RequestFingerprint,
-                joinRequest.VerificationCode));
+            byte[] secret = System.Security.Cryptography.RandomNumberGenerator.GetBytes(JoinCode.RandomBytes);
+            start = new JoinStart.Started(new JoinCommitment(invite.Nonce, JoinCode.Commit(joinRequest, secret)),
+                new PendingJoin(invite, kind, device.Id, request.Id, listed.DeviceFingerprint, listed.RequestFingerprint, joinRequest, secret));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -146,35 +154,112 @@ public sealed class DevicePairing
         return start;
     }
 
-    /// <summary>Step 3, on the existing device: checks the join request against the invite it answers and adds the new device.</summary>
+    /// <summary>Message 1 arrives at the existing device: records the commitment and answers with a random challenge.</summary>
     /// <param name="profile">This device's profile.</param>
-    /// <param name="request">The join request read from the new device.</param>
-    /// <param name="verificationCode">The code the owner typed, as the new device shows it.</param>
-    /// <param name="promptReason">Shown in this device's prompt before it signs; by default it names the code.</param>
-    /// <param name="cancellationToken">Cancels the step.</param>
-    /// <returns>The outcome; never throws for the request's content.</returns>
-    public async Task<DeviceAddition> AddDeviceAsync(AccountProfile profile, JoinRequest request, string verificationCode, string? promptReason = null, CancellationToken cancellationToken = default)
+    /// <param name="commitment">The new device's commitment.</param>
+    /// <returns>The challenge to send, or why not; never throws for the commitment's content.</returns>
+    public CommitmentAcceptance AcceptCommitment(AccountProfile profile, JoinCommitment commitment)
     {
         ArgumentNullException.ThrowIfNull(profile);
-        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(commitment);
+        if (commitment.Commitment is null || commitment.Commitment.Length != 32)
+        {
+            return new CommitmentAcceptance.Rejected("The commitment isn't well formed.");
+        }
+        lock (_issuedLock)
+        {
+            Prune();
+            if (commitment.Nonce is null || !_issued.TryGetValue(commitment.Nonce, out IssuedInvite? issued) || issued.Invite.AccountId != profile.AccountId || issued.Invite.Level != profile.Level)
+            {
+                return new CommitmentAcceptance.Rejected("That doesn't answer an open invite from this device. Make a new invite.");
+            }
+            if (issued.Commitment is not null)
+            {
+                // One commitment per invite: a second can only be a retry or someone else, and either way the owner
+                // starts again with a new invite rather than this device choosing between them.
+                _issued.Remove(commitment.Nonce);
+                return new CommitmentAcceptance.Rejected("Two devices answered this invite, so it's cancelled. Make a new invite and scan it only with your new device.");
+            }
+            issued.Commitment = (byte[])commitment.Commitment.Clone();
+            issued.Challenge = System.Security.Cryptography.RandomNumberGenerator.GetBytes(JoinCode.RandomBytes);
+            return new CommitmentAcceptance.Challenged(new JoinChallenge(commitment.Nonce, (byte[])issued.Challenge.Clone()));
+        }
+    }
+
+    /// <summary>Message 2 arrives at the new device: gives the reveal to send and the code to show.</summary>
+    /// <param name="pending">What <see cref="JoinAsync"/> returned.</param>
+    /// <param name="challenge">The existing device's challenge.</param>
+    /// <returns>The reveal and code, or why not.</returns>
+    public JoinRevealing Reveal(PendingJoin pending, JoinChallenge challenge)
+    {
+        ArgumentNullException.ThrowIfNull(pending);
+        ArgumentNullException.ThrowIfNull(challenge);
+        if (!string.Equals(challenge.Nonce, pending.Invite.Nonce, StringComparison.Ordinal) || challenge.Challenge is null || challenge.Challenge.Length != JoinCode.RandomBytes)
+        {
+            return new JoinRevealing.Rejected("That challenge isn't for this join.");
+        }
+        return new JoinRevealing.Revealed(new JoinReveal(pending.Request, pending.Secret), JoinCode.For(pending.Request, pending.Secret, challenge.Challenge));
+    }
+
+    /// <summary>Message 3 arrives at the existing device: checks it and adds the new device.</summary>
+    /// <param name="profile">This device's profile.</param>
+    /// <param name="reveal">The new device's reveal.</param>
+    /// <param name="verificationCode">The code the owner typed from the new device's screen.</param>
+    /// <param name="promptReason">Shown in this device's prompt before it signs; by default it names the code.</param>
+    /// <param name="cancellationToken">Cancels the step.</param>
+    /// <returns>The outcome; never throws for the reveal's content.</returns>
+    public async Task<DeviceAddition> AddDeviceAsync(AccountProfile profile, JoinReveal reveal, string verificationCode, string? promptReason = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        ArgumentNullException.ThrowIfNull(reveal);
         if (profile.Level != _options.Level)
         {
             throw new ArgumentException("The profile is for another level.", nameof(profile));
         }
+        string? typed = JoinCode.Normalize(verificationCode);
+        if (typed is null)
+        {
+            // Not six digits: a typing slip, never counted as a guess.
+            return new DeviceAddition.Rejected("Type the six digits the new device shows.");
+        }
+        JoinRequest? request = reveal.Request;
+        if (request is null || request.Nonce is null || reveal.Secret is null)
+        {
+            return new DeviceAddition.Rejected("The reveal isn't well formed.");
+        }
         IssuedInvite? issued;
+        string code;
         lock (_issuedLock)
         {
             Prune();
-            if (request.Nonce is null || !_issued.TryGetValue(request.Nonce, out issued) || issued.InUse)
+            if (!_issued.TryGetValue(request.Nonce, out issued) || issued.InUse || issued.Commitment is null || issued.Challenge is null)
             {
-                return new DeviceAddition.Rejected("The join request doesn't answer an open invite from this device. Make a new invite.");
+                return new DeviceAddition.Rejected("That doesn't answer an open invite from this device. Make a new invite.");
             }
             if (issued.Invite.AccountId != profile.AccountId || issued.Invite.Level != profile.Level
                 || !string.Equals(request.AccountId, issued.Invite.AccountId, StringComparison.Ordinal) || request.Level != issued.Invite.Level)
             {
-                return new DeviceAddition.Rejected("The join request doesn't answer this profile's invite.");
+                _issued.Remove(request.Nonce);
+                return new DeviceAddition.Rejected("That doesn't answer this profile's invite.");
             }
-            if (!CodeMatches(request, verificationCode))
+            byte[] committed;
+            try
+            {
+                committed = JoinCode.Commit(request, reveal.Secret);
+                code = JoinCode.For(request, reveal.Secret, issued.Challenge);
+            }
+            catch (Exception ex) when (ex is ArgumentException or NullReferenceException)
+            {
+                _issued.Remove(request.Nonce);
+                return new DeviceAddition.Rejected("The reveal isn't well formed.");
+            }
+            if (!System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(committed, issued.Commitment))
+            {
+                // Not what was committed to: the device that committed isn't the one revealing, so the invite is spent.
+                _issued.Remove(request.Nonce);
+                return new DeviceAddition.Rejected("The new device's answer doesn't match what it first sent, so the invite is cancelled. Make a new invite.");
+            }
+            if (!System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(System.Text.Encoding.ASCII.GetBytes(typed), System.Text.Encoding.ASCII.GetBytes(code)))
             {
                 issued.WrongCodes++;
                 if (issued.WrongCodes >= MaxCodeAttempts)
@@ -184,24 +269,31 @@ public sealed class DevicePairing
                 }
                 return new DeviceAddition.Rejected("The code doesn't match the one on the new device.");
             }
-            // Held while this request is checked and signed, so a second request can't use the same invite meanwhile.
+            // Held while this request is checked and signed, so nothing else can use the invite meanwhile.
             issued.InUse = true;
         }
-        DeviceAddition result = await AddCheckedAsync(profile, request, promptReason ?? "Add the device showing " + request.VerificationCode, cancellationToken).ConfigureAwait(false);
-        lock (_issuedLock)
+        DeviceAddition result = new DeviceAddition.DeviceKeyFailed(new DeviceKeyError(DeviceKeyErrorCategory.PlatformFailure, "Adding the device didn't finish."));
+        try
         {
-            if (result is DeviceAddition.Added || result is DeviceAddition.Rejected)
+            result = await AddCheckedAsync(profile, request, promptReason ?? "Add the device showing " + code, cancellationToken).ConfigureAwait(false);
+            return result;
+        }
+        finally
+        {
+            lock (_issuedLock)
             {
-                // Used up: added, or answered by a request that doesn't check out.
-                _issued.Remove(request.Nonce);
-            }
-            else
-            {
-                // The owner cancelled or the signature failed: the invite stays open for another try.
-                issued.InUse = false;
+                if (result is DeviceAddition.Added || result is DeviceAddition.Rejected)
+                {
+                    // Used up: added, or answered by a request that doesn't check out.
+                    _issued.Remove(request.Nonce);
+                }
+                else
+                {
+                    // The owner cancelled, signing failed, or the store threw: the invite stays open for another try.
+                    issued.InUse = false;
+                }
             }
         }
-        return result;
     }
 
     private async Task<DeviceAddition> AddCheckedAsync(AccountProfile profile, JoinRequest request, string promptReason, CancellationToken cancellationToken)
@@ -215,7 +307,16 @@ public sealed class DevicePairing
         {
             return new DeviceAddition.Rejected("The join request's signature doesn't verify.");
         }
-        if (_verifier.Verify(profile.Chain) is not AccountKeyVerification.Verified verified
+        AccountKeyVerification saved;
+        try
+        {
+            saved = _verifier.Verify(profile.Chain);
+        }
+        catch (Exception ex) when (ex is ArgumentException or FormatException or InvalidOperationException)
+        {
+            return new DeviceAddition.Rejected("This device's saved chain can't be read; load the profile again.");
+        }
+        if (saved is not AccountKeyVerification.Verified verified
             || verified.State.AccountId != profile.AccountId || verified.State.Level != profile.Level)
         {
             return new DeviceAddition.Rejected("This device's saved chain doesn't verify; load the profile again.");
@@ -238,6 +339,11 @@ public sealed class DevicePairing
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             return new DeviceAddition.DeviceKeyFailed(new DeviceKeyError(DeviceKeyErrorCategory.Cancelled, "Adding the device was cancelled."));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The type, not the message: a store's message can carry the native key name.
+            return new DeviceAddition.DeviceKeyFailed(new DeviceKeyError(DeviceKeyErrorCategory.PlatformFailure, "The device key store failed: " + ex.GetType().Name + "."));
         }
         return appended switch
         {
@@ -307,26 +413,6 @@ public sealed class DevicePairing
         return true;
     }
 
-    private static bool CodeMatches(JoinRequest request, string? typed)
-    {
-        if (typed is null || request.DeviceSpki is null || request.RequestSpki is null)
-        {
-            return false;
-        }
-        string expected;
-        try
-        {
-            expected = request.VerificationCode;
-        }
-        catch (Exception ex) when (ex is ArgumentException or NullReferenceException)
-        {
-            return false;
-        }
-        string cleaned = new string(typed.Where(c => !char.IsWhiteSpace(c) && c != '-').ToArray());
-        return System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
-            System.Text.Encoding.ASCII.GetBytes(cleaned), System.Text.Encoding.ASCII.GetBytes(expected));
-    }
-
     private void Prune()
     {
         DateTimeOffset now = _time.GetUtcNow();
@@ -345,6 +431,10 @@ public sealed class DevicePairing
         public bool InUse { get; set; }
 
         public int WrongCodes { get; set; }
+
+        public byte[]? Commitment { get; set; }
+
+        public byte[]? Challenge { get; set; }
     }
 
     private bool SignatureVerifies(JoinRequest request)

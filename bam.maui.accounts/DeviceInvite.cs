@@ -9,7 +9,7 @@ namespace Bam.Maui.Accounts;
 /// the account, its level, a nonce and when the invite expires. It is not secret: anyone who sees it can answer it.
 /// What protects the account is on the existing device: <see cref="DevicePairing"/> accepts an answer only to an invite
 /// it issued and hasn't used, only when its owner types the code the new device shows
-/// (<see cref="JoinRequest.VerificationCode"/>), and only behind the owner's biometric or passcode. Pass it between the
+/// (<see cref="JoinCode"/>), and only behind the owner's biometric or passcode. Pass it between the
 /// devices as <see cref="ToText"/>, for example in a QR code.
 /// </summary>
 /// <param name="AccountId">The account the new device joins.</param>

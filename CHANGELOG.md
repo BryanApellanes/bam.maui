@@ -4,15 +4,27 @@
 
 ### Adding a second device as a second authority (bam.maui#36)
 
-- **`DevicePairing` (Q5 a):**
-  - The existing device makes a `DeviceInvite`: the account, its level, a nonce, and an expiry of five minutes by default, at most 30. It's short text for a QR code, and isn't secret.
-  - Invites are single-use and held by the `DevicePairing` that issued them. An answer to an invite it didn't issue, has used, or that expired is refused; three wrong codes use an invite up; a cancelled prompt leaves it open.
-  - The new device answers with `JoinAsync`. It makes hardware-backed device and request keys in the level's scope, then signs a `JoinRequest` with the new device key, behind its owner's prompt.
-  - The new device shows a six-digit `VerificationCode` derived from its signed request. The owner types it into the existing device, which refuses a mismatch before its prompt, so someone who only saw the QR can't get their device approved.
-  - The existing device checks the request before any prompt: account, level, an open invite, the code, a signature over every field, two different keys, hardware protection, and keys not already on the chain. Then it appends `add-device` with a neutral label numbered after the devices already there ("Phone 2").
-  - The new device allows its clock to run up to two minutes fast when it checks an invite's expiry. The protection a device claims isn't attested yet (bam.maui#116).
-  - The new device reads the new chain with `CompleteJoin` (`Joined`, `NotYet` or `Rejected`) and saves its own profile. `CancelJoinAsync` deletes the keys of a join that won't finish, but keeps them once the chain it's given lists the device. Every failed join deletes what it made.
-  - Carrying the invite and request between the devices is the caller's job: a QR code, or a linked domain.
+- **`DevicePairing` (Q5 a), four text messages the caller carries (a QR code each way, face to face):**
+  1. The existing device makes a `DeviceInvite`: the account, its level, a nonce, and an expiry of five minutes by default, at most 30. It isn't secret.
+  2. The new device runs `JoinAsync`. It makes hardware-backed device and request keys in the level's scope, signs a `JoinRequest` with the new device key behind its owner's prompt, and sends only a `JoinCommitment` to it.
+  3. The existing device runs `AcceptCommitment`, which records the commitment and answers with a random `JoinChallenge`.
+  4. The new device runs `Reveal`, which sends the `JoinReveal` and shows a six-digit code. The owner types that code into the existing device.
+- **The code (`JoinCode`)** is a hash of the committed request, the new device's secret and the existing device's challenge. Someone who sees every message can't make a request with the same code: they are committed before they see the challenge. A request swapped in at the reveal fails the commitment and cancels the invite.
+- **`AddDeviceAsync` checks, all before its prompt:**
+  - an open invite;
+  - the reveal against the commitment;
+  - the code (spaces and dashes ignored, and digits from any script accepted);
+  - account and level;
+  - a signature over every field;
+  - two different keys;
+  - hardware protection;
+  - keys not already on the chain.
+
+  Then it appends `add-device` with a neutral label numbered after the devices already there ("Phone 2").
+- **Invites:** each is single-use, held by the `DevicePairing` that issued it, and takes one commitment. A second commitment cancels it, as do a bad reveal, three wrong codes, or a used or expired invite. A cancelled prompt or a store failure leaves it open, and it's released however the add ends. Keep one `DevicePairing` per app process.
+- **Finishing:** the new device reads the new chain with `CompleteJoin` (`Joined`, `NotYet` or `Rejected`) and saves its own profile. `CancelJoinAsync` deletes the keys of a join that won't finish, but keeps them once the chain it's given lists the device. Every failed join deletes what it made.
+- **Clock skew:** the new device allows its clock to run up to two minutes fast when it checks an invite's expiry.
+- **Not covered yet:** the protection a device claims isn't attested (bam.maui#116), and pairing through a relay is bam.maui#117.
 - **`SecondAuthority`:** the choices for the creation step, and the warning shown on skip. A second device works now; a recovery passkey and a security key are "Available soon" until bam.protocol#253.
 
 ### Keeping account profiles between runs (bam.maui#36)

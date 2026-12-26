@@ -20,7 +20,7 @@ public class DevicePairingShould : UnitTestMenuContainer
     [UnitTest]
     public void AddASecondPhoneThatThenLoadsItsOwnProfile()
     {
-        When.A<DevicePairingShould>("pairs a second phone through the text forms and saves both profiles", () => this, _ =>
+        When.A<DevicePairingShould>("pairs a second phone through all four text messages and saves both profiles", () => this, _ =>
         {
             using HardwareLikeStore first = new HardwareLikeStore();
             using HardwareLikeStore second = new HardwareLikeStore();
@@ -32,11 +32,14 @@ public class DevicePairingShould : UnitTestMenuContainer
             DeviceInvite invite = onFirst.CreateInvite(origin);
             bool inviteRead = DeviceInvite.TryParse(invite.ToText(), out DeviceInvite? carried);
             JoinStart.Started started = (JoinStart.Started)onSecond.JoinAsync(carried!, DeviceKind.Phone, "Join the account").GetAwaiter().GetResult();
-            bool requestRead = JoinRequest.TryParse(started.Request.ToText(), out JoinRequest? answered);
+            bool commitRead = JoinCommitment.TryParse(started.Commitment.ToText(), out JoinCommitment? commitment);
+            CommitmentAcceptance.Challenged challenged = (CommitmentAcceptance.Challenged)onFirst.AcceptCommitment(origin, commitment!);
+            bool challengeRead = JoinChallenge.TryParse(challenged.Challenge.ToText(), out JoinChallenge? challenge);
+            JoinRevealing.Revealed revealed = (JoinRevealing.Revealed)onSecond.Reveal(started.Pending, challenge!);
+            bool revealRead = JoinReveal.TryParse(revealed.Reveal.ToText(), out JoinReveal? reveal);
             JoinCompletion before = onSecond.CompleteJoin(started.Pending, origin.Chain);
-            string shown = started.Pending.VerificationCode;
-            DeviceAddition addition = onFirst.AddDeviceAsync(origin, answered!, shown.Insert(3, " "), "Add a device").GetAwaiter().GetResult();
-            DeviceAddition.Added added = (DeviceAddition.Added)addition;
+            string shown = revealed.VerificationCode;
+            DeviceAddition.Added added = (DeviceAddition.Added)onFirst.AddDeviceAsync(origin, reveal!, shown.Insert(3, " "), "Add a device").GetAwaiter().GetResult();
             JoinCompletion after = onSecond.CompleteJoin(started.Pending, added.Profile.Chain);
             AccountProfile joined = ((JoinCompletion.Joined)after).Profile;
 
@@ -47,30 +50,31 @@ public class DevicePairingShould : UnitTestMenuContainer
             string firstLoad = Vault(firstVault, first).LoadAsync(origin.AccountId).GetAwaiter().GetResult().GetType().Name;
             string secondLoad = Vault(secondVault, second).LoadAsync(origin.AccountId).GetAwaiter().GetResult().GetType().Name;
             List<string> names = added.Appended.State.Devices.Values.Select(record => record.Key.Name).OrderBy(name => name, StringComparer.Ordinal).ToList();
-            return new PairOutcome(inviteRead && carried == invite, requestRead, before.GetType().Name, joined.AccountId == origin.AccountId, joined.DeviceLabel,
-                names, firstLoad, secondLoad, second.Reasons.ToList(), first.Reasons.Last(), second.Held(), first.Held(), shown == answered!.VerificationCode && shown.Length == 6 && shown.All(char.IsAsciiDigit));
+            return new PairOutcome(inviteRead && carried == invite && commitRead && challengeRead && revealRead, before.GetType().Name, joined.AccountId == origin.AccountId, joined.DeviceLabel,
+                names, firstLoad, secondLoad, second.Reasons.ToList(), first.Reasons.Last(), second.Held(), first.Held(),
+                shown.Length == 6 && shown.All(char.IsAsciiDigit) && shown == JoinCode.For(reveal!.Request, reveal.Secret, challenge!.Challenge));
         })
         .TheTest
         .ShouldPass<PairOutcome>((because, outcome) =>
         {
-            because.ItsTrue("the invite and the join request survive their text forms", outcome.InviteRoundTrips && outcome.RequestRoundTrips);
+            because.ItsTrue("the invite and all three pairing messages survive their text forms", outcome.MessagesRoundTrip);
             because.ItsTrue($"before the add, the new device isn't on the chain yet ({outcome.Before})", outcome.Before == "NotYet");
             because.ItsTrue($"after it, the new device joins the same account as \"Phone 2\" ({outcome.JoinedLabel})", outcome.SameAccount && outcome.JoinedLabel == "Phone 2");
             because.ItsTrue($"the chain names only neutral labels ({string.Join(",", outcome.Names)})", outcome.Names.SequenceEqual(new[] { "Phone 1", "Phone 2" }));
             because.ItsTrue($"both profiles save and load ({outcome.FirstLoad}, {outcome.SecondLoad})", outcome.FirstLoad == "Found" && outcome.SecondLoad == "Found");
             because.ItsTrue("the new device signed its request behind its owner's prompt", outcome.SecondPrompts.SequenceEqual(new string?[] { "Join the account" }));
             because.ItsTrue("and the existing device signed the add behind its own", outcome.FirstPrompt == "Add a device");
-            because.ItsTrue("the code the new device shows is the one the existing device computes, six digits, typed with a space", outcome.CodesAgree);
             because.ItsTrue($"each device holds just its own two keys ({outcome.SecondKeys}, {outcome.FirstKeys})", outcome.SecondKeys == 2 && outcome.FirstKeys == 2);
+            because.ItsTrue("the code shown is six digits both sides compute, and it was typed with a space", outcome.CodeAgrees);
         })
         .SoBeHappy()
         .UnlessItFailed();
     }
 
     [UnitTest]
-    public void RejectAnyJoinRequestThatDoesNotAnswerTheInvite()
+    public void RejectAnyRequestThatDoesNotCheckOut()
     {
-        When.A<DevicePairingShould>("tries ten bad join requests, then reuse, wrong codes, foreign and expired invites", () => this, _ =>
+        When.A<DevicePairingShould>("reveals ten bad join requests, each with a commitment and code of its own", () => this, _ =>
         {
             using HardwareLikeStore first = new HardwareLikeStore();
             using HardwareLikeStore second = new HardwareLikeStore();
@@ -81,8 +85,6 @@ public class DevicePairingShould : UnitTestMenuContainer
             DevicePairing onFirst = Pairing(first, clock);
             DevicePairing onSecond = Pairing(second, clock);
             int signsBefore = first.Signs;
-
-            // Each bad request answers its own fresh invite, with its own code, so only the flaw under test can refuse it.
             Dictionary<string, Func<JoinRequest, JoinRequest, JoinRequest>> bad = new Dictionary<string, Func<JoinRequest, JoinRequest, JoinRequest>>
             {
                 ["another nonce"] = (good, _) => good with { Nonce = DeviceInvite.Create(origin, clock.GetUtcNow()).Nonce },
@@ -100,38 +102,98 @@ public class DevicePairingShould : UnitTestMenuContainer
             foreach (KeyValuePair<string, Func<JoinRequest, JoinRequest, JoinRequest>> pair in bad)
             {
                 DeviceInvite fresh = onFirst.CreateInvite(origin);
-                JoinRequest good = Join(onSecond, fresh);
-                JoinRequest otherKeys = Join(onSecond, fresh);
+                JoinRequest good = Join(onSecond, fresh).Pending.Request;
+                JoinRequest otherKeys = Join(onSecond, fresh).Pending.Request;
                 JoinRequest tampered = pair.Value(good, otherKeys);
-                results[pair.Key] = Describe(onFirst.AddDeviceAsync(origin, tampered, tampered.VerificationCode).GetAwaiter().GetResult());
+                // The sender commits to the tampered request under the real invite's nonce, so only the flaw under test can refuse it.
+                results[pair.Key] = Describe(Answer(onFirst, origin, tampered with { Nonce = fresh.Nonce }, pair.Key == "another nonce" ? tampered.Nonce : null));
             }
-            int signsForBad = first.Signs - signsBefore;
+            return new BadRequestOutcome(results, first.Signs - signsBefore);
+        })
+        .TheTest
+        .ShouldPass<BadRequestOutcome>((because, outcome) =>
+        {
+            foreach (KeyValuePair<string, string> result in outcome.Results)
+            {
+                because.ItsTrue($"{result.Key} is rejected ({result.Value})", result.Value.StartsWith("Rejected", StringComparison.Ordinal));
+            }
+            because.ItsTrue($"and none of them reached the prompt ({outcome.SignsForBad} signatures)", outcome.SignsForBad == 0);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
 
-            // One invite, answered by the owner's device and by someone who saw the QR.
-            DeviceInvite invite = onFirst.CreateInvite(origin);
-            JoinRequest mine = Join(onSecond, invite);
-            JoinRequest sniffed = Join(onSecond, invite);
-            string sniffedWithMyCode = Describe(onFirst.AddDeviceAsync(origin, sniffed, mine.VerificationCode).GetAwaiter().GetResult());
-            DeviceAddition.Added added = (DeviceAddition.Added)onFirst.AddDeviceAsync(origin, mine, mine.VerificationCode).GetAwaiter().GetResult();
+    [UnitTest]
+    public void StopSomeoneWhoSeesTheMessagesFromTakingTheOwnersPlace()
+    {
+        When.A<DevicePairingShould>("plays an onlooker against the commitment, the reveal, reuse, codes and expiry", () => this, _ =>
+        {
+            using HardwareLikeStore first = new HardwareLikeStore();
+            using HardwareLikeStore second = new HardwareLikeStore();
+            using HardwareLikeStore onlooker = new HardwareLikeStore();
+            ManualClock clock = new ManualClock();
+            AccountProfile origin = Create(first);
+            DevicePairing onFirst = Pairing(first, clock);
+            DevicePairing onSecond = Pairing(second, clock);
+            DevicePairing byOnlooker = Pairing(onlooker, clock);
+
+            // A second commitment for the same invite cancels it: the owner starts again, nobody is chosen.
+            DeviceInvite contested = onFirst.CreateInvite(origin);
+            JoinStart.Started theirs = Join(byOnlooker, contested);
+            JoinStart.Started mine = Join(onSecond, contested);
+            string firstCommit = onFirst.AcceptCommitment(origin, mine.Commitment).GetType().Name;
+            string secondCommit = Describe(onFirst.AcceptCommitment(origin, theirs.Commitment));
+            JoinChallenge stale = new JoinChallenge(contested.Nonce, new byte[JoinCode.RandomBytes]);
+            string afterCancel = Describe(onFirst.AddDeviceAsync(origin, new JoinReveal(mine.Pending.Request, mine.Pending.Secret),
+                JoinCode.For(mine.Pending.Request, mine.Pending.Secret, stale.Challenge)).GetAwaiter().GetResult());
+
+            // The onlooker sees the owner's commitment and challenge, and swaps in its own request at the reveal.
+            DeviceInvite swapped = onFirst.CreateInvite(origin);
+            JoinStart.Started owner = Join(onSecond, swapped);
+            JoinStart.Started stand = Join(byOnlooker, swapped);
+            JoinChallenge challenge = ((CommitmentAcceptance.Challenged)onFirst.AcceptCommitment(origin, owner.Commitment)).Challenge;
+            string ownersCode = ((JoinRevealing.Revealed)onSecond.Reveal(owner.Pending, challenge)).VerificationCode;
+            JoinRevealing.Revealed standIn = (JoinRevealing.Revealed)byOnlooker.Reveal(stand.Pending, challenge);
+            int signsBefore = first.Signs;
+            string swappedReveal = Describe(onFirst.AddDeviceAsync(origin, standIn.Reveal, ownersCode).GetAwaiter().GetResult());
+            string ownerAfterSwap = Describe(onFirst.AddDeviceAsync(origin, ((JoinRevealing.Revealed)onSecond.Reveal(owner.Pending, challenge)).Reveal, ownersCode).GetAwaiter().GetResult());
+            int signsOnSwap = first.Signs - signsBefore;
+
+            // Once a device is added, the invite is used up, even for the stale pre-add profile.
+            DeviceInvite used = onFirst.CreateInvite(origin);
+            JoinStart.Started joining = Join(onSecond, used);
+            JoinRevealing.Revealed answer = (JoinRevealing.Revealed)onSecond.Reveal(joining.Pending, ((CommitmentAcceptance.Challenged)onFirst.AcceptCommitment(origin, joining.Commitment)).Challenge);
+            DeviceAddition.Added added = (DeviceAddition.Added)onFirst.AddDeviceAsync(origin, answer.Reveal, answer.VerificationCode).GetAwaiter().GetResult();
             int signsBeforeReuse = first.Signs;
-            string reused = Describe(onFirst.AddDeviceAsync(added.Profile, sniffed, sniffed.VerificationCode).GetAwaiter().GetResult());
-            string staleProfile = Describe(onFirst.AddDeviceAsync(origin, sniffed, sniffed.VerificationCode).GetAwaiter().GetResult());
+            string reused = Describe(onFirst.AddDeviceAsync(added.Profile, answer.Reveal, answer.VerificationCode).GetAwaiter().GetResult());
+            string staleProfile = Describe(onFirst.AddDeviceAsync(origin, answer.Reveal, answer.VerificationCode).GetAwaiter().GetResult());
+            string recommit = Describe(onFirst.AcceptCommitment(origin, joining.Commitment));
             int signsOnReuse = first.Signs - signsBeforeReuse;
 
-            // Wrong codes: the third uses the invite up.
+            // Wrong codes: three use the invite up; letters and other non-digits are slips and don't count; other scripts' digits do.
             DeviceInvite guessed = onFirst.CreateInvite(origin);
-            JoinRequest guess = Join(onSecond, guessed);
-            List<string> wrong = Enumerable.Range(0, 3).Select(_ => Describe(onFirst.AddDeviceAsync(origin, guess, "000000" == guess.VerificationCode ? "111111" : "000000").GetAwaiter().GetResult())).ToList();
-            string rightAfterLimit = Describe(onFirst.AddDeviceAsync(origin, guess, guess.VerificationCode).GetAwaiter().GetResult());
+            JoinStart.Started guessing = Join(onSecond, guessed);
+            JoinRevealing.Revealed guess = (JoinRevealing.Revealed)onSecond.Reveal(guessing.Pending, ((CommitmentAcceptance.Challenged)onFirst.AcceptCommitment(origin, guessing.Commitment)).Challenge);
+            string wrongCode = guess.VerificationCode == "000000" ? "111111" : "000000";
+            List<string> slips = new[] { "12345", "abc123", "1234567", "" }.Select(text => Describe(onFirst.AddDeviceAsync(origin, guess.Reveal, text).GetAwaiter().GetResult())).ToList();
+            List<string> wrong = Enumerable.Range(0, 2).Select(_ => Describe(onFirst.AddDeviceAsync(origin, guess.Reveal, wrongCode).GetAwaiter().GetResult())).ToList();
+            string fullWidth = new string(guess.VerificationCode.Select(c => (char)('\uFF10' + (c - '0'))).ToArray());
+            string fullWidthRight = Describe(onFirst.AddDeviceAsync(origin, guess.Reveal, fullWidth).GetAwaiter().GetResult());
+
+            DeviceInvite limited = onFirst.CreateInvite(origin);
+            JoinStart.Started limiting = Join(onSecond, limited);
+            JoinRevealing.Revealed limit = (JoinRevealing.Revealed)onSecond.Reveal(limiting.Pending, ((CommitmentAcceptance.Challenged)onFirst.AcceptCommitment(origin, limiting.Commitment)).Challenge);
+            string limitWrong = limit.VerificationCode == "000000" ? "111111" : "000000";
+            List<string> threeWrong = Enumerable.Range(0, 3).Select(_ => Describe(onFirst.AddDeviceAsync(origin, limit.Reveal, limitWrong).GetAwaiter().GetResult())).ToList();
+            string rightAfterLimit = Describe(onFirst.AddDeviceAsync(origin, limit.Reveal, limit.VerificationCode).GetAwaiter().GetResult());
 
             // An invite another instance issued, and one past its expiry.
             DeviceInvite foreign = Pairing(first, clock).CreateInvite(origin);
-            JoinRequest foreignAnswer = Join(onSecond, foreign);
-            string notIssuedHere = Describe(onFirst.AddDeviceAsync(origin, foreignAnswer, foreignAnswer.VerificationCode).GetAwaiter().GetResult());
+            string notIssuedHere = Describe(onFirst.AcceptCommitment(origin, Join(onSecond, foreign).Commitment));
             DeviceInvite expiring = onFirst.CreateInvite(origin);
-            JoinRequest late = Join(onSecond, expiring);
+            JoinStart.Started late = Join(onSecond, expiring);
             clock.Advance(DeviceInvite.DefaultLifetime + TimeSpan.FromSeconds(1));
-            string expiredAdd = Describe(onFirst.AddDeviceAsync(origin, late, late.VerificationCode).GetAwaiter().GetResult());
+            string expiredCommit = Describe(onFirst.AcceptCommitment(origin, late.Commitment));
 
             // The joining side allows a fast clock up to two minutes, and no more.
             using HardwareLikeStore skewed = new HardwareLikeStore();
@@ -144,58 +206,83 @@ public class DevicePairingShould : UnitTestMenuContainer
             using HardwareLikeStore testLevel = new HardwareLikeStore();
             string otherLevelJoin = Pairing(testLevel, new ManualClock(), ProcessModes.Test).JoinAsync(devInvite, DeviceKind.Phone).GetAwaiter().GetResult().GetType().Name;
             string spacedNonce = Pairing(testLevel, new ManualClock()).JoinAsync(devInvite with { Nonce = devInvite.Nonce[..11] + "\n" + devInvite.Nonce[11..] }, DeviceKind.Phone).GetAwaiter().GetResult().GetType().Name;
-            return new RejectOutcome(results, signsForBad, sniffedWithMyCode, reused, staleProfile, signsOnReuse, wrong, rightAfterLimit, notIssuedHere, expiredAdd,
-                joinSkewed, joinTooLate, tooLate.Held(), otherLevelJoin, testLevel.Held("acct.test"), spacedNonce);
+            string wrongChallenge = byOnlooker.Reveal(stand.Pending, new JoinChallenge(contested.Nonce, challenge.Challenge)).GetType().Name;
+            return new OnlookerOutcome(firstCommit, secondCommit, afterCancel, swappedReveal, ownerAfterSwap, signsOnSwap, reused, staleProfile, recommit, signsOnReuse,
+                slips, wrong, fullWidthRight, threeWrong, rightAfterLimit, notIssuedHere, expiredCommit, joinSkewed, joinTooLate, tooLate.Held(), otherLevelJoin,
+                testLevel.Held("acct.test"), spacedNonce, wrongChallenge);
         })
         .TheTest
-        .ShouldPass<RejectOutcome>((because, outcome) =>
+        .ShouldPass<OnlookerOutcome>((because, outcome) =>
         {
-            foreach (KeyValuePair<string, string> result in outcome.Results)
-            {
-                because.ItsTrue($"{result.Key} is rejected ({result.Value})", result.Value.StartsWith("Rejected", StringComparison.Ordinal));
-            }
-            because.ItsTrue($"and none of them reached the prompt ({outcome.SignsForBad} signatures)", outcome.SignsForBad == 0);
-            because.ItsTrue($"a request from someone who saw the QR fails the owner's code ({outcome.SniffedWithMyCode})", outcome.SniffedWithMyCode.StartsWith("Rejected: The code", StringComparison.Ordinal));
-            because.ItsTrue($"once a device is added, the invite is used up ({outcome.Reused})", outcome.Reused.StartsWith("Rejected: The join request doesn't answer an open invite", StringComparison.Ordinal));
-            because.ItsTrue($"even with the stale profile, so no fork ({outcome.StaleProfile})", outcome.StaleProfile.StartsWith("Rejected", StringComparison.Ordinal));
-            because.ItsTrue($"and neither reached the prompt ({outcome.SignsOnReuse})", outcome.SignsOnReuse == 0);
-            because.ItsTrue($"three wrong codes use the invite up ({string.Join(" | ", outcome.Wrong)})",
-                outcome.Wrong.Take(2).All(text => text.StartsWith("Rejected: The code doesn't match", StringComparison.Ordinal)) && outcome.Wrong[2].Contains("used up", StringComparison.Ordinal));
+            because.ItsTrue($"the first commitment gets a challenge ({outcome.FirstCommit})", outcome.FirstCommit == "Challenged");
+            because.ItsTrue($"a second commitment for the invite cancels it ({outcome.SecondCommit})", outcome.SecondCommit.StartsWith("Rejected: Two devices answered", StringComparison.Ordinal));
+            because.ItsTrue($"so nothing more can answer it ({outcome.AfterCancel})", outcome.AfterCancel.StartsWith("Rejected", StringComparison.Ordinal));
+            because.ItsTrue($"a request swapped in at the reveal fails the commitment ({outcome.SwappedReveal})", outcome.SwappedReveal.StartsWith("Rejected: The new device's answer doesn't match", StringComparison.Ordinal));
+            because.ItsTrue($"and cancels the invite, so the owner sees their own device refused and starts again ({outcome.OwnerAfterSwap})", outcome.OwnerAfterSwap.StartsWith("Rejected", StringComparison.Ordinal));
+            because.ItsTrue($"once a device is added, the invite is used up ({outcome.Reused})", outcome.Reused.StartsWith("Rejected: That doesn't answer an open invite", StringComparison.Ordinal));
+            because.ItsTrue($"even with the stale profile, so no fork ({outcome.StaleProfile}), and it takes no new commitment ({outcome.Recommit})",
+                outcome.StaleProfile.StartsWith("Rejected", StringComparison.Ordinal) && outcome.Recommit.StartsWith("Rejected", StringComparison.Ordinal));
+            because.ItsTrue($"neither the swap nor the reuse reached the prompt ({outcome.SignsOnSwap}, {outcome.SignsOnReuse})", outcome.SignsOnSwap == 0 && outcome.SignsOnReuse == 0);
+            because.ItsTrue($"slips that aren't six digits don't count ({string.Join(" | ", outcome.Slips)})", outcome.Slips.All(text => text.StartsWith("Rejected: Type the six digits", StringComparison.Ordinal)));
+            because.ItsTrue($"two wrong codes are refused ({string.Join(" | ", outcome.Wrong)})", outcome.Wrong.All(text => text.StartsWith("Rejected: The code doesn't match", StringComparison.Ordinal)));
+            because.ItsTrue($"and the right code in full-width digits then adds the device ({outcome.FullWidthRight})", outcome.FullWidthRight == "Added");
+            because.ItsTrue($"three wrong codes use the invite up ({string.Join(" | ", outcome.ThreeWrong)})", outcome.ThreeWrong[2].Contains("used up", StringComparison.Ordinal));
             because.ItsTrue($"so the right code after that is refused ({outcome.RightAfterLimit})", outcome.RightAfterLimit.StartsWith("Rejected", StringComparison.Ordinal));
             because.ItsTrue($"an invite another instance issued is refused ({outcome.NotIssuedHere})", outcome.NotIssuedHere.StartsWith("Rejected", StringComparison.Ordinal));
-            because.ItsTrue($"an expired invite is refused ({outcome.ExpiredAdd})", outcome.ExpiredAdd.StartsWith("Rejected", StringComparison.Ordinal));
+            because.ItsTrue($"an expired invite is refused ({outcome.ExpiredCommit})", outcome.ExpiredCommit.StartsWith("Rejected", StringComparison.Ordinal));
             because.ItsTrue($"a new device whose clock runs a minute fast still joins ({outcome.JoinSkewed})", outcome.JoinSkewed == "Started");
             because.ItsTrue($"past the skew it refuses and makes no keys ({outcome.JoinTooLate}, {outcome.TooLateKeys})", outcome.JoinTooLate == "InviteRejected" && outcome.TooLateKeys == 0);
             because.ItsTrue($"a dev invite doesn't join a test-level app ({outcome.OtherLevelJoin}, {outcome.TestLevelKeys})", outcome.OtherLevelJoin == "InviteRejected" && outcome.TestLevelKeys == 0);
             because.ItsTrue($"a nonce that isn't canonical is refused ({outcome.SpacedNonce})", outcome.SpacedNonce == "InviteRejected");
+            because.ItsTrue($"a challenge for another invite isn't answered ({outcome.WrongChallenge})", outcome.WrongChallenge == "Rejected");
         })
         .SoBeHappy()
         .UnlessItFailed();
     }
 
     [UnitTest]
-    public void KeepTheInviteOpenWhenTheOwnerCancels()
+    public void HoldTheInviteWhileTheOwnerDecidesAndReleaseItAfter()
     {
-        When.A<DevicePairingShould>("cancels the existing device's prompt once, then approves", () => this, _ =>
+        When.A<DevicePairingShould>("sends a second reveal while the owner's prompt is open, then cancels, throws and approves", () => this, _ =>
         {
             using HardwareLikeStore first = new HardwareLikeStore();
             using HardwareLikeStore second = new HardwareLikeStore();
             ManualClock clock = new ManualClock();
             AccountProfile origin = Create(first);
             DevicePairing onFirst = Pairing(first, clock);
+            DevicePairing onSecond = Pairing(second, clock);
             DeviceInvite invite = onFirst.CreateInvite(origin);
-            JoinRequest request = Join(Pairing(second, clock), invite);
+            JoinStart.Started started = Join(onSecond, invite);
+            JoinRevealing.Revealed revealed = (JoinRevealing.Revealed)onSecond.Reveal(started.Pending, ((CommitmentAcceptance.Challenged)onFirst.AcceptCommitment(origin, started.Commitment)).Challenge);
+
             first.FailSign = new DeviceKeyError(DeviceKeyErrorCategory.Cancelled, "the owner cancelled");
-            string cancelled = Describe(onFirst.AddDeviceAsync(origin, request, request.VerificationCode).GetAwaiter().GetResult());
+            string cancelled = Describe(onFirst.AddDeviceAsync(origin, revealed.Reveal, revealed.VerificationCode).GetAwaiter().GetResult());
             first.FailSign = null;
-            string retried = Describe(onFirst.AddDeviceAsync(origin, request, request.VerificationCode).GetAwaiter().GetResult());
-            return new CancelOutcome(cancelled, retried, first.Reasons.Last());
+            first.ThrowAt = "sign";
+            string threw = Describe(onFirst.AddDeviceAsync(origin, revealed.Reveal, revealed.VerificationCode).GetAwaiter().GetResult());
+            first.ThrowAt = null;
+
+            first.SignGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task<DeviceAddition> waiting = Task.Run(() => onFirst.AddDeviceAsync(origin, revealed.Reveal, revealed.VerificationCode));
+            first.SignWaiting.Task.Wait(TimeSpan.FromSeconds(10));
+            int signsWhileOpen = first.Signs;
+            // Bounded: a duplicate that got past the hold would wait at the same open prompt.
+            Task<DeviceAddition> again = Task.Run(() => onFirst.AddDeviceAsync(origin, revealed.Reveal, revealed.VerificationCode));
+            string duplicate = again.Wait(TimeSpan.FromSeconds(5)) ? Describe(again.Result) : "Reached the prompt";
+            int signsAfterDuplicate = first.Signs;
+            first.SignGate.SetResult(true);
+            again.Wait(TimeSpan.FromSeconds(10));
+            string approved = Describe(waiting.GetAwaiter().GetResult());
+            return new HoldOutcome(cancelled, threw, duplicate, signsAfterDuplicate - signsWhileOpen, approved, first.Reasons.Last());
         })
         .TheTest
-        .ShouldPass<CancelOutcome>((because, outcome) =>
+        .ShouldPass<HoldOutcome>((because, outcome) =>
         {
-            because.ItsTrue($"a cancelled prompt is reported ({outcome.Cancelled})", outcome.Cancelled == "DeviceKeyFailed");
-            because.ItsTrue($"and the invite stays open, so approving next time adds the device ({outcome.Retried})", outcome.Retried == "Added");
+            because.ItsTrue($"a cancelled prompt is reported and leaves the invite open ({outcome.Cancelled})", outcome.Cancelled == "DeviceKeyFailed");
+            because.ItsTrue($"a store that throws is reported, not thrown, and leaves it open ({outcome.Threw})", outcome.Threw == "DeviceKeyFailed");
+            because.ItsTrue($"while the owner's prompt is open, a second answer is refused ({outcome.Duplicate})", outcome.Duplicate.StartsWith("Rejected: That doesn't answer an open invite", StringComparison.Ordinal));
+            because.ItsTrue($"without a prompt ({outcome.SignsForDuplicate})", outcome.SignsForDuplicate == 0);
+            because.ItsTrue($"and approving the open prompt adds the device ({outcome.Approved})", outcome.Approved == "Added");
             because.ItsTrue($"the default prompt names the code ({outcome.Prompt})", outcome.Prompt is not null && outcome.Prompt.StartsWith("Add the device showing ", StringComparison.Ordinal));
         })
         .SoBeHappy()
@@ -251,7 +338,7 @@ public class DevicePairingShould : UnitTestMenuContainer
             DevicePairing onJoining = Pairing(joining, clock);
             DeviceInvite open = onFirst.CreateInvite(origin);
             JoinStart.Started started = (JoinStart.Started)onJoining.JoinAsync(open, DeviceKind.Phone).GetAwaiter().GetResult();
-            DeviceAddition.Added added = (DeviceAddition.Added)onFirst.AddDeviceAsync(origin, started.Request, started.Pending.VerificationCode).GetAwaiter().GetResult();
+            DeviceAddition.Added added = Pair(onFirst, onJoining, origin, started);
             bool keptOnceJoined = !onJoining.CancelJoinAsync(started.Pending, added.Profile.Chain).GetAwaiter().GetResult() && joining.Held() == 2;
             return new CleanupOutcome(failures, held, (onCancel as JoinStart.DeviceKeyFailed)?.Error.Category, cancelled.Held(), heldWhilePending, otherChain, brokenChain,
                 deleted ? heldAfterCancel : -1, keptOnceJoined);
@@ -281,7 +368,8 @@ public class DevicePairingShould : UnitTestMenuContainer
             ManualClock clock = new ManualClock();
             AccountProfile origin = Create(first);
             DeviceInvite invite = Pairing(first, clock).CreateInvite(origin);
-            JoinRequest request = ((JoinStart.Started)Pairing(second, clock).JoinAsync(invite, DeviceKind.Phone).GetAwaiter().GetResult()).Request;
+            JoinStart.Started started = (JoinStart.Started)Pairing(second, clock).JoinAsync(invite, DeviceKind.Phone).GetAwaiter().GetResult();
+            JoinRequest request = started.Pending.Request;
             string inviteText = invite.ToText();
             string requestText = request.ToText();
             string[] badInvites =
@@ -298,18 +386,24 @@ public class DevicePairingShould : UnitTestMenuContainer
             };
             bool everyBadInviteRefused = badInvites.All(text => !DeviceInvite.TryParse(text, out DeviceInvite? parsed) && parsed is null);
             bool everyBadRequestRefused = badRequests.All(text => !JoinRequest.TryParse(text, out JoinRequest? parsed) && parsed is null);
+            bool everyBadMessageRefused = !JoinCommitment.TryParse(new JoinCommitment(invite.Nonce, new byte[31]).ToText(), out JoinCommitment? parsed1)
+                && !JoinCommitment.TryParse(new JoinCommitment("short", new byte[32]).ToText(), out JoinCommitment? parsed2)
+                && !JoinChallenge.TryParse(new JoinChallenge(invite.Nonce, new byte[15]).ToText(), out JoinChallenge? parsed3)
+                && !JoinReveal.TryParse(new JoinReveal(request, new byte[15]).ToText(), out JoinReveal? parsed4)
+                && !JoinReveal.TryParse(new JoinReveal(request, new byte[16]).ToText().Replace("bam-reveal.1.", "bam-commit.1.", StringComparison.Ordinal), out JoinReveal? parsed5)
+                && JoinCommitment.TryParse(started.Commitment.ToText(), out JoinCommitment? parsed6);
             bool requestBack = JoinRequest.TryParse(requestText, out JoinRequest? back) && back is not null && back.SignedPayload().AsSpan().SequenceEqual(request.SignedPayload())
                 && back.Signature.AsSpan().SequenceEqual(request.Signature);
             bool tooLong = Throws<ArgumentOutOfRangeException>(() => DeviceInvite.Create(origin, clock.GetUtcNow(), TimeSpan.FromHours(1)));
             bool zero = Throws<ArgumentOutOfRangeException>(() => DeviceInvite.Create(origin, clock.GetUtcNow(), TimeSpan.Zero));
             bool nonceFresh = invite.Nonce != Pairing(first, clock).CreateInvite(origin).Nonce;
-            return new CodecOutcome(everyBadInviteRefused, everyBadRequestRefused, requestBack, inviteText.Length, tooLong && zero, nonceFresh);
+            return new CodecOutcome(everyBadInviteRefused, everyBadRequestRefused && everyBadMessageRefused, requestBack, inviteText.Length, tooLong && zero, nonceFresh);
         })
         .TheTest
         .ShouldPass<CodecOutcome>((because, outcome) =>
         {
             because.ItsTrue("malformed, oversized, mislabelled or lower-case-level invites aren't read", outcome.BadInvitesRefused);
-            because.ItsTrue("malformed, oversized or mislabelled join requests aren't read", outcome.BadRequestsRefused);
+            because.ItsTrue("malformed, oversized or mislabelled join requests, commitments, challenges and reveals aren't read", outcome.BadRequestsRefused);
             because.ItsTrue("a join request reads back to the same signed payload and signature", outcome.RequestRoundTrips);
             because.ItsTrue($"an invite is short enough for a QR code ({outcome.InviteLength} characters)", outcome.InviteLength < 300);
             because.ItsTrue("an invite lasts more than zero and at most 30 minutes", outcome.LifetimeBounded);
@@ -338,8 +432,28 @@ public class DevicePairingShould : UnitTestMenuContainer
         .UnlessItFailed();
     }
 
-    private static JoinRequest Join(DevicePairing pairing, DeviceInvite invite)
-        => ((JoinStart.Started)pairing.JoinAsync(invite, DeviceKind.Tablet).GetAwaiter().GetResult()).Request;
+    private static JoinStart.Started Join(DevicePairing pairing, DeviceInvite invite)
+        => (JoinStart.Started)pairing.JoinAsync(invite, DeviceKind.Tablet).GetAwaiter().GetResult();
+
+    // A sender that runs the protocol honestly for a request of its choosing: commits under the request's nonce, then
+    // reveals (optionally under another nonce) with the code computed from the challenge it got.
+    private static DeviceAddition Answer(DevicePairing existing, AccountProfile profile, JoinRequest request, string? revealNonce = null)
+    {
+        JoinRequest revealed = revealNonce is null ? request : request with { Nonce = revealNonce };
+        byte[] secret = System.Security.Cryptography.RandomNumberGenerator.GetBytes(JoinCode.RandomBytes);
+        CommitmentAcceptance accepted = existing.AcceptCommitment(profile, new JoinCommitment(request.Nonce, JoinCode.Commit(revealed, secret)));
+        if (accepted is not CommitmentAcceptance.Challenged challenged)
+        {
+            return new DeviceAddition.Rejected("commitment: " + ((CommitmentAcceptance.Rejected)accepted).Reason);
+        }
+        return existing.AddDeviceAsync(profile, new JoinReveal(revealed, secret), JoinCode.For(revealed, secret, challenged.Challenge.Challenge)).GetAwaiter().GetResult();
+    }
+
+    private static DeviceAddition.Added Pair(DevicePairing existing, DevicePairing joining, AccountProfile profile, JoinStart.Started started)
+    {
+        JoinRevealing.Revealed revealed = (JoinRevealing.Revealed)joining.Reveal(started.Pending, ((CommitmentAcceptance.Challenged)existing.AcceptCommitment(profile, started.Commitment)).Challenge);
+        return (DeviceAddition.Added)existing.AddDeviceAsync(profile, revealed.Reveal, revealed.VerificationCode).GetAwaiter().GetResult();
+    }
 
     private static AccountProfile Create(HardwareLikeStore keys)
         => ((AccountCreation.Created)AccountKit.Service(keys, ProcessModes.Dev).CreateAsync(DeviceKind.Phone).GetAwaiter().GetResult()).Profile;
@@ -349,6 +463,12 @@ public class DevicePairingShould : UnitTestMenuContainer
 
     private static ProfileVault Vault(ISecureValueStore store, HardwareLikeStore keys)
         => new ProfileVault(store, keys, AccountKit.Verifier(ProcessModes.Dev), new AccountKeyServiceOptions { Level = ProcessModes.Dev });
+
+    private static string Describe(CommitmentAcceptance acceptance) => acceptance switch
+    {
+        CommitmentAcceptance.Rejected rejected => "Rejected: " + rejected.Reason,
+        _ => acceptance.GetType().Name
+    };
 
     private static string Describe(DeviceAddition addition) => addition switch
     {
@@ -388,14 +508,17 @@ public class DevicePairingShould : UnitTestMenuContainer
         public void Advance(TimeSpan by) => _now += by;
     }
 
-    private sealed record PairOutcome(bool InviteRoundTrips, bool RequestRoundTrips, string Before, bool SameAccount, string JoinedLabel, List<string> Names,
-        string FirstLoad, string SecondLoad, List<string?> SecondPrompts, string? FirstPrompt, int SecondKeys, int FirstKeys, bool CodesAgree);
+    private sealed record PairOutcome(bool MessagesRoundTrip, string Before, bool SameAccount, string JoinedLabel, List<string> Names,
+        string FirstLoad, string SecondLoad, List<string?> SecondPrompts, string? FirstPrompt, int SecondKeys, int FirstKeys, bool CodeAgrees);
 
-    private sealed record RejectOutcome(Dictionary<string, string> Results, int SignsForBad, string SniffedWithMyCode, string Reused, string StaleProfile, int SignsOnReuse,
-        List<string> Wrong, string RightAfterLimit, string NotIssuedHere, string ExpiredAdd, string JoinSkewed, string JoinTooLate, int TooLateKeys,
-        string OtherLevelJoin, int TestLevelKeys, string SpacedNonce);
+    private sealed record BadRequestOutcome(Dictionary<string, string> Results, int SignsForBad);
 
-    private sealed record CancelOutcome(string Cancelled, string Retried, string? Prompt);
+    private sealed record OnlookerOutcome(string FirstCommit, string SecondCommit, string AfterCancel, string SwappedReveal, string OwnerAfterSwap, int SignsOnSwap,
+        string Reused, string StaleProfile, string Recommit, int SignsOnReuse, List<string> Slips, List<string> Wrong, string FullWidthRight, List<string> ThreeWrong,
+        string RightAfterLimit, string NotIssuedHere, string ExpiredCommit, string JoinSkewed, string JoinTooLate, int TooLateKeys, string OtherLevelJoin,
+        int TestLevelKeys, string SpacedNonce, string WrongChallenge);
+
+    private sealed record HoldOutcome(string Cancelled, string Threw, string Duplicate, int SignsForDuplicate, string Approved, string? Prompt);
 
     private sealed record CleanupOutcome(List<string> Failures, List<int> Held, DeviceKeyErrorCategory? CancelCategory, int CancelledKeys, int HeldWhilePending,
         string OtherChain, string BrokenChain, int HeldAfterCancel, bool KeptOnceJoined);

@@ -10,10 +10,10 @@ public abstract record JoinStart
     {
     }
 
-    /// <summary>Keys made and the request signed: send <see cref="Request"/> to the existing device and keep <see cref="Pending"/>.</summary>
-    /// <param name="Request">The join request to send.</param>
+    /// <summary>Keys made and the request signed: send <see cref="Commitment"/> to the existing device and keep <see cref="Pending"/>.</summary>
+    /// <param name="Commitment">Message 1, to send.</param>
     /// <param name="Pending">What to keep until the chain lists this device.</param>
-    public sealed record Started(JoinRequest Request, PendingJoin Pending) : JoinStart;
+    public sealed record Started(JoinCommitment Commitment, PendingJoin Pending) : JoinStart;
 
     /// <summary>The invite can't be answered: expired, or for another level. Nothing was made.</summary>
     /// <param name="Reason">Why, to show.</param>
@@ -70,4 +70,37 @@ public abstract record JoinCompletion
     /// <summary>The chain doesn't verify, or is another account's or level's.</summary>
     /// <param name="Reason">Why, to show or log.</param>
     public sealed record Rejected(string Reason) : JoinCompletion;
+}
+
+/// <summary>What the existing device gets from <see cref="DevicePairing.AcceptCommitment"/>.</summary>
+public abstract record CommitmentAcceptance
+{
+    private CommitmentAcceptance()
+    {
+    }
+
+    /// <summary>Send <see cref="Challenge"/> back to the new device.</summary>
+    /// <param name="Challenge">Message 2.</param>
+    public sealed record Challenged(JoinChallenge Challenge) : CommitmentAcceptance;
+
+    /// <summary>Not an open invite from this device, or one another device already answered.</summary>
+    /// <param name="Reason">Why, to show.</param>
+    public sealed record Rejected(string Reason) : CommitmentAcceptance;
+}
+
+/// <summary>What the new device gets from <see cref="DevicePairing.Reveal"/>.</summary>
+public abstract record JoinRevealing
+{
+    private JoinRevealing()
+    {
+    }
+
+    /// <summary>Send <see cref="Reveal"/> to the existing device, and show <see cref="VerificationCode"/> for the owner to type there.</summary>
+    /// <param name="Reveal">Message 3.</param>
+    /// <param name="VerificationCode">The six digits to show.</param>
+    public sealed record Revealed(JoinReveal Reveal, string VerificationCode) : JoinRevealing;
+
+    /// <summary>The challenge isn't for this join.</summary>
+    /// <param name="Reason">Why, to show.</param>
+    public sealed record Rejected(string Reason) : JoinRevealing;
 }

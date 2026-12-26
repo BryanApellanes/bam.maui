@@ -7,7 +7,9 @@ namespace Bam.Maui.Accounts;
 /// <summary>
 /// A new device's answer to a <see cref="DeviceInvite"/>: its device and request public keys, the kind of device, and a
 /// signature by its new device key over all of that and the invite (<see cref="SignedPayload"/>), so the existing
-/// device knows the key it adds is held by whoever answered this invite. Pass it back as <see cref="ToText"/>.
+/// device knows the key it adds is held by whoever answered this invite. It travels inside a <see cref="JoinReveal"/>,
+/// after the new device has committed to it (<see cref="JoinCode"/>), so the code the owner checks can't be matched by
+/// someone who only sees it.
 /// </summary>
 /// <param name="AccountId">The invite's account.</param>
 /// <param name="Level">The invite's level.</param>
@@ -22,21 +24,6 @@ public sealed record JoinRequest(string AccountId, ProcessModes Level, string No
     DeviceKeyProtection Protection, DeviceKind Kind, byte[] Signature)
 {
     private const string Prefix = "bam-join.1.";
-
-    /// <summary>
-    /// A six-digit code derived from <see cref="SignedPayload"/> (SHA-256). The new device shows it, and the owner types
-    /// it into the existing device, which refuses a request whose code doesn't match before its prompt. That ties the
-    /// request being approved to the device in the owner's hand: someone who saw the invite answers it with other keys,
-    /// so their request has another code.
-    /// </summary>
-    public string VerificationCode => CodeFor(SignedPayload());
-
-    internal static string CodeFor(byte[] payload)
-    {
-        byte[] hash = System.Security.Cryptography.SHA256.HashData(payload);
-        uint value = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(hash);
-        return (value % 1_000_000).ToString("D6", System.Globalization.CultureInfo.InvariantCulture);
-    }
 
     /// <summary>The bytes the new device key signs.</summary>
     /// <returns>The payload.</returns>

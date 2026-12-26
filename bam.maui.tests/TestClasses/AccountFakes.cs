@@ -78,14 +78,23 @@ internal sealed class HardwareLikeStore : IDeviceKeyStore, IDisposable
         return DeviceKeyResult<DeviceKeyInfo>.Success(Describe(made.Value));
     }
 
-    public Task<DeviceKeyResult<DeviceKeySignature>> SignAsync(DeviceKeyId id, byte[] data, string? promptReason = null, CancellationToken cancellationToken = default)
+    public TaskCompletionSource<bool>? SignGate { get; set; }
+
+    public TaskCompletionSource<bool> SignWaiting { get; } = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public async Task<DeviceKeyResult<DeviceKeySignature>> SignAsync(DeviceKeyId id, byte[] data, string? promptReason = null, CancellationToken cancellationToken = default)
     {
         Signs++;
         Reasons.Add(promptReason);
         MaybeThrow("sign");
+        if (SignGate is not null)
+        {
+            SignWaiting.TrySetResult(true);
+            await SignGate.Task.ConfigureAwait(false);
+        }
         return FailSign is null
-            ? _inner.SignAsync(id, data, promptReason, cancellationToken)
-            : Task.FromResult(DeviceKeyResult<DeviceKeySignature>.Failure(FailSign.Category, FailSign.Message));
+            ? await _inner.SignAsync(id, data, promptReason, cancellationToken).ConfigureAwait(false)
+            : DeviceKeyResult<DeviceKeySignature>.Failure(FailSign.Category, FailSign.Message);
     }
 
     public async Task<DeviceKeyResult<DeviceKeyInfo>> GetAsync(DeviceKeyId id, CancellationToken cancellationToken = default)
