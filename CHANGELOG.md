@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Account chains move out of the secure store (bam.maui#36)
+
+- **Why:** the secure store (MAUI's `SecureStorage`) is meant for small values, but a profile record carried its whole chain: about 1 KB at genesis, and up to 1,024 entries.
+- **The record (version 2)** now holds the key ids, the label, and the chain's length and head hash. The chain, which is public and signed, is a file in a new `IAppFileStore`, named for the hash of the account id.
+- **Loading:** the chain file must start with the chain the record describes. A file that runs ahead of the record (a stop between the two writes) loads the longer chain. A file that's shorter or different, rolled back or replaced, is `Unreadable`. A missing file is `Unreadable`, and a file store that fails is `Unavailable`.
+- **Saving** writes the index, then the chain file, then the record. A delete removes the chain file too. Version 1 records, with the chain inside, still load, and their next save writes version 2.
+- **`DirectoryAppFileStore`** keeps files in one folder: on a device, a folder in MAUI's `FileSystem.AppDataDirectory`. Each write goes to a temporary file in the same folder that then replaces the file, so a stop leaves the old content whole. Only plain ASCII names are accepted, so nothing leaves the folder. **`InMemoryAppFileStore`** is for tests.
+- **Breaking (preview):** `ProfileVault`'s constructor takes the file store after the secure store. Pair one file store with one secure store.
+
 ### Adding a second device as a second authority (bam.maui#36)
 
 - **`DevicePairing` (Q5 a), four text messages the caller carries (a QR code each way, face to face):**

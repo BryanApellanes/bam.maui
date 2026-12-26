@@ -582,8 +582,11 @@ public class DevicePairingShould : UnitTestMenuContainer
     private static DevicePairing Pairing(HardwareLikeStore keys, TimeProvider clock, ProcessModes level = ProcessModes.Dev)
         => new DevicePairing(keys, new AccountKeyChainAppender(AccountKit.Verifier(level), keys), AccountKit.Verifier(level), new AccountKeyServiceOptions { Level = level }, clock);
 
+    // One file store per secure store, as on a device.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ISecureValueStore, InMemoryAppFileStore> FileStores = new System.Runtime.CompilerServices.ConditionalWeakTable<ISecureValueStore, InMemoryAppFileStore>();
+
     private static ProfileVault Vault(ISecureValueStore store, HardwareLikeStore keys)
-        => new ProfileVault(store, keys, AccountKit.Verifier(ProcessModes.Dev), new AccountKeyServiceOptions { Level = ProcessModes.Dev });
+        => new ProfileVault(store, FileStores.GetValue(store, _ => new InMemoryAppFileStore()), keys, AccountKit.Verifier(ProcessModes.Dev), new AccountKeyServiceOptions { Level = ProcessModes.Dev });
 
     private static string Describe(CommitmentAcceptance acceptance) => acceptance switch
     {
