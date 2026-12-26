@@ -1320,6 +1320,13 @@
           "bam.encryption": "[1.0.0, )"
         }
       },
+      "bam.maui.hosting": {
+        "type": "Project",
+        "dependencies": {
+          "BamToolkit.Base": "[3.1.0, )",
+          "Microsoft.Maui.Controls": "[10.0.20, )"
+        }
+      },
       "bam.protocol.accounts": {
         "type": "Project",
         "dependencies": {
@@ -1655,6 +1662,13 @@
         "dependencies": {
           "Microsoft.Maui.Controls": "[10.0.20, )",
           "bam.encryption": "[1.0.0, )"
+        }
+      },
+      "bam.maui.hosting": {
+        "type": "Project",
+        "dependencies": {
+          "BamToolkit.Base": "[3.1.0, )",
+          "Microsoft.Maui.Controls": "[10.0.20, )"
         }
       },
       "bam.protocol.accounts": {

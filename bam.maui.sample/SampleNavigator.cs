@@ -1,4 +1,5 @@
 using Bam.DependencyInjection;
+using Bam.Maui.Hosting;
 using Bam.Maui.Passkeys;
 
 namespace Bam.Maui.Sample;
@@ -6,12 +7,12 @@ namespace Bam.Maui.Sample;
 /// <summary>
 /// The sample's navigation: it swaps the window's root between the signed-out screens and the signed-in page, and pushes
 /// passkey management on top of the signed-in page.  Pages come from the registry on each move, so each screen starts
-/// fresh.
+/// fresh.  The window moves themselves are the shell's (<see cref="AppNavigation"/>).
 /// </summary>
-public sealed class SampleNavigator : IPasskeyNavigator
+public sealed class SampleNavigator : IPasskeyNavigator, IAppStartPage
 {
     private readonly ServiceRegistry _registry;
-    private readonly Func<Window?> _window;
+    private readonly AppNavigation _navigation;
     private readonly Func<Page>? _accounts;
 
     /// <summary>Creates the navigator.</summary>
@@ -19,10 +20,19 @@ public sealed class SampleNavigator : IPasskeyNavigator
     /// <param name="window">The app's window, or null before it exists.</param>
     /// <param name="accounts">Builds the Account tab (bam.maui#119), or null to leave it out.</param>
     public SampleNavigator(ServiceRegistry registry, Func<Window?> window, Func<Page>? accounts = null)
+        : this(registry, new AppNavigation(window ?? throw new ArgumentNullException(nameof(window))), accounts)
+    {
+    }
+
+    /// <summary>Creates the navigator over the shell's navigation host.</summary>
+    /// <param name="registry">The registry holding the passkey screens.</param>
+    /// <param name="navigation">The shell's navigation host.</param>
+    /// <param name="accounts">Builds the Account tab (bam.maui#119), or null to leave it out.</param>
+    public SampleNavigator(ServiceRegistry registry, AppNavigation navigation, Func<Page>? accounts = null)
     {
         _accounts = accounts;
         _registry = registry ?? throw new ArgumentNullException(nameof(registry));
-        _window = window ?? throw new ArgumentNullException(nameof(window));
+        _navigation = navigation ?? throw new ArgumentNullException(nameof(navigation));
     }
 
     /// <summary>The page the app opens on.</summary>
@@ -106,9 +116,7 @@ public sealed class SampleNavigator : IPasskeyNavigator
     public Task DeviceApprovalRequestedAsync()
     {
         // The approving screen is pushed on top of the signed-in page, so Back returns to it.
-        Window window = _window() ?? throw new SampleWindowClosedException();
-        INavigation navigation = (window.Page as NavigationPage)?.Navigation ?? throw new SampleWindowClosedException();
-        return navigation.PushAsync(_registry.Get<ApproveDevicePage>());
+        return _navigation.PushAsync(_registry.Get<ApproveDevicePage>());
     }
 
     /// <summary>Shows passkey management on top of the current page.</summary>
@@ -120,12 +128,7 @@ public sealed class SampleNavigator : IPasskeyNavigator
         return from.Navigation.PushAsync(_registry.Get<PasskeyManagementPage>());
     }
 
-    private Task ShowRootAsync(Page page)
-    {
-        // A move with no window to make it in fails, so the library's screen reports a navigation failure instead of
-        // waiting on a move that never happened.
-        Window window = _window() ?? throw new SampleWindowClosedException();
-        window.Page = page;
-        return Task.CompletedTask;
-    }
+    // A move with no window to make it in fails (AppWindowClosedException), so the library's screen reports a navigation
+    // failure instead of waiting on a move that never happened.
+    private Task ShowRootAsync(Page page) => _navigation.ShowRootAsync(page);
 }

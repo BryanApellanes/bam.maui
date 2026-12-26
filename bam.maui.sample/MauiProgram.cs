@@ -1,30 +1,28 @@
 using Bam.DependencyInjection;
 using Bam.Maui.Accounts;
+using Bam.Maui.Hosting;
 using Bam.Maui.Passkeys;
 
 namespace Bam.Maui.Sample;
 
-/// <summary>Builds the sample app: settings, then the passkey client and screens, then the navigation between them.</summary>
+/// <summary>Builds the sample app on the shell (bam.maui#30): the passkey client and screens, then the navigation between them.</summary>
 public static class MauiProgram
 {
     /// <summary>Creates the app.</summary>
     /// <returns>The MAUI app.</returns>
-    public static MauiApp CreateMauiApp()
+    public static MauiApp CreateMauiApp() => BamMauiApp.Create<SampleSettings, SampleApp>(typeof(SampleSettings).Assembly, SampleSettings.ResourceName, Register);
+
+    // The sample's own registrations: the shell has already read and checked the settings.
+    private static void Register(AppStartup<SampleSettings> startup)
     {
-        SampleSettings settings = SampleSettings.ReadBundled();
+        SampleSettings settings = startup.Settings;
         PasskeyConfiguration configuration = settings.ToConfiguration();
-
-        ServiceRegistry registry = new ServiceRegistry();
+        ServiceRegistry registry = startup.Registry;
         registry.AddHttpPasskeyBackend(configuration, settings.ToBackendOptions());
-        SampleNavigator navigator = new SampleNavigator(registry, CurrentWindow, AccountPageFactory(settings, registry));
-
-        MauiAppBuilder builder = MauiApp.CreateBuilder();
-        builder.UseMauiApp<SampleApp>();
-        builder.Services.AddBamPasskeys(registry, configuration);
-        builder.Services.AddBamPasskeyUi(registry, navigator);
-        builder.Services.AddSingleton(navigator);
-        builder.Services.AddSingleton(settings);
-        return builder.Build();
+        SampleNavigator navigator = new SampleNavigator(registry, startup.Navigation, AccountPageFactory(settings, registry));
+        startup.Services.AddBamPasskeys(registry, configuration);
+        startup.Services.AddBamPasskeyUi(registry, navigator);
+        startup.Services.AddSingleton(navigator);
     }
 
     // The Account tab over this device's stores (bam.maui#119), or null when the settings name no level. One tab for the
@@ -56,12 +54,5 @@ public static class MauiProgram
             return DeviceKind.Tablet;
         }
         return idiom == DeviceIdiom.Desktop ? DeviceKind.Computer : DeviceKind.Device;
-    }
-
-    private static Window? CurrentWindow()
-    {
-        // Bam.Application is also a namespace, so MAUI's Application is named in full.
-        IReadOnlyList<Window>? windows = Microsoft.Maui.Controls.Application.Current?.Windows;
-        return windows is { Count: > 0 } ? windows[0] : null;
     }
 }

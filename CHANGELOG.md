@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### A reusable app shell, `bam.maui.hosting` (bam.maui#30)
+
+- **What it is:** the parts of an app's start-up that aren't about passkeys, so a second app (the social app, bam.maui#136) starts the same way as the sample:
+  - `BundledSettings` reads an app's settings strictly: unknown members, repeated keys, trailing commas and numeric enums are refused, and errors name the member, never a value. An app's settings class implements `IAppSettings` (its app name and a `Validate` check).
+  - `build/Bam.Maui.Level.props` picks dev, test or prod (Debug dev, Release prod, `-p:BamAppLevel` to choose) and embeds that level's settings file under one name.
+  - `BamApp` is a one-window app titled with the level's app name, opening on its navigator's start page, or on another page first when an app overrides `FirstPage` (the sample's fixture screens).
+  - `AppNavigation` replaces the window's root or pushes a page on top of it, and throws `AppWindowClosedException` when there's no window.
+  - `BamMauiApp.Create` reads and checks the settings, makes the `ServiceRegistry` and the navigation host, registers them with MAUI, then runs the app's own registrations.
+- **The sample runs on it.** Nothing changes for someone using it: the same window titles, start page, Account item and fixtures. `SampleWindowClosedException` is now the shell's `AppWindowClosedException`. `-p:BamSampleLevel` still works.
+- **Not in the shell:** passkeys, accounts and device keys, which each app wires up itself, and theming, which waits for `bam.theme` (bamtk#549).
+
 ### The sample app has an Account tab (bam.maui#119)
 
 - **Where:** an **Account** item in the sign-in page's toolbar, with no sign-in needed: a profile is this device's keys, not a session. It's there when the settings name an `accountLevel`. Dev and test do; prod leaves it out until adding a second device ships.
