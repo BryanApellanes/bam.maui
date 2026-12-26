@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Packs bam.maui for nuget.org and checks the package before anything is pushed (bam.maui#33).
-#   bash build/pack-nuget.sh <version> <output-dir> [--allow-missing-dependencies]
+#   bash build/pack-nuget.sh <version> <output-dir> [--allow-missing-dependencies] [--locked]
 # Run from the repository root (bam.maui) on a Windows host with the MAUI workload: only Windows builds all four
 # platform targets, and the pack refuses anything less (BAMMAUI002, bam.maui#15).
 # The checks: the version is X.Y.Z or X.Y.Z-preview.N; the package holds lib/net10.0 and a lib folder for android,
@@ -11,13 +11,24 @@
 # and built from the same commit this package compiled against, so an app restores the code that was tested.
 # --allow-missing-dependencies turns a missing or mismatched dependency into a warning, for a dry run before the
 # framework packages are published.  A dependency owned by another account is an error either way.
+# --locked restores from bam.maui/packages.release.lock.json in locked mode, and fails if the file is missing or the pack
+# changed it (bam.maui#111).  The nuget workflow and the build job's release check pass it, with the release's pinned
+# SDK and bamtk; without it, the pack resolves packages freely.
 set -uo pipefail
 
 version="${1:-}"
 out="${2:-}"
-allow_missing="${3:-}"
+allow_missing=""
+locked=""
+for flag in "${@:3}"; do
+  case "$flag" in
+    --allow-missing-dependencies) allow_missing="$flag" ;;
+    --locked) locked="$flag" ;;
+    *) echo "::error::unknown option '$flag'" >&2; exit 2 ;;
+  esac
+done
 if [ -z "$version" ] || [ -z "$out" ]; then
-  echo "usage: build/pack-nuget.sh <version> <output-dir> [--allow-missing-dependencies]" >&2
+  echo "usage: build/pack-nuget.sh <version> <output-dir> [--allow-missing-dependencies] [--locked]" >&2
   exit 2
 fi
 if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-preview\.[0-9]+)?$ ]]; then
@@ -33,9 +44,17 @@ extract() { if [ -x /c/Windows/System32/tar.exe ]; then /c/Windows/System32/tar.
 # mistaken for this one.
 mkdir -p "$out"
 find "$out" -maxdepth 1 -name '*.nupkg' -type f -delete
-if ! dotnet pack bam.maui/bam.maui.csproj -c Release -nologo -p:Version="$version" -o "$out"; then
+lock_args=()
+if [ -n "$locked" ]; then
+  bash "$(dirname "${BASH_SOURCE[0]}")/release-lock.sh" present bam.maui/packages.release.lock.json || exit 1
+  lock_args=(-p:BamMauiPackageLock=true -p:BamMauiLockedRestore=true)
+fi
+if ! dotnet pack bam.maui/bam.maui.csproj -c Release -nologo -p:Version="$version" "${lock_args[@]}" -o "$out"; then
   echo "::error::dotnet pack failed" >&2
   exit 1
+fi
+if [ -n "$locked" ]; then
+  bash "$(dirname "${BASH_SOURCE[0]}")/release-lock.sh" unchanged bam.maui/packages.release.lock.json || exit 1
 fi
 
 # The nuget.org ID: the BamToolkit. prefix the owner chose (owner 2026-12-24); the namespace stays Bam.Maui.Passkeys.
