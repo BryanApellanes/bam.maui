@@ -126,6 +126,10 @@ public sealed class AccountKeyService : IAccountKeyService
     private async Task<ChainPushOutcome> PushOneAsync(IChainPushTarget target, string accountId, IReadOnlyList<byte[]> envelopes, CancellationToken cancellationToken)
     {
         string name = NameOf(target);
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return new ChainPushOutcome(name, null, "The push was cancelled.");
+        }
         // The target's own source, not linked to the caller's token: cancelling it runs the target's callbacks, and they
         // must never run on the caller's thread or inside the wait's timer, where one that throws would end the process
         // and one that blocks would hold the push past its timeout.
@@ -143,6 +147,12 @@ public sealed class AccountKeyService : IAccountKeyService
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested && !push.IsCompleted)
         {
             return new ChainPushOutcome(name, null, "The push was cancelled.");
+        }
+        catch (TimeoutException) when (push.IsCompletedSuccessfully)
+        {
+            // The target answered just as the timer fired: its answer stands.
+            AccountKeyPushResult? late = push.Result;
+            return late is null ? new ChainPushOutcome(name, null, "The target gave no result.") : new ChainPushOutcome(name, late, null);
         }
         catch (TimeoutException) when (!push.IsCompleted)
         {

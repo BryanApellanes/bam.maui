@@ -8,15 +8,18 @@ namespace Bam.Maui.Accounts;
 /// <summary>
 /// An <see cref="IProfileVault"/> over an <see cref="ISecureValueStore"/>. Each profile is one JSON record under
 /// <c>bam.accounts.&lt;level&gt;.profile.&lt;account id&gt;</c>, and the level's index of account ids is under
-/// <c>bam.accounts.&lt;level&gt;.index</c>, so a dev build and a prod build on one device keep apart, as their keys do.
+/// <c>bam.accounts.&lt;level&gt;.index</c> with a backup copy at <c>index.backup</c>, so a dev build and a prod build on
+/// one device keep apart, as their keys do.
 /// <list type="bullet">
 /// <item>Loading and saving make the same checks: the chain verifies with the level's verifier and belongs to the
 /// account and level; both key ids are valid, different, and in the level's key scope; the device key is in the device
-/// key store and is a current device on the chain; the request key is the one the chain lists for that device. So a
-/// damaged or swapped record isn't trusted, and a save never replaces a good record with one that won't load.</item>
-/// <item>An account id is its genesis device key's fingerprint, so a missing or damaged index is rebuilt from the
-/// level's device keys and the records saved for them. A damaged index's text is kept under <c>index.damaged</c>
-/// and is never overwritten by a shorter list it couldn't rebuild.</item>
+/// key store and is a current device on the chain; the request key is the one the chain lists for that device. A key
+/// the OS removed is <see cref="ProfileLoad.KeysUnusable"/>, not bad data. A save never replaces a good record with one
+/// that won't load, nor a newer app's record.</item>
+/// <item>A missing or damaged index is rebuilt from its backup, the ids readable in every damaged copy (each is kept
+/// under <c>index.damaged</c>), and the level's device keys, keeping only ids with a saved record; see
+/// <see cref="ProfileListState"/> for what that can miss. When it can't be completed, nothing is rewritten and a save
+/// throws, so the index never shrinks unseen.</item>
 /// <item>Index updates are serialized per secure store, so several vaults over one store don't lose entries.</item>
 /// </list>
 /// </summary>
@@ -25,7 +28,11 @@ public sealed class ProfileVault : IProfileVault
     /// <summary>The record version this vault writes.</summary>
     public const int CurrentVersion = 1;
 
+    private const int MaxDamagedCopies = 16;
+
     private static readonly ConditionalWeakTable<ISecureValueStore, SemaphoreSlim> Locks = new ConditionalWeakTable<ISecureValueStore, SemaphoreSlim>();
+
+    private static readonly System.Text.RegularExpressions.Regex IdLike = new System.Text.RegularExpressions.Regex("[A-Za-z0-9_:-]{16,128}", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     private readonly ISecureValueStore _store;
     private readonly IDeviceKeyStore _keys;
@@ -77,9 +84,9 @@ public sealed class ProfileVault : IProfileVault
         {
             throw new InvalidOperationException(check.Unavailable);
         }
-        if (check.Unreadable is not null)
+        if (check.Unreadable is not null || check.KeysGone is not null)
         {
-            throw new ArgumentException("The profile wouldn't load: " + check.Unreadable, nameof(profile));
+            throw new ArgumentException("The profile wouldn't load: " + (check.Unreadable ?? check.KeysGone), nameof(profile));
         }
         ProfileRecord record = new ProfileRecord(CurrentVersion, profile.AccountId, profile.Level.ToString(), profile.DeviceLabel,
             new KeyIdRecord(profile.DeviceKey.Scope, profile.DeviceKey.Alias), new KeyIdRecord(profile.RequestKey.Scope, profile.RequestKey.Alias),
@@ -87,18 +94,23 @@ public sealed class ProfileVault : IProfileVault
         await _indexLock.WaitAsync().ConfigureAwait(false);
         try
         {
-            // The record first, then the index. A stop between the two leaves a record the index doesn't list, which the
-            // next rebuild finds through the account's device key.
-            await _store.SetAsync(ProfileKey(profile.AccountId), JsonSerializer.Serialize(record)).ConfigureAwait(false);
+            string? existing = await _store.GetAsync(ProfileKey(profile.AccountId)).ConfigureAwait(false);
+            if (existing is not null && VersionOf(existing) is int version && version > CurrentVersion)
+            {
+                throw new InvalidOperationException("A newer version of the app saved this profile; this version won't overwrite it.");
+            }
             ProfileList current = await ReadOrRebuildIndexAsync().ConfigureAwait(false);
             if (current.State == ProfileListState.Incomplete)
             {
-                throw new InvalidOperationException("The profile index is damaged and the device key store couldn't be read to rebuild it; the profile is saved but not listed.");
+                throw new InvalidOperationException("The profile index can't be completed now (its copies are unusable and the device key store's listing failed); nothing was saved.");
             }
+            // The index first, then the record: a stop between the two leaves an entry that loads as NotFound, never a
+            // record nothing lists.
             if (!current.AccountIds.Contains(profile.AccountId, StringComparer.Ordinal))
             {
                 await WriteIndexAsync(current.AccountIds.Append(profile.AccountId)).ConfigureAwait(false);
             }
+            await _store.SetAsync(ProfileKey(profile.AccountId), JsonSerializer.Serialize(record)).ConfigureAwait(false);
         }
         finally
         {
@@ -126,6 +138,11 @@ public sealed class ProfileVault : IProfileVault
         {
             return new ProfileLoad.NotFound();
         }
+        // The version on its own first: a newer record may change a field's type, which mustn't read as damage.
+        if (VersionOf(json) is int version && version > CurrentVersion)
+        {
+            return new ProfileLoad.SavedByNewerVersion(version);
+        }
         ProfileRecord? record;
         try
         {
@@ -134,10 +151,6 @@ public sealed class ProfileVault : IProfileVault
         catch (Exception ex) when (ex is JsonException or ArgumentException or NotSupportedException)
         {
             return new ProfileLoad.Unreadable("The saved profile isn't valid JSON.");
-        }
-        if (record is not null && record.Version > CurrentVersion)
-        {
-            return new ProfileLoad.SavedByNewerVersion(record.Version);
         }
         if (record is null || record.Version != CurrentVersion || record.DeviceKey is null || record.RequestKey is null || record.Envelopes is null
             || record.DeviceLabel is null || record.DeviceKey.Scope is null || record.DeviceKey.Alias is null || record.RequestKey.Scope is null || record.RequestKey.Alias is null)
@@ -176,6 +189,10 @@ public sealed class ProfileVault : IProfileVault
         {
             return new ProfileLoad.Unreadable(check.Unreadable);
         }
+        if (check.KeysGone is not null)
+        {
+            return new ProfileLoad.KeysUnusable(accountId, chain, check.KeysGone);
+        }
         return new ProfileLoad.Found(new AccountProfile(accountId, _level, deviceKey, requestKey, record.DeviceLabel, chain));
     }
 
@@ -204,14 +221,19 @@ public sealed class ProfileVault : IProfileVault
         try
         {
             // The record first, then the index: a stop between the two leaves an index entry with nothing behind it,
-            // which loads as NotFound, rather than a record nothing lists. A rebuild wouldn't list it either: forgetting a
-            // profile is meant to stick even though its keys stay.
+            // which loads as NotFound. A rebuild keeps only ids with a record, so a forgotten profile doesn't come back,
+            // and the id is scrubbed from the kept damaged copies too.
             bool removed = await _store.RemoveAsync(ProfileKey(accountId)).ConfigureAwait(false);
             ProfileList current = await ReadOrRebuildIndexAsync().ConfigureAwait(false);
             bool listed = current.AccountIds.Contains(accountId, StringComparer.Ordinal);
             if (listed && current.State != ProfileListState.Incomplete)
             {
                 await WriteIndexAsync(current.AccountIds.Where(id => !string.Equals(id, accountId, StringComparison.Ordinal))).ConfigureAwait(false);
+            }
+            List<string> damaged = await ReadDamagedAsync().ConfigureAwait(false);
+            if (damaged.Any(text => text.Contains(accountId, StringComparison.Ordinal)))
+            {
+                await _store.SetAsync(DamagedIndexKey, JsonSerializer.Serialize(damaged.Select(text => text.Replace(accountId, string.Empty, StringComparison.Ordinal)).ToList())).ConfigureAwait(false);
             }
             return removed || listed;
         }
@@ -222,6 +244,8 @@ public sealed class ProfileVault : IProfileVault
     }
 
     private string IndexKey => _prefix + "index";
+
+    private string BackupIndexKey => _prefix + "index.backup";
 
     private string DamagedIndexKey => _prefix + "index.damaged";
 
@@ -289,77 +313,144 @@ public sealed class ProfileVault : IProfileVault
             return null;
         }
         return result.Error?.Category is DeviceKeyErrorCategory.KeyNotFound or DeviceKeyErrorCategory.KeyInvalidated
-            ? Check.Bad("A key the profile names isn't usable on this device.")
+            ? Check.Gone("A key the profile names is gone from this device or was invalidated (" + result.Error.Category + ").")
             : Check.Down("The device key store failed: " + (result.Error?.Category.ToString() ?? "no error") + ".");
     }
 
-    // Reads the index; rebuilds it from the level's device keys when it's missing or damaged. Call under the lock.
+    // Reads the index; rebuilds it when it's missing or damaged. Call under the lock.
     private async Task<ProfileList> ReadOrRebuildIndexAsync()
     {
-        string? json = await _store.GetAsync(IndexKey).ConfigureAwait(false);
-        bool damaged = false;
-        if (json is not null)
+        string? primaryText = await _store.GetAsync(IndexKey).ConfigureAwait(false);
+        List<string>? primary = ParseIndex(primaryText);
+        if (primary is not null)
         {
-            try
+            return new ProfileList(primary, ProfileListState.Listed);
+        }
+        string? backupText = await _store.GetAsync(BackupIndexKey).ConfigureAwait(false);
+        List<string>? backup = ParseIndex(backupText);
+        List<string> damaged = await ReadDamagedAsync().ConfigureAwait(false);
+        bool damagedNow = false;
+        foreach (string? text in new[] { primaryText, backup is null ? backupText : null })
+        {
+            if (text is not null && !damaged.Contains(text, StringComparer.Ordinal))
             {
-                List<string?>? ids = JsonSerializer.Deserialize<List<string?>>(json);
-                if (ids is not null && ids.All(IsAccountId))
-                {
-                    return new ProfileList(ids.Select(id => id!).Distinct(StringComparer.Ordinal).ToList(), ProfileListState.Listed);
-                }
-            }
-            catch (Exception ex) when (ex is JsonException or ArgumentException or NotSupportedException)
-            {
-            }
-            damaged = true;
-            if (await _store.GetAsync(DamagedIndexKey).ConfigureAwait(false) is null)
-            {
-                await _store.SetAsync(DamagedIndexKey, json).ConfigureAwait(false);
+                damaged.Add(text);
+                damagedNow = true;
             }
         }
-        DeviceKeyResult<IReadOnlyList<DeviceKeyInfo>> keys;
+        if (damagedNow)
+        {
+            await _store.SetAsync(DamagedIndexKey, JsonSerializer.Serialize(damaged.TakeLast(MaxDamagedCopies).ToList())).ConfigureAwait(false);
+        }
+
+        List<string> candidates = new List<string>(backup ?? new List<string>());
+        candidates.AddRange(damaged.SelectMany(text => IdLike.Matches(text).Select(match => match.Value)));
+        bool listedKeys = false;
         try
         {
-            keys = await _keys.ListAsync(_scope).ConfigureAwait(false);
+            DeviceKeyResult<IReadOnlyList<DeviceKeyInfo>> keys = await _keys.ListAsync(_scope).ConfigureAwait(false);
+            if (keys.Succeeded && keys.Value is not null)
+            {
+                candidates.AddRange(keys.Value.Select(key => key.Fingerprint));
+                listedKeys = true;
+            }
         }
         catch (Exception)
         {
-            keys = DeviceKeyResult<IReadOnlyList<DeviceKeyInfo>>.Failure(DeviceKeyErrorCategory.PlatformFailure, "threw");
+            // A listing that throws counts as one that failed.
         }
-        if (!keys.Succeeded || keys.Value is null)
+        if (backup is null && !listedKeys)
         {
-            return new ProfileList(Array.Empty<string>(), damaged ? ProfileListState.Incomplete : ProfileListState.Listed);
+            return new ProfileList(Array.Empty<string>(), ProfileListState.Incomplete);
         }
         List<string> found = new List<string>();
-        foreach (DeviceKeyInfo key in keys.Value)
+        foreach (string id in candidates.Where(IsAccountId).Distinct(StringComparer.Ordinal))
         {
-            if (IsAccountId(key.Fingerprint) && !found.Contains(key.Fingerprint, StringComparer.Ordinal)
-                && await _store.GetAsync(ProfileKey(key.Fingerprint)).ConfigureAwait(false) is not null)
+            if (await _store.GetAsync(ProfileKey(id)).ConfigureAwait(false) is not null)
             {
-                found.Add(key.Fingerprint);
+                found.Add(id);
             }
         }
-        if (found.Count == 0 && !damaged)
+        if (found.Count == 0 && primaryText is null && backupText is null)
         {
+            // A new device: nothing saved yet, nothing to rebuild.
             return new ProfileList(found, ProfileListState.Listed);
         }
         await WriteIndexAsync(found).ConfigureAwait(false);
         return new ProfileList(found, ProfileListState.Rebuilt);
     }
 
-    private Task WriteIndexAsync(IEnumerable<string> ids) => _store.SetAsync(IndexKey, JsonSerializer.Serialize(ids.ToList()));
+    private static List<string>? ParseIndex(string? json)
+    {
+        if (json is null)
+        {
+            return null;
+        }
+        try
+        {
+            List<string?>? ids = JsonSerializer.Deserialize<List<string?>>(json);
+            return ids is not null && ids.All(IsAccountId) ? ids.Select(id => id!).Distinct(StringComparer.Ordinal).ToList() : null;
+        }
+        catch (Exception ex) when (ex is JsonException or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    private async Task<List<string>> ReadDamagedAsync()
+    {
+        string? json = await _store.GetAsync(DamagedIndexKey).ConfigureAwait(false);
+        if (json is null)
+        {
+            return new List<string>();
+        }
+        try
+        {
+            return JsonSerializer.Deserialize<List<string?>>(json)?.Where(text => text is not null).Select(text => text!).ToList() ?? new List<string>();
+        }
+        catch (Exception ex) when (ex is JsonException or ArgumentException or NotSupportedException)
+        {
+            // The kept copies are themselves damaged: keep that text as one more copy.
+            return new List<string> { json };
+        }
+    }
+
+    // The record's version, read on its own so a newer record's other fields can't make it look damaged.
+    private static int? VersionOf(string json)
+    {
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(json);
+            return document.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty("Version", out JsonElement version)
+                && version.TryGetInt32(out int value) ? value : null;
+        }
+        catch (Exception ex) when (ex is JsonException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    // The backup first, then the primary: a stop between the two leaves the primary as it was, still readable.
+    private async Task WriteIndexAsync(IEnumerable<string> ids)
+    {
+        string json = JsonSerializer.Serialize(ids.ToList());
+        await _store.SetAsync(BackupIndexKey, json).ConfigureAwait(false);
+        await _store.SetAsync(IndexKey, json).ConfigureAwait(false);
+    }
 
     // Account ids are fingerprints; anything else could reach into another key's name.
     private static bool IsAccountId(string? accountId)
         => !string.IsNullOrEmpty(accountId) && accountId.Length <= 128 && accountId.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or ':');
 
-    private sealed record Check(string? Unreadable, string? Unavailable)
+    private sealed record Check(string? Unreadable, string? Unavailable, string? KeysGone)
     {
-        public static readonly Check Ok = new Check(null, null);
+        public static readonly Check Ok = new Check(null, null, null);
 
-        public static Check Bad(string reason) => new Check(reason, null);
+        public static Check Bad(string reason) => new Check(reason, null, null);
 
-        public static Check Down(string reason) => new Check(null, reason);
+        public static Check Down(string reason) => new Check(null, reason, null);
+
+        public static Check Gone(string reason) => new Check(null, null, reason);
     }
 
     private sealed record KeyIdRecord(string? Scope, string? Alias);

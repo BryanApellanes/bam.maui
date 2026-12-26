@@ -14,7 +14,7 @@ public interface IProfileVault
     /// <param name="profile">The profile; its level and key scope must be the vault's.</param>
     /// <returns>A task that completes when the profile is stored.</returns>
     /// <exception cref="ArgumentException">The profile wouldn't load: another level or scope, invalid or identical key ids, keys that aren't its chain's, or a chain that doesn't verify.</exception>
-    /// <exception cref="InvalidOperationException">The device key store couldn't be read to check the keys.</exception>
+    /// <exception cref="InvalidOperationException">The device key store couldn't be read to check the keys, the index can't be completed, or a newer version of the app saved the existing record.</exception>
     Task SaveAsync(AccountProfile profile);
 
     /// <summary>Loads the profile saved for <paramref name="accountId"/>, checking its chain and keys on the way.</summary>
@@ -24,6 +24,7 @@ public interface IProfileVault
 
     /// <summary>The account ids saved at this vault's level, rebuilding the index if it's missing or damaged.</summary>
     /// <returns>The ids and how complete they are.</returns>
+    /// <exception cref="Exception">Whatever the secure store throws; unlike <see cref="LoadAsync"/>, listing passes store failures on.</exception>
     Task<ProfileList> ListAsync();
 
     /// <summary>Forgets the saved profile for <paramref name="accountId"/>. Its keys stay in the device key store.</summary>

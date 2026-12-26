@@ -6,10 +6,18 @@ public enum ProfileListState
     /// <summary>The level's index was read as saved.</summary>
     Listed,
 
-    /// <summary>The index was missing or damaged and was rebuilt from the level's device keys and saved records.</summary>
+    /// <summary>
+    /// The index was missing or damaged and was rebuilt from its backup copy, the account ids still readable in damaged
+    /// copies, and the level's device keys (an account created on this device has its genesis key's fingerprint as its
+    /// id), keeping only ids that still have a saved record. Complete when the backup was readable; otherwise it can
+    /// miss an account this device joined later whose id isn't readable in a damaged copy.
+    /// </summary>
     Rebuilt,
 
-    /// <summary>The index was damaged and couldn't be rebuilt because the device key store failed; some accounts may be missing. Try again.</summary>
+    /// <summary>
+    /// The index and its backup are both unusable and the device key store's listing failed, so accounts may be
+    /// missing. Nothing was rewritten, and a save throws rather than write a shorter index. Try again.
+    /// </summary>
     Incomplete
 }
 

@@ -126,9 +126,15 @@ public class AccountKeyServiceShould : UnitTestMenuContainer
             IReadOnlyList<ChainPushOutcome> cancelled = patient.PushAsync(made.Profile.AccountId, new[] { made.Genesis.Envelope }, cancel.Token).GetAwaiter().GetResult();
             long cancelledMs = timer.ElapsedMilliseconds;
 
+            // Already cancelled: the target isn't called at all.
+            RecordingPushTarget untouched = RecordingPushTarget.Verifying("untouched", ProcessModes.Dev);
+            using CancellationTokenSource before = new CancellationTokenSource();
+            before.Cancel();
+            ChainPushOutcome early = AccountKit.Service(store, ProcessModes.Dev, untouched).PushAsync(made.Profile.AccountId, new[] { made.Genesis.Envelope }, before.Token).GetAwaiter().GetResult().Single();
+
             return new PushOutcome(pushes.Select(push => push.Target).ToList(), pushes.Select(push => push.Holds).ToList(),
                 pushes.Select(push => push.Failure).ToList(), new[] { first.Calls.Count, broken.Calls.Count, silent.Calls.Count, last.Calls.Count }.ToList(), timedMs,
-                cancelled.Single().Failure, cancelledMs);
+                cancelled.Single().Failure, cancelledMs, early.Failure, untouched.Calls.Count);
         })
         .TheTest
         .ShouldPass<PushOutcome>((because, outcome) =>
@@ -141,6 +147,7 @@ public class AccountKeyServiceShould : UnitTestMenuContainer
             because.ItsTrue($"a target that never answers times out ({outcome.Failures[3]})", outcome.Failures[3] == "The target didn't answer in time.");
             because.ItsTrue($"and doesn't hold up the rest past the timeout ({outcome.TimedMs} ms)", outcome.TimedMs < 5000);
             because.ItsTrue($"cancelling stops the wait on a target that ignores the token ({outcome.CancelledFailure}, {outcome.CancelledMs} ms)", outcome.CancelledFailure == "The push was cancelled." && outcome.CancelledMs < 5000);
+            because.ItsTrue($"a push already cancelled doesn't reach the target ({outcome.EarlyFailure}, {outcome.EarlyCalls} calls)", outcome.EarlyFailure == "The push was cancelled." && outcome.EarlyCalls == 0);
         })
         .SoBeHappy()
         .UnlessItFailed();
@@ -393,7 +400,7 @@ public class AccountKeyServiceShould : UnitTestMenuContainer
 
     private sealed record LabelOutcome(string[] Labels);
 
-    private sealed record PushOutcome(List<string> Targets, List<bool> Holds, List<string?> Failures, List<int> Calls, long TimedMs, string? CancelledFailure, long CancelledMs);
+    private sealed record PushOutcome(List<string> Targets, List<bool> Holds, List<string?> Failures, List<int> Calls, long TimedMs, string? CancelledFailure, long CancelledMs, string? EarlyFailure, int EarlyCalls);
 
     private sealed record FailureOutcome(string Cancelled, int CancelledCreates, int CancelledHeld, string SecondKey, int SecondKeyCreates, int SecondKeyHeld,
         string Software, int SoftwareCreates, string NoPrompt, int NoPromptCreates, string WrongLevel, int WrongLevelHeld, int WrongLevelSigns,

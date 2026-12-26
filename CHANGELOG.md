@@ -15,19 +15,23 @@ Added
   A record that fails is `ProfileLoad.Unreadable` and is left in place. A profile that fails can't be saved, so a good record is never replaced by one that won't load.
 - **Distinct load results:**
   - a store failure is `ProfileLoad.Unavailable` (try again);
-  - a record from a newer app is `ProfileLoad.SavedByNewerVersion` (keep it);
-  - neither is reported as bad data.
+  - a record from a newer app is `ProfileLoad.SavedByNewerVersion` (keep it; the version is read before anything else, and a save won't overwrite it);
+  - a key the OS removed is `ProfileLoad.KeysUnusable`, which carries the account id and verified chain (recover, don't delete);
+  - none of these is reported as bad data.
 - **Index:**
-  - A missing or damaged index is rebuilt from the level's device keys, because an account id is its genesis key's fingerprint. `ProfileList.State` says when it was rebuilt, or is incomplete because the key store failed.
-  - A damaged index's text is kept under `index.damaged` and is never replaced by a shorter list.
-  - Index updates are serialized per secure store.
-- Forgetting a profile leaves its device keys alone, and a rebuilt index doesn't bring the profile back. Deleting the keys is the "delete my profile" step, which comes later.
+  - The index has a backup copy (`index.backup`).
+  - A missing or damaged index is rebuilt from the backup, the account ids still readable in every damaged copy (all kept under `index.damaged`), and the level's device keys (an account created here has its genesis key's fingerprint as its id), keeping only ids with a saved record.
+  - `ProfileList.State` says when the index was rebuilt. A rebuild without a readable backup can miss an account this device joined later, if its id isn't readable in a damaged copy.
+  - When the copies are unusable and the key listing fails, the state is `Incomplete`, nothing is rewritten, and a save throws, so the index never shrinks unseen.
+  - Index updates are serialized per secure store; register one `ISecureValueStore` per underlying storage.
+- Forgetting a profile leaves its device keys alone, scrubs its id from the kept damaged copies, and a rebuilt index doesn't bring the profile back. Deleting the keys is the "delete my profile" step, which comes later.
 - `ISecureValueStore` is the seam the vault stores through, with `InMemorySecureValueStore` for tests. The MAUI `SecureStorage` adapter comes with the account screens.
 
 Changed
 - **Pushes:**
   - Each push target now starts on its own task, so a target that blocks before returning can't hold up the caller or the targets after it.
   - The wait has its own timer. When a push times out or the caller cancels, the target's token is cancelled on the thread pool, so a cancellation callback that throws or blocks can't end the process or hold the push.
+  - A push whose token is already cancelled doesn't reach the target. An answer that arrives just as the timer fires counts as the answer.
 - `PushTimeout` must be at most `AccountKeyServiceOptions.MaxPushTimeout` (about 24.8 days).
 
 ### Creating an account profile in the app (bam.maui#36)

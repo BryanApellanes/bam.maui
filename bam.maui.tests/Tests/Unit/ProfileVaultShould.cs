@@ -47,7 +47,7 @@ public class ProfileVaultShould : UnitTestMenuContainer
             because.ItsTrue($"the level lists the account once, though saved twice ({string.Join(",", outcome.Listed)}, {outcome.State})", outcome.Listed.SequenceEqual(new[] { outcome.AccountId }) && outcome.State == ProfileListState.Listed);
             because.ItsTrue($"it loads ({outcome.Loaded})", outcome.Loaded == nameof(ProfileLoad.Found));
             because.ItsTrue("every field and the whole chain come back", outcome.SameProfile);
-            because.ItsTrue($"the records sit under the level's prefix ({string.Join(",", outcome.Keys)})", outcome.Keys.SequenceEqual(new[] { "bam.accounts.test.index", "bam.accounts.test.profile." + outcome.AccountId }));
+            because.ItsTrue($"the records sit under the level's prefix ({string.Join(",", outcome.Keys)})", outcome.Keys.SequenceEqual(new[] { "bam.accounts.test.index", "bam.accounts.test.index.backup", "bam.accounts.test.profile." + outcome.AccountId }));
             because.ItsTrue($"an unknown account isn't found ({outcome.Unknown})", outcome.Unknown == nameof(ProfileLoad.NotFound));
         })
         .SoBeHappy()
@@ -149,8 +149,9 @@ public class ProfileVaultShould : UnitTestMenuContainer
             bool saveWhileDown = Throws<InvalidOperationException>(() => vault.SaveAsync(profile).GetAwaiter().GetResult());
             keys.FailGet = false;
 
-            store.SetAsync(key, Edit(good, node => node["Version"] = 2)).GetAwaiter().GetResult();
+            store.SetAsync(key, Edit(good, node => { node["Version"] = 2; node["DeviceLabel"] = 7; })).GetAwaiter().GetResult();
             string newer = Describe(vault.LoadAsync(profile.AccountId).GetAwaiter().GetResult());
+            bool newerNotOverwritten = Throws<InvalidOperationException>(() => vault.SaveAsync(profile).GetAwaiter().GetResult());
             store.SetAsync(key, good).GetAwaiter().GetResult();
 
             keys.DeleteAsync(profile.RequestKey).GetAwaiter().GetResult();
@@ -158,7 +159,7 @@ public class ProfileVaultShould : UnitTestMenuContainer
 
             store.SetAsync(key, "{\"Version\":1,\"DeviceLabel\":\"\ud800\"}").GetAwaiter().GetResult();
             string loneSurrogate = Describe(vault.LoadAsync(profile.AccountId).GetAwaiter().GetResult());
-            return new StoreFailureOutcome(throwing, keyStoreDown, saveWhileDown, newer, keyGone, loneSurrogate);
+            return new StoreFailureOutcome(throwing, keyStoreDown, saveWhileDown, newer, newerNotOverwritten, keyGone, loneSurrogate);
         })
         .TheTest
         .ShouldPass<StoreFailureOutcome>((because, outcome) =>
@@ -166,8 +167,9 @@ public class ProfileVaultShould : UnitTestMenuContainer
             because.ItsTrue($"a secure store that throws is unavailable, not unreadable ({outcome.Throwing})", outcome.Throwing == "Unavailable");
             because.ItsTrue($"so is a key store that fails ({outcome.KeyStoreDown})", outcome.KeyStoreDown == "Unavailable");
             because.ItsTrue("and a save can't check the keys then, so it throws InvalidOperationException", outcome.SaveWhileDown);
-            because.ItsTrue($"a newer version's record is kept, not called bad ({outcome.Newer})", outcome.Newer == "SavedByNewerVersion:2");
-            because.ItsTrue($"a key gone from the device makes the profile unreadable ({outcome.KeyGone})", outcome.KeyGone == "Unreadable");
+            because.ItsTrue($"a newer version's record, with a field of another type, is kept, not called bad ({outcome.Newer})", outcome.Newer == "SavedByNewerVersion:2");
+            because.ItsTrue("and a save won't overwrite it", outcome.NewerNotOverwritten);
+            because.ItsTrue($"a key gone from the device is KeysUnusable with the chain to recover from, not bad data ({outcome.KeyGone})", outcome.KeyGone == "KeysUnusable:1");
             because.ItsTrue($"a stored string the JSON reader rejects doesn't throw ({outcome.LoneSurrogate})", outcome.LoneSurrogate == "Unreadable");
         })
         .SoBeHappy()
@@ -219,12 +221,15 @@ public class ProfileVaultShould : UnitTestMenuContainer
             InMemorySecureValueStore store = new InMemorySecureValueStore();
             ProfileVault vault = Vault(store, keys, ProcessModes.Dev);
             vault.SaveAsync(profile).GetAwaiter().GetResult();
+            store.SetAsync("bam.accounts.dev.index", "[\"" + profile.AccountId + "\" oops").GetAwaiter().GetResult();
+            vault.ListAsync().GetAwaiter().GetResult();
             bool first = vault.DeleteAsync(profile.AccountId).GetAwaiter().GetResult();
             bool second = vault.DeleteAsync(profile.AccountId).GetAwaiter().GetResult();
             store.RemoveAsync("bam.accounts.dev.index").GetAwaiter().GetResult();
             ProfileList afterRebuild = vault.ListAsync().GetAwaiter().GetResult();
             return new DeleteOutcome(first, second, afterRebuild.AccountIds.Count, vault.LoadAsync(profile.AccountId).GetAwaiter().GetResult().GetType().Name,
-                store.Keys.Count(key => key.Contains(".profile.", StringComparison.Ordinal)), keys.Held("acct.dev"));
+                store.Keys.Count(key => key.Contains(".profile.", StringComparison.Ordinal)), keys.Held("acct.dev"),
+                (store.GetAsync("bam.accounts.dev.index.damaged").GetAwaiter().GetResult() ?? "").Contains(profile.AccountId, StringComparison.Ordinal));
         })
         .TheTest
         .ShouldPass<DeleteOutcome>((because, outcome) =>
@@ -233,6 +238,7 @@ public class ProfileVaultShould : UnitTestMenuContainer
             because.ItsTrue($"a rebuilt list doesn't bring it back, and it isn't found ({outcome.Listed}, {outcome.Loaded})", outcome.Listed == 0 && outcome.Loaded == nameof(ProfileLoad.NotFound));
             because.ItsTrue($"no record remains ({outcome.Records})", outcome.Records == 0);
             because.ItsTrue($"the device keys are untouched ({outcome.KeysHeld})", outcome.KeysHeld == 2);
+            because.ItsTrue("and its id is scrubbed from the kept damaged copies", !outcome.IdInDamagedCopies);
         })
         .SoBeHappy()
         .UnlessItFailed();
@@ -241,39 +247,55 @@ public class ProfileVaultShould : UnitTestMenuContainer
     [UnitTest]
     public void RebuildALostOrDamagedIndex()
     {
-        When.A<ProfileVaultShould>("saves two profiles, damages the index, lists, saves a third; then damages it with the key store down", () => this, _ =>
+        When.A<ProfileVaultShould>("damages the index around a created and a joined account, twice, then with every source down", () => this, _ =>
         {
             using HardwareLikeStore keys = new HardwareLikeStore();
-            AccountProfile a = Create(keys, ProcessModes.Dev);
-            AccountProfile b = Create(keys, ProcessModes.Dev);
-            AccountProfile c = Create(keys, ProcessModes.Dev);
+            using HardwareLikeStore elsewhere = new HardwareLikeStore();
+            AccountProfile created = Create(keys, ProcessModes.Dev);
+            AccountProfile joined = Joined(keys, elsewhere);
+            AccountProfile third = Create(keys, ProcessModes.Dev);
             InMemorySecureValueStore store = new InMemorySecureValueStore();
             ProfileVault vault = Vault(store, keys, ProcessModes.Dev);
-            vault.SaveAsync(a).GetAwaiter().GetResult();
-            vault.SaveAsync(b).GetAwaiter().GetResult();
+            vault.SaveAsync(created).GetAwaiter().GetResult();
+            vault.SaveAsync(joined).GetAwaiter().GetResult();
+            string[] both = { created.AccountId, joined.AccountId };
+
+            // The primary damaged: the backup brings back both, the joined one included.
             store.SetAsync("bam.accounts.dev.index", "{ not json").GetAwaiter().GetResult();
-            ProfileList rebuilt = vault.ListAsync().GetAwaiter().GetResult();
-            string? keptDamaged = store.GetAsync("bam.accounts.dev.index.damaged").GetAwaiter().GetResult();
-            vault.SaveAsync(c).GetAwaiter().GetResult();
+            ProfileList fromBackup = vault.ListAsync().GetAwaiter().GetResult();
+
+            // Both copies damaged, the joined id still readable in the damaged primary: recovered from the text.
+            store.SetAsync("bam.accounts.dev.index", "[\"" + joined.AccountId + "\", trunc").GetAwaiter().GetResult();
+            store.SetAsync("bam.accounts.dev.index.backup", "garbage").GetAwaiter().GetResult();
+            ProfileList fromText = vault.ListAsync().GetAwaiter().GetResult();
+            string damagedCopies = store.GetAsync("bam.accounts.dev.index.damaged").GetAwaiter().GetResult() ?? "";
+
+            vault.SaveAsync(third).GetAwaiter().GetResult();
             ProfileList afterThird = vault.ListAsync().GetAwaiter().GetResult();
 
-            store.SetAsync("bam.accounts.dev.index", "[\"../x\"]").GetAwaiter().GetResult();
+            // Both copies gone and the key listing down: incomplete, and a save writes nothing.
+            store.RemoveAsync("bam.accounts.dev.index").GetAwaiter().GetResult();
+            store.RemoveAsync("bam.accounts.dev.index.backup").GetAwaiter().GetResult();
             keys.FailList = true;
             ProfileList incomplete = vault.ListAsync().GetAwaiter().GetResult();
-            bool saveRefused = Throws<InvalidOperationException>(() => vault.SaveAsync(a).GetAwaiter().GetResult());
-            string? indexAfter = store.GetAsync("bam.accounts.dev.index").GetAwaiter().GetResult();
+            bool saveRefused = Throws<InvalidOperationException>(() => vault.SaveAsync(created).GetAwaiter().GetResult());
+            bool nothingWritten = store.GetAsync("bam.accounts.dev.index").GetAwaiter().GetResult() is null;
             keys.FailList = false;
-            return new RebuildOutcome(rebuilt.State, rebuilt.AccountIds.OrderBy(id => id).SequenceEqual(new[] { a.AccountId, b.AccountId }.OrderBy(id => id)),
-                keptDamaged == "{ not json", afterThird.AccountIds.Count, afterThird.State, incomplete.State, saveRefused, indexAfter == "[\"../x\"]");
+            ProfileList recovered = vault.ListAsync().GetAwaiter().GetResult();
+            return new RebuildOutcome(fromBackup.State, Same(fromBackup, both), fromText.State, Same(fromText, both),
+                damagedCopies.Contains("not json", StringComparison.Ordinal) && damagedCopies.Contains("trunc", StringComparison.Ordinal) && damagedCopies.Contains("garbage", StringComparison.Ordinal),
+                afterThird.AccountIds.Count, afterThird.State, incomplete.State, saveRefused && nothingWritten, recovered.State, recovered.AccountIds.Count);
         })
         .TheTest
         .ShouldPass<RebuildOutcome>((because, outcome) =>
         {
-            because.ItsTrue($"a damaged index is rebuilt with both saved accounts ({outcome.RebuiltState})", outcome.RebuiltState == ProfileListState.Rebuilt && outcome.RebuiltBoth);
-            because.ItsTrue("the damaged text is kept", outcome.KeptDamaged);
+            because.ItsTrue($"a damaged index comes back from its backup with the joined account ({outcome.BackupState})", outcome.BackupState == ProfileListState.Rebuilt && outcome.BackupBoth);
+            because.ItsTrue($"with both copies damaged, the joined id is read from the damaged text and the created one from its key ({outcome.TextState})", outcome.TextState == ProfileListState.Rebuilt && outcome.TextBoth);
+            because.ItsTrue("every damaged copy is kept, not only the first", outcome.EveryCopyKept);
             because.ItsTrue($"a third save then lists all three ({outcome.AfterThirdCount}, {outcome.AfterThirdState})", outcome.AfterThirdCount == 3 && outcome.AfterThirdState == ProfileListState.Listed);
-            because.ItsTrue($"with the key store down, a damaged index is reported incomplete ({outcome.IncompleteState})", outcome.IncompleteState == ProfileListState.Incomplete);
-            because.ItsTrue("a save then throws rather than writing a shorter index", outcome.SaveRefused && outcome.IndexUntouched);
+            because.ItsTrue($"with both copies gone and the listing down, it says incomplete ({outcome.IncompleteState})", outcome.IncompleteState == ProfileListState.Incomplete);
+            because.ItsTrue("and a save throws without writing a shorter index", outcome.SaveRefusedNothingWritten);
+            because.ItsTrue($"once the listing works, the created accounts come back from their keys ({outcome.RecoveredState}, {outcome.RecoveredCount})", outcome.RecoveredState == ProfileListState.Rebuilt && outcome.RecoveredCount >= 2);
         })
         .SoBeHappy()
         .UnlessItFailed();
@@ -348,11 +370,27 @@ public class ProfileVaultShould : UnitTestMenuContainer
     private static string Describe(ProfileLoad load) => load switch
     {
         ProfileLoad.SavedByNewerVersion newer => "SavedByNewerVersion:" + newer.Version,
+        ProfileLoad.KeysUnusable unusable => "KeysUnusable:" + unusable.Chain.Envelopes.Count,
         _ => load.GetType().Name
     };
 
     private static AccountProfile Create(HardwareLikeStore keys, ProcessModes level)
         => ((AccountCreation.Created)AccountKit.Service(keys, level).CreateAsync(DeviceKind.Phone).GetAwaiter().GetResult()).Profile;
+
+    // A profile for an account created on another device, which this device joined by add-device: its keys are here,
+    // but the account id is the other device's genesis fingerprint, so no key here names it.
+    private static AccountProfile Joined(HardwareLikeStore keys, HardwareLikeStore elsewhere)
+    {
+        AccountProfile origin = Create(elsewhere, ProcessModes.Dev);
+        DeviceKeyInfo device = keys.CreateAsync(new DeviceKeyCreateRequest { Scope = "acct.dev", Access = DeviceKeyAccess.BiometryOrDevicePasscode, MinimumProtection = DeviceKeyProtection.Hardware }).GetAwaiter().GetResult().Value!;
+        DeviceKeyInfo request = keys.CreateAsync(new DeviceKeyCreateRequest { Scope = "acct.dev", Access = DeviceKeyAccess.None, MinimumProtection = DeviceKeyProtection.Hardware }).GetAwaiter().GetResult().Value!;
+        AccountKeyChainAppender appender = new AccountKeyChainAppender(AccountKit.Verifier(ProcessModes.Dev), elsewhere);
+        AccountKeyAppendResult.Appended added = (AccountKeyAppendResult.Appended)appender.AppendAsync(origin.Chain,
+            new AddDeviceOperation(new AccountDeviceKey(device.PublicKeySpki, request.PublicKeySpki, "Phone 2", DeviceKeyProtection.Hardware)), origin.DeviceKey, null).GetAwaiter().GetResult();
+        return new AccountProfile(origin.AccountId, ProcessModes.Dev, device.Id, request.Id, "Phone 2", added.Chain);
+    }
+
+    private static bool Same(ProfileList list, IEnumerable<string> ids) => list.AccountIds.OrderBy(id => id, StringComparer.Ordinal).SequenceEqual(ids.OrderBy(id => id, StringComparer.Ordinal));
 
     private static ProfileVault Vault(ISecureValueStore store, HardwareLikeStore keys, ProcessModes level)
         => new ProfileVault(store, keys, AccountKit.Verifier(level), new AccountKeyServiceOptions { Level = level });
@@ -376,14 +414,14 @@ public class ProfileVaultShould : UnitTestMenuContainer
 
     private sealed record DamageOutcome(List<string> Results, List<bool> LeftInPlace);
 
-    private sealed record StoreFailureOutcome(string Throwing, string KeyStoreDown, bool SaveWhileDown, string Newer, string KeyGone, string LoneSurrogate);
+    private sealed record StoreFailureOutcome(string Throwing, string KeyStoreDown, bool SaveWhileDown, string Newer, bool NewerNotOverwritten, string KeyGone, string LoneSurrogate);
 
     private sealed record SaveRefusalOutcome(List<bool> Refused, bool Unchanged, string Load);
 
-    private sealed record DeleteOutcome(bool First, bool Second, int Listed, string Loaded, int Records, int KeysHeld);
+    private sealed record DeleteOutcome(bool First, bool Second, int Listed, string Loaded, int Records, int KeysHeld, bool IdInDamagedCopies);
 
-    private sealed record RebuildOutcome(ProfileListState RebuiltState, bool RebuiltBoth, bool KeptDamaged, int AfterThirdCount, ProfileListState AfterThirdState,
-        ProfileListState IncompleteState, bool SaveRefused, bool IndexUntouched);
+    private sealed record RebuildOutcome(ProfileListState BackupState, bool BackupBoth, ProfileListState TextState, bool TextBoth, bool EveryCopyKept,
+        int AfterThirdCount, ProfileListState AfterThirdState, ProfileListState IncompleteState, bool SaveRefusedNothingWritten, ProfileListState RecoveredState, int RecoveredCount);
 
     private sealed record BoundsOutcome(string Traversal, bool DeletedOutside, bool OutsideKept, bool SaveRefused, int Indexed);
 }

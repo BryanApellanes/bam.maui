@@ -3,7 +3,8 @@ namespace Bam.Maui.Accounts;
 /// <summary>
 /// Small strings kept where only this app can read them, encrypted at rest by the platform. MAUI's
 /// <c>SecureStorage</c> backs it on a device; <see cref="InMemorySecureValueStore"/> backs tests. It's the seam
-/// <see cref="ProfileVault"/> stores through, so the vault has no platform code.
+/// <see cref="ProfileVault"/> stores through, so the vault has no platform code. Register one instance per underlying
+/// storage: vaults serialize their index updates per <see cref="ISecureValueStore"/> instance.
 /// </summary>
 public interface ISecureValueStore
 {

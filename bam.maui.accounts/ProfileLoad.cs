@@ -30,9 +30,18 @@ public abstract record ProfileLoad
     public sealed record SavedByNewerVersion(int Version) : ProfileLoad;
 
     /// <summary>
+    /// The record and its chain are good, but a key it names is gone from this device or the OS invalidated it (for
+    /// example after the lock screen was turned off). Recover, don't delete: <see cref="Chain"/> is where recovery or
+    /// re-adding this device starts.
+    /// </summary>
+    /// <param name="AccountId">The account id.</param>
+    /// <param name="Chain">The saved chain, verified for the account and level.</param>
+    /// <param name="Reason">Why, for logs; it names no stored value.</param>
+    public sealed record KeysUnusable(string AccountId, Bam.Protocol.Accounts.AccountKeyChain Chain, string Reason) : ProfileLoad;
+
+    /// <summary>
     /// Something is saved but can't be used: it doesn't parse, its chain doesn't verify or belongs to another account or
-    /// level, or its keys aren't this account's keys on this device. The record is left in place for the app to show
-    /// or delete.
+    /// level, or its key ids aren't this account's keys. The record is left in place for the app to show or delete.
     /// </summary>
     /// <param name="Reason">Why, for logs; it names no stored value.</param>
     public sealed record Unreadable(string Reason) : ProfileLoad;
