@@ -289,6 +289,7 @@ public class ProfileVaultShould : UnitTestMenuContainer
 
             // A quote changed to a letter in both copies: the hex id ran into it, and is still found.
             string glued = "[\"" + created.AccountId + "\",\"" + joined.AccountId + "x]";
+            store.RemoveAsync("bam.accounts.dev.index.damaged").GetAwaiter().GetResult();
             store.SetAsync("bam.accounts.dev.index", glued).GetAwaiter().GetResult();
             store.SetAsync("bam.accounts.dev.index.backup", glued).GetAwaiter().GetResult();
             ProfileList fromGlued = vault.ListAsync().GetAwaiter().GetResult();
@@ -307,7 +308,7 @@ public class ProfileVaultShould : UnitTestMenuContainer
             ProfileList recovered = vault.ListAsync().GetAwaiter().GetResult();
             return new RebuildOutcome(fromBackup.State, Same(fromBackup, both), fromText.State, Same(fromText, both),
                 damagedCopies.Contains("not json", StringComparison.Ordinal) && damagedCopies.Contains("trunc", StringComparison.Ordinal) && damagedCopies.Contains("garbage", StringComparison.Ordinal),
-                Same(fromGlued, both), afterThird.AccountIds.Count, afterThird.State, incomplete.State, saveRefused && nothingWritten, recovered.State, recovered.AccountIds.Count);
+                Same(fromGlued, both), afterThird.AccountIds.Count, afterThird.State, incomplete.State, Same(incomplete, both), saveRefused && nothingWritten, recovered.State, recovered.AccountIds.Count);
         })
         .TheTest
         .ShouldPass<RebuildOutcome>((because, outcome) =>
@@ -318,6 +319,7 @@ public class ProfileVaultShould : UnitTestMenuContainer
             because.ItsTrue("an id with a neighbouring character run into it is still found", outcome.GluedBoth);
             because.ItsTrue($"a third save then lists all three ({outcome.AfterThirdCount}, {outcome.AfterThirdState})", outcome.AfterThirdCount == 3 && outcome.AfterThirdState == ProfileListState.Listed);
             because.ItsTrue($"with both copies gone and the listing down, it says incomplete ({outcome.IncompleteState})", outcome.IncompleteState == ProfileListState.Incomplete);
+            because.ItsTrue("and it still lists the ids it found in damaged copies", outcome.IncompleteBoth);
             because.ItsTrue("and a save throws without writing a shorter index", outcome.SaveRefusedNothingWritten);
             because.ItsTrue($"once the listing works, the created accounts come back from their keys ({outcome.RecoveredState}, {outcome.RecoveredCount})", outcome.RecoveredState == ProfileListState.Rebuilt && outcome.RecoveredCount >= 2);
         })
@@ -445,7 +447,7 @@ public class ProfileVaultShould : UnitTestMenuContainer
     private sealed record DeleteOutcome(bool First, bool Second, int Listed, string Loaded, int Records, int KeysHeld, bool IdInDamagedCopies);
 
     private sealed record RebuildOutcome(ProfileListState BackupState, bool BackupBoth, ProfileListState TextState, bool TextBoth, bool EveryCopyKept,
-        bool GluedBoth, int AfterThirdCount, ProfileListState AfterThirdState, ProfileListState IncompleteState, bool SaveRefusedNothingWritten, ProfileListState RecoveredState, int RecoveredCount);
+        bool GluedBoth, int AfterThirdCount, ProfileListState AfterThirdState, ProfileListState IncompleteState, bool IncompleteBoth, bool SaveRefusedNothingWritten, ProfileListState RecoveredState, int RecoveredCount);
 
     private sealed record BoundsOutcome(string Traversal, bool DeletedOutside, bool OutsideKept, bool SaveRefused, int Indexed);
 }

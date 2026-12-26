@@ -30,6 +30,8 @@ public sealed class ProfileVault : IProfileVault
 
     private const int MaxDamagedCopies = 16;
 
+    private const int MaxHexScan = 1024 * 72;
+
     private static readonly ConditionalWeakTable<ISecureValueStore, SemaphoreSlim> Locks = new ConditionalWeakTable<ISecureValueStore, SemaphoreSlim>();
 
     private static readonly System.Text.RegularExpressions.Regex HexId = new System.Text.RegularExpressions.Regex("(?=([0-9a-f]{64}))", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
@@ -349,7 +351,9 @@ public sealed class ProfileVault : IProfileVault
         candidates.AddRange(damaged.SelectMany(text => IdLike.Matches(text).Select(match => match.Value)));
         // Ids are hex fingerprints, so overlapping hex windows also find one whose neighbours ran into it (a changed
         // quote, or "\u0022" in a serialized copy).
-        candidates.AddRange(damaged.SelectMany(text => HexId.Matches(text).Select(match => match.Groups[1].Value)));
+        // Bounded: each window costs a store read, so only the first MaxHexScan characters of a copy get this search
+        // (enough for a full index of 1,024 ids).
+        candidates.AddRange(damaged.SelectMany(text => HexId.Matches(text.Length > MaxHexScan ? text[..MaxHexScan] : text).Select(match => match.Groups[1].Value)));
         bool listedKeys = false;
         try
         {
