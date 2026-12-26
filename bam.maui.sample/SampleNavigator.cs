@@ -12,19 +12,64 @@ public sealed class SampleNavigator : IPasskeyNavigator
 {
     private readonly ServiceRegistry _registry;
     private readonly Func<Window?> _window;
+    private readonly Func<Page>? _accounts;
 
     /// <summary>Creates the navigator.</summary>
     /// <param name="registry">The registry holding the passkey screens.</param>
     /// <param name="window">The app's window, or null before it exists.</param>
-    public SampleNavigator(ServiceRegistry registry, Func<Window?> window)
+    /// <param name="accounts">Builds the Account tab (bam.maui#119), or null to leave it out.</param>
+    public SampleNavigator(ServiceRegistry registry, Func<Window?> window, Func<Page>? accounts = null)
     {
+        _accounts = accounts;
         _registry = registry ?? throw new ArgumentNullException(nameof(registry));
         _window = window ?? throw new ArgumentNullException(nameof(window));
     }
 
     /// <summary>The page the app opens on.</summary>
     /// <returns>The sign-in screen in a navigation page.</returns>
-    public Page StartPage() => new NavigationPage(_registry.Get<PasskeySignInPage>());
+    public Page StartPage()
+    {
+        PasskeySignInPage signIn = _registry.Get<PasskeySignInPage>();
+        AddAccountItem(signIn);
+        return new NavigationPage(signIn);
+    }
+
+    /// <summary>Whether the sample has an Account tab.</summary>
+    public bool HasAccounts => _accounts is not null;
+
+    /// <summary>Opens the Account tab on top of <paramref name="from"/> (bam.maui#119).</summary>
+    /// <param name="from">The page it's opened from.</param>
+    /// <returns>A task that completes when it's shown.</returns>
+    public Task ShowAccountsAsync(Page from)
+    {
+        ArgumentNullException.ThrowIfNull(from);
+        return _accounts is null ? Task.CompletedTask : from.Navigation.PushAsync(_accounts());
+    }
+
+    /// <summary>The toolbar item's text.</summary>
+    public const string AccountItemText = "Account";
+
+    // The Account tab works without signing in: a profile is this device's keys, not a session.
+    private void AddAccountItem(Page page)
+    {
+        if (_accounts is null || page.ToolbarItems.Any(item => item.Text == AccountItemText))
+        {
+            return;
+        }
+        ToolbarItem item = new ToolbarItem { Text = AccountItemText, AutomationId = "AccountTab" };
+        item.Clicked += async (_, _) =>
+        {
+            try
+            {
+                await ShowAccountsAsync(page);
+            }
+            catch (Exception)
+            {
+                // async void: a navigation that fails leaves the user where they were.
+            }
+        };
+        page.ToolbarItems.Add(item);
+    }
 
     /// <inheritdoc />
     public Task SignedInAsync(PasskeySignIn signIn, PasskeyFlow flow)

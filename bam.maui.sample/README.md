@@ -29,6 +29,7 @@ Its brand comes from one settings file per deployment level: the sign-in domain,
 | Signed in | After sign-in or sign-up: the name and handle the server sent | whoiam.is `/account` |
 | Passkeys | Signed in → "Manage passkeys": add, rename, remove, move the account key, start or cancel a recovery | whoiam.is `/account` |
 | Recovery notice | Sign in while a recovery is waiting | whoiam.is `/account` banner |
+| Account (dev and test builds, Android) | The **Account** item in the sign-in page's toolbar; no sign-in needed | none yet (bam.maui#119) |
 
 ## Levels and settings
 Each deployment level is its own relying party, so a passkey made on one level never signs in on another (bam.useraccounts#37). The build picks a level's settings file and package id:
@@ -51,7 +52,15 @@ Unknown keys in a settings file are refused, so a typo fails at start-up instead
 | `accountEndpoint` | `https://<relyingPartyId>/account/` | Where the account endpoints are; must be https on that domain or a subdomain |
 | `askForEmail` | `false` | Whether sign-up asks for an email address |
 | `askForInviteCode` | `false` | Whether sign-up asks for an invite code, for a level whose sign-up is by invite (bam.maui#38) |
+| `accountLevel` | none | `Dev` or `Test`: the level whose account profiles the Account tab holds. Left out, there's no Account tab. The prod file leaves it out until adding a second device ships |
 | `branding` | Passkey Sample, blue | Any `PasskeyBranding` member: `applicationName`, `primaryColor`, `secondaryColor`, `backgroundColor`, `textColor` and the rest |
+
+## Account profiles (bam.maui#119)
+The Account tab creates an account profile on the device's own hardware keys, keeps it across restarts, and deletes it.
+- **Where profiles live:** each record is in MAUI's `SecureStorage` (`MauiSecureValueStore`), and each account's signed chain is a file under the app-data folder's `accounts` directory (`DirectoryAppFileStore`).
+- **Which devices can create one:** one with hardware-backed keys that can ask for a biometric or the passcode. That's Android with a lock screen. On Windows the TPM store can't prompt, so the tab says why instead of offering Create.
+- **Nothing is backed up or transferred.** A profile names keys that can't leave the device, so a copy elsewhere would be useless and confusing. The manifest sets `allowBackup="false"`, and `Platforms/Android/Resources/xml` holds rules that exclude every domain from cloud backup and device-to-device transfer. Without those rules, some Android 12+ devices still transfer data.
+- **For integrators:** if your app turns backup on, exclude the secure store's preferences file and the `accounts` folder from both `<cloud-backup>` and `<device-transfer>`. When MAUI can't decrypt its preferences, it clears them, and the profiles they held are gone from that device.
 
 ## Device-key probe (dev and test builds)
 

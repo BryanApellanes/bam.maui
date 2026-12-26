@@ -2,6 +2,7 @@
   // test: its own relying party, so a test passkey can never sign in on prod (bam.useraccounts#37).
   "relyingPartyId": "test.whoiam.is",
   "accountEndpoint": null,
+  "accountLevel": "Test",
   "askForEmail": false,
   "branding": {
     "applicationName": "Passkey Sample (test)",

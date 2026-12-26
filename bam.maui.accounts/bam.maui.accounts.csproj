@@ -18,7 +18,7 @@
 
 	<ItemGroup>
 		<ProjectReference Include="$(BamFrameworkRoot)bam.encryption\bam.encryption\bam.encryption.csproj" />
-		<ProjectReference Include="$(BamFrameworkRoot)bam.protocol\bam.protocol\bam.protocol.csproj" />
+		<ProjectReference Include="$(BamFrameworkRoot)bam.protocol\bam.protocol.accounts\bam.protocol.accounts.csproj" />
 	</ItemGroup>
 
 </Project>

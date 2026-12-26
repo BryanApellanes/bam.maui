@@ -226,7 +226,13 @@ public sealed class AccountKeyService : IAccountKeyService
         }
     }
 
-    internal static string? Unsupported(DeviceKeyCapabilities capabilities)
+    /// <summary>
+    /// Why a device with these capabilities can't hold an account's keys, or null when it can. <see cref="CreateAsync"/>
+    /// refuses with this reason; a screen can ask first and not offer what would fail.
+    /// </summary>
+    /// <param name="capabilities">The device key store's capabilities.</param>
+    /// <returns>The reason, or null.</returns>
+    public static string? Unsupported(DeviceKeyCapabilities capabilities)
     {
         if (!capabilities.IsSupported)
         {

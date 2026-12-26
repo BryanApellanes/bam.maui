@@ -87,6 +87,7 @@
 	<ItemGroup>
 		<ProjectReference Include="..\bam.maui\bam.maui.csproj" />
 		<ProjectReference Include="..\bam.maui.devicekeys\bam.maui.devicekeys.csproj" />
+		<ProjectReference Include="..\bam.maui.accounts\bam.maui.accounts.csproj" />
 		<ProjectReference Include="$(BamFrameworkRoot)bam.base\bam.base\bam.base.csproj" />
 	</ItemGroup>
 

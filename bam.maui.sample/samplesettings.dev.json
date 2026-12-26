@@ -2,6 +2,7 @@
   // dev: its own relying party, so a dev passkey can never sign in on test or prod (bam.useraccounts#37).
   "relyingPartyId": "dev.whoiam.is",
   "accountEndpoint": null,
+  "accountLevel": "Dev",
   "askForEmail": false,
   "branding": {
     "applicationName": "Passkey Sample (dev)",
