@@ -1,4 +1,6 @@
+using System.Text.Json.Nodes;
 using Bam.DependencyInjection;
+using Bam.Encryption.DeviceKeys;
 using Bam.Maui.Accounts;
 using Bam.Maui.Tests.TestClasses;
 using Bam.Protocol.Accounts;
@@ -8,8 +10,9 @@ namespace Bam.Maui.Tests.Unit;
 
 /// <summary>
 /// Keeping profiles between runs (bam.maui#36, <c>IProfileVault</c>): records round-trip, each level keeps its own,
-/// and a damaged or swapped record loads as Unreadable instead of being trusted. Profiles come from the real
-/// AccountKeyService over bam.protocol's appender and verifier.
+/// a damaged or swapped record or key isn't trusted, a store failure isn't mistaken for bad data, a lost index is
+/// rebuilt from the level's device keys, and a save never replaces a good record with one that won't load. Profiles
+/// come from the real AccountKeyService over bam.protocol's appender and verifier.
 /// </summary>
 [UnitTestMenu("ProfileVault Should", Selector = "pvlt")]
 public class ProfileVaultShould : UnitTestMenuContainer
@@ -19,18 +22,18 @@ public class ProfileVaultShould : UnitTestMenuContainer
     [UnitTest]
     public void SaveListAndLoadAProfile()
     {
-        When.A<ProfileVaultShould>("saves a test-level profile, lists the level, and loads it back", () => this, _ =>
+        When.A<ProfileVaultShould>("saves a test-level profile twice, lists the level, and loads it back", () => this, _ =>
         {
             using HardwareLikeStore keys = new HardwareLikeStore();
             AccountProfile profile = Create(keys, ProcessModes.Test);
             InMemorySecureValueStore store = new InMemorySecureValueStore();
-            ProfileVault vault = Vault(store, ProcessModes.Test);
+            ProfileVault vault = Vault(store, keys, ProcessModes.Test);
             vault.SaveAsync(profile).GetAwaiter().GetResult();
             vault.SaveAsync(profile).GetAwaiter().GetResult();
-            IReadOnlyList<string> listed = vault.ListAsync().GetAwaiter().GetResult();
+            ProfileList listed = vault.ListAsync().GetAwaiter().GetResult();
             ProfileLoad loaded = vault.LoadAsync(profile.AccountId).GetAwaiter().GetResult();
             AccountProfile? back = (loaded as ProfileLoad.Found)?.Profile;
-            return new RoundTripOutcome(listed.ToList(), profile.AccountId, loaded.GetType().Name,
+            return new RoundTripOutcome(listed.AccountIds.ToList(), listed.State, profile.AccountId, loaded.GetType().Name,
                 back is not null && back.AccountId == profile.AccountId && back.Level == profile.Level && back.DeviceKey == profile.DeviceKey
                     && back.RequestKey == profile.RequestKey && back.DeviceLabel == profile.DeviceLabel
                     && back.Chain.Envelopes.Count == profile.Chain.Envelopes.Count
@@ -41,7 +44,7 @@ public class ProfileVaultShould : UnitTestMenuContainer
         .TheTest
         .ShouldPass<RoundTripOutcome>((because, outcome) =>
         {
-            because.ItsTrue($"the level lists the account once, though saved twice ({string.Join(",", outcome.Listed)})", outcome.Listed.SequenceEqual(new[] { outcome.AccountId }));
+            because.ItsTrue($"the level lists the account once, though saved twice ({string.Join(",", outcome.Listed)}, {outcome.State})", outcome.Listed.SequenceEqual(new[] { outcome.AccountId }) && outcome.State == ProfileListState.Listed);
             because.ItsTrue($"it loads ({outcome.Loaded})", outcome.Loaded == nameof(ProfileLoad.Found));
             because.ItsTrue("every field and the whole chain come back", outcome.SameProfile);
             because.ItsTrue($"the records sit under the level's prefix ({string.Join(",", outcome.Keys)})", outcome.Keys.SequenceEqual(new[] { "bam.accounts.test.index", "bam.accounts.test.profile." + outcome.AccountId }));
@@ -60,13 +63,13 @@ public class ProfileVaultShould : UnitTestMenuContainer
             AccountProfile dev = Create(keys, ProcessModes.Dev);
             AccountProfile test = Create(keys, ProcessModes.Test);
             InMemorySecureValueStore store = new InMemorySecureValueStore();
-            ProfileVault devVault = Vault(store, ProcessModes.Dev);
-            ProfileVault testVault = Vault(store, ProcessModes.Test);
+            ProfileVault devVault = Vault(store, keys, ProcessModes.Dev);
+            ProfileVault testVault = Vault(store, keys, ProcessModes.Test);
             devVault.SaveAsync(dev).GetAwaiter().GetResult();
             testVault.SaveAsync(test).GetAwaiter().GetResult();
-            bool refusedOtherLevel = Throws(() => devVault.SaveAsync(test).GetAwaiter().GetResult());
-            return new LevelsOutcome(devVault.ListAsync().GetAwaiter().GetResult().ToList(), testVault.ListAsync().GetAwaiter().GetResult().ToList(), dev.AccountId, test.AccountId,
-                devVault.LoadAsync(test.AccountId).GetAwaiter().GetResult().GetType().Name, refusedOtherLevel);
+            bool refusedOtherLevel = Throws<ArgumentException>(() => devVault.SaveAsync(test).GetAwaiter().GetResult());
+            return new LevelsOutcome(devVault.ListAsync().GetAwaiter().GetResult().AccountIds.ToList(), testVault.ListAsync().GetAwaiter().GetResult().AccountIds.ToList(),
+                dev.AccountId, test.AccountId, devVault.LoadAsync(test.AccountId).GetAwaiter().GetResult().GetType().Name, refusedOtherLevel);
         })
         .TheTest
         .ShouldPass<LevelsOutcome>((because, outcome) =>
@@ -82,18 +85,19 @@ public class ProfileVaultShould : UnitTestMenuContainer
     [UnitTest]
     public void RefuseToTrustADamagedOrSwappedRecord()
     {
-        When.A<ProfileVaultShould>("damages saved records in seven ways and loads each", () => this, _ =>
+        When.A<ProfileVaultShould>("damages saved records in eleven ways and loads each", () => this, _ =>
         {
             using HardwareLikeStore keys = new HardwareLikeStore();
             AccountProfile a = Create(keys, ProcessModes.Test);
             AccountProfile b = Create(keys, ProcessModes.Test);
+            AccountProfile prod = Create(keys, ProcessModes.Prod);
             AccountProfile devProfile = Create(keys, ProcessModes.Dev);
             List<string> results = new List<string>();
             List<bool> leftInPlace = new List<bool>();
-            foreach (Func<string, string, string> damage in Damages(a, b, devProfile))
+            foreach (Func<string, string, string> damage in Damages(a, b, prod, devProfile))
             {
                 InMemorySecureValueStore store = new InMemorySecureValueStore();
-                ProfileVault vault = Vault(store, ProcessModes.Test);
+                ProfileVault vault = Vault(store, keys, ProcessModes.Test);
                 vault.SaveAsync(a).GetAwaiter().GetResult();
                 vault.SaveAsync(b).GetAwaiter().GetResult();
                 string key = "bam.accounts.test.profile." + a.AccountId;
@@ -108,7 +112,11 @@ public class ProfileVaultShould : UnitTestMenuContainer
         .TheTest
         .ShouldPass<DamageOutcome>((because, outcome) =>
         {
-            string[] names = { "not JSON", "a missing field", "an unknown version", "a flipped chain byte", "another account's record", "bad base64", "a dev chain under a test record" };
+            string[] names =
+            {
+                "not JSON", "a missing field", "a flipped chain byte", "another account's record", "bad base64", "a dev chain under a test record",
+                "a prod-scope device key", "an invalid key name", "the same key twice", "another account's request key", "another account's device key"
+            };
             for (int i = 0; i < names.Length; i++)
             {
                 because.ItsTrue($"{names[i]} is unreadable ({outcome.Results[i]})", outcome.Results[i].StartsWith("Unreadable:", StringComparison.Ordinal));
@@ -120,25 +128,109 @@ public class ProfileVaultShould : UnitTestMenuContainer
     }
 
     [UnitTest]
+    public void TellAFailingStoreOrANewerRecordFromABadOne()
+    {
+        When.A<ProfileVaultShould>("loads through a secure store that throws, a key store that fails, after a key is gone, and a newer version's record", () => this, _ =>
+        {
+            using HardwareLikeStore keys = new HardwareLikeStore();
+            AccountProfile profile = Create(keys, ProcessModes.Dev);
+            AwkwardSecureStore store = new AwkwardSecureStore();
+            ProfileVault vault = Vault(store, keys, ProcessModes.Dev);
+            vault.SaveAsync(profile).GetAwaiter().GetResult();
+            string key = "bam.accounts.dev.profile." + profile.AccountId;
+            string good = store.GetAsync(key).GetAwaiter().GetResult()!;
+
+            store.ThrowOnGet = true;
+            string throwing = Describe(vault.LoadAsync(profile.AccountId).GetAwaiter().GetResult());
+            store.ThrowOnGet = false;
+
+            keys.FailGet = true;
+            string keyStoreDown = Describe(vault.LoadAsync(profile.AccountId).GetAwaiter().GetResult());
+            bool saveWhileDown = Throws<InvalidOperationException>(() => vault.SaveAsync(profile).GetAwaiter().GetResult());
+            keys.FailGet = false;
+
+            store.SetAsync(key, Edit(good, node => node["Version"] = 2)).GetAwaiter().GetResult();
+            string newer = Describe(vault.LoadAsync(profile.AccountId).GetAwaiter().GetResult());
+            store.SetAsync(key, good).GetAwaiter().GetResult();
+
+            keys.DeleteAsync(profile.RequestKey).GetAwaiter().GetResult();
+            string keyGone = Describe(vault.LoadAsync(profile.AccountId).GetAwaiter().GetResult());
+
+            store.SetAsync(key, "{\"Version\":1,\"DeviceLabel\":\"\ud800\"}").GetAwaiter().GetResult();
+            string loneSurrogate = Describe(vault.LoadAsync(profile.AccountId).GetAwaiter().GetResult());
+            return new StoreFailureOutcome(throwing, keyStoreDown, saveWhileDown, newer, keyGone, loneSurrogate);
+        })
+        .TheTest
+        .ShouldPass<StoreFailureOutcome>((because, outcome) =>
+        {
+            because.ItsTrue($"a secure store that throws is unavailable, not unreadable ({outcome.Throwing})", outcome.Throwing == "Unavailable");
+            because.ItsTrue($"so is a key store that fails ({outcome.KeyStoreDown})", outcome.KeyStoreDown == "Unavailable");
+            because.ItsTrue("and a save can't check the keys then, so it throws InvalidOperationException", outcome.SaveWhileDown);
+            because.ItsTrue($"a newer version's record is kept, not called bad ({outcome.Newer})", outcome.Newer == "SavedByNewerVersion:2");
+            because.ItsTrue($"a key gone from the device makes the profile unreadable ({outcome.KeyGone})", outcome.KeyGone == "Unreadable");
+            because.ItsTrue($"a stored string the JSON reader rejects doesn't throw ({outcome.LoneSurrogate})", outcome.LoneSurrogate == "Unreadable");
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void RefuseToSaveAProfileThatWouldNotLoad()
+    {
+        When.A<ProfileVaultShould>("saves a good profile, then tries to replace it with five that wouldn't load", () => this, _ =>
+        {
+            using HardwareLikeStore keys = new HardwareLikeStore();
+            AccountProfile a = Create(keys, ProcessModes.Dev);
+            AccountProfile b = Create(keys, ProcessModes.Dev);
+            InMemorySecureValueStore store = new InMemorySecureValueStore();
+            ProfileVault vault = Vault(store, keys, ProcessModes.Dev);
+            vault.SaveAsync(a).GetAwaiter().GetResult();
+            string key = "bam.accounts.dev.profile." + a.AccountId;
+            string before = store.GetAsync(key).GetAwaiter().GetResult()!;
+            AccountProfile[] bad =
+            {
+                a with { Chain = b.Chain },
+                a with { DeviceLabel = "" },
+                a with { RequestKey = a.DeviceKey },
+                a with { RequestKey = b.RequestKey },
+                a with { DeviceKey = new DeviceKeyId("acct.prod", a.DeviceKey.Alias) },
+            };
+            List<bool> refused = bad.Select(profile => Throws<ArgumentException>(() => vault.SaveAsync(profile).GetAwaiter().GetResult())).ToList();
+            return new SaveRefusalOutcome(refused, store.GetAsync(key).GetAwaiter().GetResult() == before, Describe(vault.LoadAsync(a.AccountId).GetAwaiter().GetResult()));
+        })
+        .TheTest
+        .ShouldPass<SaveRefusalOutcome>((because, outcome) =>
+        {
+            because.ItsTrue($"another account's chain, no label, one key twice, another's request key and another scope are all refused ({string.Join(",", outcome.Refused)})", outcome.Refused.All(refused => refused));
+            because.ItsTrue("the good record is untouched", outcome.Unchanged);
+            because.ItsTrue($"and still loads ({outcome.Load})", outcome.Load == "Found");
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
     public void ForgetAProfileButNotItsKeys()
     {
-        When.A<ProfileVaultShould>("deletes a saved profile twice, and checks the device keys", () => this, _ =>
+        When.A<ProfileVaultShould>("deletes a saved profile twice, drops the index, and checks the device keys", () => this, _ =>
         {
             using HardwareLikeStore keys = new HardwareLikeStore();
             AccountProfile profile = Create(keys, ProcessModes.Dev);
             InMemorySecureValueStore store = new InMemorySecureValueStore();
-            ProfileVault vault = Vault(store, ProcessModes.Dev);
+            ProfileVault vault = Vault(store, keys, ProcessModes.Dev);
             vault.SaveAsync(profile).GetAwaiter().GetResult();
             bool first = vault.DeleteAsync(profile.AccountId).GetAwaiter().GetResult();
             bool second = vault.DeleteAsync(profile.AccountId).GetAwaiter().GetResult();
-            return new DeleteOutcome(first, second, vault.ListAsync().GetAwaiter().GetResult().Count, vault.LoadAsync(profile.AccountId).GetAwaiter().GetResult().GetType().Name,
+            store.RemoveAsync("bam.accounts.dev.index").GetAwaiter().GetResult();
+            ProfileList afterRebuild = vault.ListAsync().GetAwaiter().GetResult();
+            return new DeleteOutcome(first, second, afterRebuild.AccountIds.Count, vault.LoadAsync(profile.AccountId).GetAwaiter().GetResult().GetType().Name,
                 store.Keys.Count(key => key.Contains(".profile.", StringComparison.Ordinal)), keys.Held("acct.dev"));
         })
         .TheTest
         .ShouldPass<DeleteOutcome>((because, outcome) =>
         {
             because.ItsTrue($"the first delete forgets it, the second finds nothing ({outcome.First}, {outcome.Second})", outcome.First && !outcome.Second);
-            because.ItsTrue($"it's off the list and not found ({outcome.Listed}, {outcome.Loaded})", outcome.Listed == 0 && outcome.Loaded == nameof(ProfileLoad.NotFound));
+            because.ItsTrue($"a rebuilt list doesn't bring it back, and it isn't found ({outcome.Listed}, {outcome.Loaded})", outcome.Listed == 0 && outcome.Loaded == nameof(ProfileLoad.NotFound));
             because.ItsTrue($"no record remains ({outcome.Records})", outcome.Records == 0);
             because.ItsTrue($"the device keys are untouched ({outcome.KeysHeld})", outcome.KeysHeld == 2);
         })
@@ -147,44 +239,84 @@ public class ProfileVaultShould : UnitTestMenuContainer
     }
 
     [UnitTest]
-    public void StayInsideItsOwnKeysAndSurviveADamagedIndex()
+    public void RebuildALostOrDamagedIndex()
     {
-        When.A<ProfileVaultShould>("tries ids that aren't fingerprints, damages the index, and saves from many threads", () => this, _ =>
+        When.A<ProfileVaultShould>("saves two profiles, damages the index, lists, saves a third; then damages it with the key store down", () => this, _ =>
+        {
+            using HardwareLikeStore keys = new HardwareLikeStore();
+            AccountProfile a = Create(keys, ProcessModes.Dev);
+            AccountProfile b = Create(keys, ProcessModes.Dev);
+            AccountProfile c = Create(keys, ProcessModes.Dev);
+            InMemorySecureValueStore store = new InMemorySecureValueStore();
+            ProfileVault vault = Vault(store, keys, ProcessModes.Dev);
+            vault.SaveAsync(a).GetAwaiter().GetResult();
+            vault.SaveAsync(b).GetAwaiter().GetResult();
+            store.SetAsync("bam.accounts.dev.index", "{ not json").GetAwaiter().GetResult();
+            ProfileList rebuilt = vault.ListAsync().GetAwaiter().GetResult();
+            string? keptDamaged = store.GetAsync("bam.accounts.dev.index.damaged").GetAwaiter().GetResult();
+            vault.SaveAsync(c).GetAwaiter().GetResult();
+            ProfileList afterThird = vault.ListAsync().GetAwaiter().GetResult();
+
+            store.SetAsync("bam.accounts.dev.index", "[\"../x\"]").GetAwaiter().GetResult();
+            keys.FailList = true;
+            ProfileList incomplete = vault.ListAsync().GetAwaiter().GetResult();
+            bool saveRefused = Throws<InvalidOperationException>(() => vault.SaveAsync(a).GetAwaiter().GetResult());
+            string? indexAfter = store.GetAsync("bam.accounts.dev.index").GetAwaiter().GetResult();
+            keys.FailList = false;
+            return new RebuildOutcome(rebuilt.State, rebuilt.AccountIds.OrderBy(id => id).SequenceEqual(new[] { a.AccountId, b.AccountId }.OrderBy(id => id)),
+                keptDamaged == "{ not json", afterThird.AccountIds.Count, afterThird.State, incomplete.State, saveRefused, indexAfter == "[\"../x\"]");
+        })
+        .TheTest
+        .ShouldPass<RebuildOutcome>((because, outcome) =>
+        {
+            because.ItsTrue($"a damaged index is rebuilt with both saved accounts ({outcome.RebuiltState})", outcome.RebuiltState == ProfileListState.Rebuilt && outcome.RebuiltBoth);
+            because.ItsTrue("the damaged text is kept", outcome.KeptDamaged);
+            because.ItsTrue($"a third save then lists all three ({outcome.AfterThirdCount}, {outcome.AfterThirdState})", outcome.AfterThirdCount == 3 && outcome.AfterThirdState == ProfileListState.Listed);
+            because.ItsTrue($"with the key store down, a damaged index is reported incomplete ({outcome.IncompleteState})", outcome.IncompleteState == ProfileListState.Incomplete);
+            because.ItsTrue("a save then throws rather than writing a shorter index", outcome.SaveRefused && outcome.IndexUntouched);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void StayInsideItsOwnKeysAndKeepEveryConcurrentSave()
+    {
+        When.A<ProfileVaultShould>("tries ids that aren't fingerprints, and saves from two vaults over one slow store", () => this, _ =>
         {
             using HardwareLikeStore keys = new HardwareLikeStore();
             InMemorySecureValueStore store = new InMemorySecureValueStore();
-            ProfileVault vault = Vault(store, ProcessModes.Dev);
+            ProfileVault vault = Vault(store, keys, ProcessModes.Dev);
             store.SetAsync("bam.accounts.dev.secret", "x").GetAwaiter().GetResult();
             string traversal = vault.LoadAsync("../secret").GetAwaiter().GetResult().GetType().Name;
             bool deletedOutside = vault.DeleteAsync("../secret").GetAwaiter().GetResult();
-            bool saveRefused = Throws(() => vault.SaveAsync(Create(keys, ProcessModes.Dev) with { AccountId = "a.b" }).GetAwaiter().GetResult());
+            bool saveRefused = Throws<ArgumentException>(() => vault.SaveAsync(Create(keys, ProcessModes.Dev) with { AccountId = "a.b" }).GetAwaiter().GetResult());
 
-            store.SetAsync("bam.accounts.dev.index", "{ not json").GetAwaiter().GetResult();
-            int damagedListed = vault.ListAsync().GetAwaiter().GetResult().Count;
-
-            List<AccountProfile> profiles = Enumerable.Range(0, 12).Select(_ => Create(keys, ProcessModes.Dev)).ToList();
-            Task.WhenAll(profiles.Select(profile => Task.Run(() => vault.SaveAsync(profile)))).GetAwaiter().GetResult();
-            IReadOnlyList<string> listed = vault.ListAsync().GetAwaiter().GetResult();
-            return new BoundsOutcome(traversal, deletedOutside, store.GetAsync("bam.accounts.dev.secret").GetAwaiter().GetResult() == "x", saveRefused, damagedListed,
-                listed.Count, profiles.All(profile => listed.Contains(profile.AccountId)));
+            AwkwardSecureStore slow = new AwkwardSecureStore { DelayMs = 5 };
+            ProfileVault first = Vault(slow, keys, ProcessModes.Dev);
+            ProfileVault second = Vault(slow, keys, ProcessModes.Dev);
+            List<AccountProfile> profiles = Enumerable.Range(0, 10).Select(_ => Create(keys, ProcessModes.Dev)).ToList();
+            Task.WhenAll(profiles.Select((profile, i) => Task.Run(() => (i % 2 == 0 ? first : second).SaveAsync(profile)))).GetAwaiter().GetResult();
+            // Read the index as saved: the key store alone could rebuild a lost entry, which would hide a lost write.
+            string index = slow.GetAsync("bam.accounts.dev.index").GetAwaiter().GetResult() ?? "[]";
+            return new BoundsOutcome(traversal, deletedOutside, store.GetAsync("bam.accounts.dev.secret").GetAwaiter().GetResult() == "x", saveRefused,
+                profiles.Count(profile => index.Contains(profile.AccountId, StringComparison.Ordinal)));
         })
         .TheTest
         .ShouldPass<BoundsOutcome>((because, outcome) =>
         {
             because.ItsTrue($"an id that isn't a fingerprint finds nothing and deletes nothing ({outcome.Traversal}, {outcome.DeletedOutside})", outcome.Traversal == nameof(ProfileLoad.NotFound) && !outcome.DeletedOutside && outcome.OutsideKept);
             because.ItsTrue("and can't be saved", outcome.SaveRefused);
-            because.ItsTrue($"a damaged index reads as empty ({outcome.DamagedListed})", outcome.DamagedListed == 0);
-            because.ItsTrue($"saves from many threads all reach the index ({outcome.Listed})", outcome.Listed == 12 && outcome.AllListed);
+            because.ItsTrue($"two vaults saving at once over one store keep every entry ({outcome.Indexed} of 10)", outcome.Indexed == 10);
         })
         .SoBeHappy()
         .UnlessItFailed();
     }
 
-    private static IEnumerable<Func<string, string, string>> Damages(AccountProfile a, AccountProfile b, AccountProfile devProfile)
+    private static IEnumerable<Func<string, string, string>> Damages(AccountProfile a, AccountProfile b, AccountProfile prod, AccountProfile devProfile)
     {
         yield return (record, _) => "{ not json";
         yield return (record, _) => Edit(record, node => node.Remove("DeviceLabel"));
-        yield return (record, _) => Edit(record, node => node["Version"] = 2);
         yield return (record, _) =>
         {
             byte[] envelope = a.Chain.Envelopes[0].ToArray();
@@ -195,42 +327,63 @@ public class ProfileVaultShould : UnitTestMenuContainer
         yield return (record, _) => Edit(record, node => node["Envelopes"]![0] = "!!!");
         // A dev chain made to look like a's test record: same account id field and level, another level's chain.
         yield return (record, _) => Edit(record, node => node["Envelopes"]![0] = Convert.ToBase64String(devProfile.Chain.Envelopes[0]));
+        yield return (record, _) => Edit(record, node => node["DeviceKey"] = Key(prod.DeviceKey));
+        yield return (record, _) => Edit(record, node => node["DeviceKey"]!["Alias"] = "../X");
+        yield return (record, _) => Edit(record, node => node["RequestKey"] = Key(a.DeviceKey));
+        yield return (record, _) => Edit(record, node => node["RequestKey"] = Key(b.RequestKey));
+        yield return (record, _) => Edit(record, node => node["DeviceKey"] = Key(b.DeviceKey));
     }
+
+    private static JsonObject Key(DeviceKeyId id) => new JsonObject { ["Scope"] = id.Scope, ["Alias"] = id.Alias };
 
     // Edits the parsed record, not its text: the serializer escapes characters such as '+' in base64, so a text
     // replace can silently match nothing and leave the record intact.
-    private static string Edit(string record, Action<System.Text.Json.Nodes.JsonObject> edit)
+    private static string Edit(string record, Action<JsonObject> edit)
     {
-        System.Text.Json.Nodes.JsonObject node = System.Text.Json.Nodes.JsonNode.Parse(record)!.AsObject();
+        JsonObject node = JsonNode.Parse(record)!.AsObject();
         edit(node);
         return node.ToJsonString();
     }
 
+    private static string Describe(ProfileLoad load) => load switch
+    {
+        ProfileLoad.SavedByNewerVersion newer => "SavedByNewerVersion:" + newer.Version,
+        _ => load.GetType().Name
+    };
+
     private static AccountProfile Create(HardwareLikeStore keys, ProcessModes level)
         => ((AccountCreation.Created)AccountKit.Service(keys, level).CreateAsync(DeviceKind.Phone).GetAwaiter().GetResult()).Profile;
 
-    private static ProfileVault Vault(InMemorySecureValueStore store, ProcessModes level) => new ProfileVault(store, AccountKit.Verifier(level), level);
+    private static ProfileVault Vault(ISecureValueStore store, HardwareLikeStore keys, ProcessModes level)
+        => new ProfileVault(store, keys, AccountKit.Verifier(level), new AccountKeyServiceOptions { Level = level });
 
-    private static bool Throws(Action action)
+    private static bool Throws<TException>(Action action) where TException : Exception
     {
         try
         {
             action();
             return false;
         }
-        catch (ArgumentException)
+        catch (TException)
         {
             return true;
         }
     }
 
-    private sealed record RoundTripOutcome(List<string> Listed, string AccountId, string Loaded, bool SameProfile, List<string> Keys, string Unknown);
+    private sealed record RoundTripOutcome(List<string> Listed, ProfileListState State, string AccountId, string Loaded, bool SameProfile, List<string> Keys, string Unknown);
 
     private sealed record LevelsOutcome(List<string> DevList, List<string> TestList, string DevId, string TestId, string DevLoadsTest, bool RefusedOtherLevel);
 
     private sealed record DamageOutcome(List<string> Results, List<bool> LeftInPlace);
 
+    private sealed record StoreFailureOutcome(string Throwing, string KeyStoreDown, bool SaveWhileDown, string Newer, string KeyGone, string LoneSurrogate);
+
+    private sealed record SaveRefusalOutcome(List<bool> Refused, bool Unchanged, string Load);
+
     private sealed record DeleteOutcome(bool First, bool Second, int Listed, string Loaded, int Records, int KeysHeld);
 
-    private sealed record BoundsOutcome(string Traversal, bool DeletedOutside, bool OutsideKept, bool SaveRefused, int DamagedListed, int Listed, bool AllListed);
+    private sealed record RebuildOutcome(ProfileListState RebuiltState, bool RebuiltBoth, bool KeptDamaged, int AfterThirdCount, ProfileListState AfterThirdState,
+        ProfileListState IncompleteState, bool SaveRefused, bool IndexUntouched);
+
+    private sealed record BoundsOutcome(string Traversal, bool DeletedOutside, bool OutsideKept, bool SaveRefused, int Indexed);
 }

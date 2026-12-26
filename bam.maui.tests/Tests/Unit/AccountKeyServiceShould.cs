@@ -188,6 +188,55 @@ public class AccountKeyServiceShould : UnitTestMenuContainer
     }
 
     [UnitTest]
+    public void SurviveTargetsWhoseCancelCallbacksThrowOrBlock()
+    {
+        When.A<AccountKeyServiceShould>("pushes to targets whose cancellation callbacks throw or block, ended by the timeout and then by the caller", () => this, _ =>
+        {
+            using HardwareLikeStore store = new HardwareLikeStore();
+            AccountKeyService probe = AccountKit.Service(store, ProcessModes.Dev);
+            AccountCreation.Created made = (AccountCreation.Created)probe.CreateAsync(DeviceKind.Phone).GetAwaiter().GetResult();
+            byte[][] envelopes = { made.Genesis.Envelope };
+
+            BadCallbackTarget throwsOnTimeout = new BadCallbackTarget(throws: true);
+            BadCallbackTarget blocksOnTimeout = new BadCallbackTarget(throws: false);
+            RecordingPushTarget good = RecordingPushTarget.Verifying("good", ProcessModes.Dev);
+            AccountKeyService timed = AccountKit.Service(store, ProcessModes.Dev, TimeSpan.FromMilliseconds(300), throwsOnTimeout, blocksOnTimeout, good);
+            System.Diagnostics.Stopwatch timer = System.Diagnostics.Stopwatch.StartNew();
+            IReadOnlyList<ChainPushOutcome> byTimeout = timed.PushAsync(made.Profile.AccountId, envelopes).GetAwaiter().GetResult();
+            long timeoutMs = timer.ElapsedMilliseconds;
+
+            BadCallbackTarget throwsOnCancel = new BadCallbackTarget(throws: true);
+            BadCallbackTarget blocksOnCancel = new BadCallbackTarget(throws: false);
+            AccountKeyService patient = AccountKit.Service(store, ProcessModes.Dev, TimeSpan.FromMinutes(5), throwsOnCancel, blocksOnCancel);
+            using CancellationTokenSource cancel = new CancellationTokenSource();
+            Task<IReadOnlyList<ChainPushOutcome>> pending = patient.PushAsync(made.Profile.AccountId, envelopes, cancel.Token);
+            Thread.Sleep(200);
+            timer.Restart();
+            cancel.Cancel();
+            long cancelReturnedMs = timer.ElapsedMilliseconds;
+            IReadOnlyList<ChainPushOutcome> byCancel = pending.GetAwaiter().GetResult();
+            long cancelMs = timer.ElapsedMilliseconds;
+
+            // The callbacks did run, off the push; give the throwing ones time to throw where nothing observes them.
+            bool callbacksRan = new[] { throwsOnTimeout, blocksOnTimeout, throwsOnCancel, blocksOnCancel }.All(target => target.CallbackRan.Task.Wait(TimeSpan.FromSeconds(2)));
+            Thread.Sleep(500);
+            return new CallbackOutcome(timeoutMs, byTimeout.Select(push => push.Failure).ToList(), byTimeout[2].Holds, cancelReturnedMs, cancelMs,
+                byCancel.Select(push => push.Failure).ToList(), callbacksRan);
+        })
+        .TheTest
+        .ShouldPass<CallbackOutcome>((because, outcome) =>
+        {
+            because.ItsTrue($"the timeout ends the push on time though a callback blocks for 3 s ({outcome.TimeoutMs} ms)", outcome.TimeoutMs < 2000);
+            because.ItsTrue($"both bad targets time out and the good one holds ({string.Join("; ", outcome.TimeoutFailures)})", outcome.TimeoutFailures.Take(2).All(failure => failure == "The target didn't answer in time.") && outcome.GoodHolds);
+            because.ItsTrue($"the caller's Cancel returns at once: no target callback runs on its thread ({outcome.CancelReturnedMs} ms)", outcome.CancelReturnedMs < 1000);
+            because.ItsTrue($"and the push ends promptly, both cancelled ({outcome.CancelMs} ms; {string.Join("; ", outcome.CancelFailures)})", outcome.CancelMs < 2000 && outcome.CancelFailures.All(failure => failure == "The push was cancelled."));
+            because.ItsTrue("every target's token was cancelled, and a callback that threw didn't end the process", outcome.CallbacksRan);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
     public void CreateKeysOffTheCallersThread()
     {
         When.A<AccountKeyServiceShould>("creates a profile and records which thread the store's creates ran on", () => this, _ =>
@@ -351,6 +400,8 @@ public class AccountKeyServiceShould : UnitTestMenuContainer
         List<string> Thrown, List<int> ThrownHeld, string CancelThrown, int CancelThrownHeld, int Pushes);
 
     private sealed record BoundOutcome(long ElapsedMs, List<string?> Failures, bool AfterHolds, bool TokenCancelled, bool TooLongRefused);
+
+    private sealed record CallbackOutcome(long TimeoutMs, List<string?> TimeoutFailures, bool GoodHolds, long CancelReturnedMs, long CancelMs, List<string?> CancelFailures, bool CallbacksRan);
 
     private sealed record ThreadOutcome(bool Created, int Caller, List<int> CreateThreads);
 

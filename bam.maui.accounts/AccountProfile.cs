@@ -4,8 +4,8 @@ using Bam.Protocol.Accounts;
 namespace Bam.Maui.Accounts;
 
 /// <summary>
-/// An account as this device holds it: the chain and the store keys that act for it here. The profile vault that keeps
-/// it between runs comes in a later change (bam.maui#36, <c>IProfileVault</c>).
+/// An account as this device holds it: the chain and the store keys that act for it here. <see cref="IProfileVault"/>
+/// keeps it between runs (bam.maui#36).
 /// </summary>
 /// <param name="AccountId">The account id: the genesis device key's fingerprint.</param>
 /// <param name="Level">The level the account was made for: dev, test or prod.</param>

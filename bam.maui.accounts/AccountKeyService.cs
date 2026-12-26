@@ -126,26 +126,27 @@ public sealed class AccountKeyService : IAccountKeyService
     private async Task<ChainPushOutcome> PushOneAsync(IChainPushTarget target, string accountId, IReadOnlyList<byte[]> envelopes, CancellationToken cancellationToken)
     {
         string name = NameOf(target);
-        // The target's token is cancelled at the timeout as well as by the caller, so a target that honours it stops
-        // instead of landing a request nobody waits for.
-        using CancellationTokenSource bounded = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        bounded.CancelAfter(_options.PushTimeout);
+        // The target's own source, not linked to the caller's token: cancelling it runs the target's callbacks, and they
+        // must never run on the caller's thread or inside the wait's timer, where one that throws would end the process
+        // and one that blocks would hold the push past its timeout.
+        CancellationTokenSource targetSource = new CancellationTokenSource();
+        // Task.Run so a target that blocks before returning its task can't hold up the caller or the targets after it.
+        Task<AccountKeyPushResult> push = Task.Run(() => target.PushAsync(accountId, envelopes, targetSource.Token), CancellationToken.None);
         try
         {
-            // Task.Run so a target that blocks before returning its task can't hold up the caller or the targets after
-            // it; WaitAsync so one that ignores its token is still bounded: the service stops waiting, not the target.
-            AccountKeyPushResult? result = await Task.Run(() => target.PushAsync(accountId, envelopes, bounded.Token), CancellationToken.None)
-                .WaitAsync(bounded.Token).ConfigureAwait(false);
+            // Its own timer, so a target that ignores its token is still bounded: the service stops waiting, not the target.
+            AccountKeyPushResult? result = await push.WaitAsync(_options.PushTimeout, cancellationToken).ConfigureAwait(false);
             return result is null
                 ? new ChainPushOutcome(name, null, "The target gave no result.")
                 : new ChainPushOutcome(name, result, null);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested && !push.IsCompleted)
         {
             return new ChainPushOutcome(name, null, "The push was cancelled.");
         }
-        catch (OperationCanceledException) when (bounded.IsCancellationRequested)
+        catch (TimeoutException) when (!push.IsCompleted)
         {
+            // Ours, not one the target threw: a target's own exception means its task has completed.
             return new ChainPushOutcome(name, null, "The target didn't answer in time.");
         }
         catch (Exception ex)
@@ -153,6 +154,37 @@ public sealed class AccountKeyService : IAccountKeyService
             // One target failing never stops the others. The type, not the message: a message can carry a server's
             // text or a URL with a token in it.
             return new ChainPushOutcome(name, null, "The push failed: " + ex.GetType().Name + ".");
+        }
+        finally
+        {
+            if (push.IsCompleted)
+            {
+                targetSource.Dispose();
+            }
+            else
+            {
+                // Tell the target to stop, off this thread and without waiting; its callbacks' failures are observed here.
+                _ = StopTargetAsync(targetSource, push);
+            }
+        }
+    }
+
+    // Cancels an abandoned push's token on the thread pool, observes whatever the callbacks or the push itself throw,
+    // and disposes the source only once the callbacks have run.
+    private static async Task StopTargetAsync(CancellationTokenSource source, Task push)
+    {
+        _ = push.ContinueWith(static task => _ = task.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        try
+        {
+            await Task.Run(source.Cancel).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // A target's callback threw; that's the target's failure, already reported as a timeout or a cancel.
+        }
+        finally
+        {
+            source.Dispose();
         }
     }
 

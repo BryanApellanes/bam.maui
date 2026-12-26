@@ -7,19 +7,24 @@ namespace Bam.Maui.Accounts;
 /// </summary>
 public interface IProfileVault
 {
-    /// <summary>Saves <paramref name="profile"/>, replacing any saved profile with its account id.</summary>
-    /// <param name="profile">The profile; its level must be the vault's.</param>
+    /// <summary>
+    /// Saves <paramref name="profile"/>, replacing any saved profile with its account id. The profile must pass the
+    /// checks <see cref="LoadAsync"/> makes, so a good record is never replaced by one that won't load.
+    /// </summary>
+    /// <param name="profile">The profile; its level and key scope must be the vault's.</param>
     /// <returns>A task that completes when the profile is stored.</returns>
+    /// <exception cref="ArgumentException">The profile wouldn't load: another level or scope, invalid or identical key ids, keys that aren't its chain's, or a chain that doesn't verify.</exception>
+    /// <exception cref="InvalidOperationException">The device key store couldn't be read to check the keys.</exception>
     Task SaveAsync(AccountProfile profile);
 
-    /// <summary>Loads the profile saved for <paramref name="accountId"/>, checking its chain on the way.</summary>
+    /// <summary>Loads the profile saved for <paramref name="accountId"/>, checking its chain and keys on the way.</summary>
     /// <param name="accountId">The account id.</param>
     /// <returns>The result; never thrown.</returns>
     Task<ProfileLoad> LoadAsync(string accountId);
 
-    /// <summary>The account ids saved at this vault's level, in the order they were first saved.</summary>
-    /// <returns>The ids.</returns>
-    Task<IReadOnlyList<string>> ListAsync();
+    /// <summary>The account ids saved at this vault's level, rebuilding the index if it's missing or damaged.</summary>
+    /// <returns>The ids and how complete they are.</returns>
+    Task<ProfileList> ListAsync();
 
     /// <summary>Forgets the saved profile for <paramref name="accountId"/>. Its keys stay in the device key store.</summary>
     /// <param name="accountId">The account id.</param>
