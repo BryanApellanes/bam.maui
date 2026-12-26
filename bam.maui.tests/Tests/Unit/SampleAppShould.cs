@@ -1,5 +1,6 @@
 using System.Text;
 using Bam.DependencyInjection;
+using Bam.Maui.Hosting;
 using Bam.Maui.Passkeys;
 using Bam.Maui.Sample;
 using Bam.Maui.Tests.TestClasses;
@@ -141,7 +142,7 @@ public class SampleAppShould : UnitTestMenuContainer
                 SignedInPage.WhileWindowOpenAsync(() => throw new InvalidOperationException("not a closed window")).GetAwaiter().GetResult();
                 otherSurfaced = false;
             }
-            catch (InvalidOperationException ex) when (ex is not SampleWindowClosedException)
+            catch (InvalidOperationException ex) when (ex is not AppWindowClosedException)
             {
                 otherSurfaced = true;
             }
@@ -221,7 +222,7 @@ public class SampleAppShould : UnitTestMenuContainer
                 new SampleNavigator(registry, () => null).SignInRequestedAsync().GetAwaiter().GetResult();
                 noWindowRefused = false;
             }
-            catch (SampleWindowClosedException)
+            catch (AppWindowClosedException)
             {
                 noWindowRefused = true;
             }

@@ -108,7 +108,7 @@ jobs:
           check() {
             local label="$1"; shift
             local project frameworks
-            for project in bam.maui/bam.maui.csproj bam.maui.devicekeys/bam.maui.devicekeys.csproj; do
+            for project in bam.maui/bam.maui.csproj bam.maui.devicekeys/bam.maui.devicekeys.csproj bam.maui.hosting/bam.maui.hosting.csproj; do
               frameworks=$(dotnet msbuild "$project" -getProperty:TargetFrameworks "$@" | tr -d '\r' | tail -1)
               echo "$project, $label: $frameworks"
               if [ "$frameworks" != "net10.0" ]; then
@@ -125,7 +125,7 @@ jobs:
             # even with the private flag the props set when it is global, must still give net10.0 alone.
             BamMauiAndroidOnLinux=true _BamMauiAndroidOnLinuxIsGlobal=true check "BamMauiAndroidOnLinux and _BamMauiAndroidOnLinuxIsGlobal exported (Linux)"
             # The control: the same opt-in on the command line does add android, so the line above proves the export is ignored.
-            for project in bam.maui/bam.maui.csproj bam.maui.devicekeys/bam.maui.devicekeys.csproj; do
+            for project in bam.maui/bam.maui.csproj bam.maui.devicekeys/bam.maui.devicekeys.csproj bam.maui.hosting/bam.maui.hosting.csproj; do
               frameworks=$(dotnet msbuild "$project" -getProperty:TargetFrameworks -p:BamMauiAndroidOnLinux=true | tr -d '\r' | tail -1)
               echo "$project, -p:BamMauiAndroidOnLinux=true (Linux): $frameworks"
               if [ "$frameworks" != "net10.0;net10.0-android" ]; then
@@ -179,6 +179,7 @@ jobs:
           set -euo pipefail
           dotnet restore bam.maui/bam.maui.csproj -p:SolutionFileName=bamtk.sln
           dotnet restore bam.maui.devicekeys/bam.maui.devicekeys.csproj -p:SolutionFileName=bamtk.sln
+          dotnet restore bam.maui.hosting/bam.maui.hosting.csproj -p:SolutionFileName=bamtk.sln
 
       - name: Restore the library with no switch (Linux has no platform targets)
         if: runner.os == 'Linux'
@@ -188,3 +189,4 @@ jobs:
           set -euo pipefail
           dotnet restore bam.maui/bam.maui.csproj
           dotnet restore bam.maui.devicekeys/bam.maui.devicekeys.csproj
+          dotnet restore bam.maui.hosting/bam.maui.hosting.csproj

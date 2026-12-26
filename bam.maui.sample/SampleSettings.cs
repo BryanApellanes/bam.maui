@@ -1,4 +1,4 @@
-using System.Text.Json;
+using Bam.Maui.Hosting;
 using Bam.Maui.Passkeys;
 
 namespace Bam.Maui.Sample;
@@ -9,22 +9,10 @@ namespace Bam.Maui.Sample;
 /// brand is a second settings file, not a code change.  Unknown members are refused, so a misspelt key fails at start-up
 /// instead of silently falling back to the default.
 /// </summary>
-public sealed class SampleSettings
+public sealed class SampleSettings : IAppSettings
 {
     /// <summary>The name of the bundled settings resource.</summary>
     public const string ResourceName = "samplesettings.json";
-
-    private static readonly JsonSerializerOptions Json = new JsonSerializerOptions
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow,
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = false,
-        // A key given twice is refused rather than the last one silently winning.
-        AllowDuplicateProperties = false,
-        // themeMode reads as its name ("Dark"); numbers, and names that aren't defined, are refused.
-        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter(namingPolicy: null, allowIntegerValues: false) },
-    };
 
     /// <summary>The relying-party id; <c>whoiam.is</c>, the default brand, when the file leaves it out.</summary>
     public string RelyingPartyId { get; set; } = "whoiam.is";
@@ -47,36 +35,25 @@ public sealed class SampleSettings
     /// </summary>
     public ProcessModes? AccountLevel { get; set; }
 
-    /// <summary>Reads settings from JSON.</summary>
+    /// <summary>Reads settings from JSON, with the shell's strict rules (<see cref="BundledSettings"/>).</summary>
     /// <param name="json">The settings document.</param>
     /// <returns>The settings.</returns>
     /// <exception cref="ArgumentException">The document isn't valid settings JSON.</exception>
-    public static SampleSettings Read(Stream json)
-    {
-        ArgumentNullException.ThrowIfNull(json);
-        try
-        {
-            SampleSettings? settings = JsonSerializer.Deserialize<SampleSettings>(json, Json);
-            return settings ?? throw new ArgumentException(ResourceName + " is empty.");
-        }
-        catch (JsonException exception)
-        {
-            // The parser's message names the member and position, never a value.
-            throw new ArgumentException(ResourceName + " is not valid: " + exception.Message, exception);
-        }
-    }
+    public static SampleSettings Read(Stream json) => BundledSettings.Read<SampleSettings>(json, ResourceName);
 
     /// <summary>Reads the settings bundled with the app.</summary>
     /// <returns>The settings.</returns>
     /// <exception cref="InvalidOperationException">The resource is missing from the build.</exception>
-    public static SampleSettings ReadBundled()
+    public static SampleSettings ReadBundled() => BundledSettings.ReadBundled<SampleSettings>(typeof(SampleSettings).Assembly, ResourceName);
+
+    /// <inheritdoc />
+    string IAppSettings.ApplicationName => ToConfiguration().Branding.ApplicationName;
+
+    /// <inheritdoc />
+    void IAppSettings.Validate()
     {
-        using Stream? stream = typeof(SampleSettings).Assembly.GetManifestResourceStream(ResourceName);
-        if (stream is null)
-        {
-            throw new InvalidOperationException(ResourceName + " is not embedded in the app.");
-        }
-        return Read(stream);
+        ToConfiguration();
+        ToBackendOptions();
     }
 
     /// <summary>The passkey configuration these settings describe, validated.</summary>

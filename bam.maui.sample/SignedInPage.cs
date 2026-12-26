@@ -1,3 +1,4 @@
+using Bam.Maui.Hosting;
 using Bam.Maui.Passkeys;
 
 namespace Bam.Maui.Sample;
@@ -85,7 +86,7 @@ public sealed class SignedInPage : ContentPage
             await move();
             return true;
         }
-        catch (SampleWindowClosedException)
+        catch (AppWindowClosedException)
         {
             return false;
         }
