@@ -14,6 +14,7 @@
     <ProjectReference Include="$(BamFrameworkRoot)bam.test\bam.test\bam.test.csproj" />
     <ProjectReference Include="..\bam.maui\bam.maui.csproj" />
     <ProjectReference Include="..\bam.maui.devicekeys\bam.maui.devicekeys.csproj" />
+    <ProjectReference Include="..\bam.maui.accounts\bam.maui.accounts.csproj" />
   </ItemGroup>
 
   <!-- The sample app's platform-free parts, compiled in so its settings and text are tested without a device. -->
