@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Creating an account profile in the app (bam.maui#36)
+
+Added
+- New project `bam.maui.accounts` (`Bam.Maui.Accounts`, net10.0), separate from the passkeys library so a passkey-only app doesn't take bam.protocol.
+- `AccountKeyService.CreateAsync(kind, promptReason)` creates two hardware keys in the level's own scope (`acct.dev`, `acct.test`, `acct.prod`). One asks for a biometric or the passcode and signs chain entries; the other signs requests without a prompt. It signs the genesis entry with one prompt through bam.protocol's `AccountKeyChainAppender` (bam.protocol#276). The keys are created off the caller's thread.
+- The genesis entry carries the level (`AccountKeyServiceOptions.Level`, required) and a neutral device label from `NeutralDeviceLabel` ("Phone 1"), so no friendly name reaches the chain.
+- Creation returns an `AccountCreation` case and never throws, even when the store throws. When it fails, it deletes any key it made. A device without hardware keys, or without both a prompting and a prompt-free key, is `Unsupported` before any key is made.
+- Creation pushes nothing. The app saves the profile, then calls `PushAsync` with the genesis envelope, which sends to every `IChainPushTarget` at once. Each target has a timeout (`PushTimeout`, 15 s by default), and one target failing, hanging or answering nothing doesn't stop or hold up the rest. The push targets themselves (linked domains, the key repository) come later, because where the chain's home is is still open.
+
 ### The nuget package packs from inputs its tag names (bam.maui#111)
 
 Changed
