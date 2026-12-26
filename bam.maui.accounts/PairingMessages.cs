@@ -80,7 +80,7 @@ public sealed record JoinReveal(JoinRequest Request, byte[] Secret)
     public static bool TryParse(string? text, out JoinReveal? reveal)
     {
         reveal = null;
-        RevealRecord? record = PairingText.Decode<RevealRecord>(text, Prefix, 6144);
+        RevealRecord? record = PairingText.Decode<RevealRecord>(text, Prefix, JoinRequest.MaxTextLength * 4 / 3 + 1024);
         if (record is null || record.Secret is null || record.Secret.Length != JoinCode.RandomBytes || !JoinRequest.TryParse(record.Request, out JoinRequest? request))
         {
             return false;

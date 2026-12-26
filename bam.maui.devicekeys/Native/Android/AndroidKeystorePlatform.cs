@@ -379,9 +379,16 @@ internal sealed class AndroidKeystorePlatform : INativeKeyPlatform
             {
                 authenticators |= (int)BiometricManagerAuthenticators.DeviceCredential;
             }
+            // A short fixed title, and the caller's reason as the description: Android 13 and 14 show the title on
+            // one line that scrolls by once, but the description wraps, so a reason's last sentence is never cut off
+            // (bam.maui#116's "Its hardware can't be checked." caveat).
             BiometricPrompt.Builder builder = new BiometricPrompt.Builder(activity)
-                .SetTitle(string.IsNullOrWhiteSpace(promptReason) ? "Confirm it's you" : promptReason)!
+                .SetTitle("Confirm it's you")!
                 .SetAllowedAuthenticators(authenticators)!;
+            if (!string.IsNullOrWhiteSpace(promptReason))
+            {
+                builder.SetDescription(promptReason);
+            }
             if (!policy.AllowsDevicePasscode)
             {
                 // A prompt without the device credential must offer its own way out.

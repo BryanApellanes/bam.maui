@@ -38,11 +38,17 @@ public abstract record DeviceAddition
     /// <summary>The new device is on the chain. Save <see cref="Profile"/>, push the new head, and send the chain to the new device.</summary>
     /// <param name="Profile">This device's profile with the new chain.</param>
     /// <param name="Appended">The add-device entry, envelope and new chain.</param>
-    public sealed record Added(AccountProfile Profile, AccountKeyAppendResult.Appended Appended) : DeviceAddition;
+    /// <param name="Hardware">Whether this device checked the new device's hardware itself (its attestation verified), or took its word.</param>
+    public sealed record Added(AccountProfile Profile, AccountKeyAppendResult.Appended Appended, JoinHardware Hardware) : DeviceAddition;
 
     /// <summary>The join request doesn't answer this invite, or its signature or keys don't check out. Nothing was signed.</summary>
     /// <param name="Reason">Why, to show or log; it repeats nothing from the request.</param>
     public sealed record Rejected(string Reason) : DeviceAddition;
+
+    /// <summary>The new device's attestation couldn't be checked this time (Google's status list couldn't be fetched).
+    /// Nothing was signed, and the invite stays open: the same reveal and code can be tried again.</summary>
+    /// <param name="Reason">Why, to show.</param>
+    public sealed record CheckUnavailable(string Reason) : DeviceAddition;
 
     /// <summary>The chain refused the entry.</summary>
     /// <param name="Refusal">The appender's refusal.</param>

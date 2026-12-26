@@ -28,6 +28,9 @@ namespace Bam.Maui.Accounts;
 /// a cancelled prompt, a refusal or a store failure leaves it open. A join answers one challenge: the same one again gets
 /// the same answer, a different one ends the join. A join answers only on the instance that started it. Keep one instance for the life of the app process (register
 /// it as a singleton); an invite outlived by its instance is simply lost, which at five minutes costs a new QR code.
+/// The new device's key attestation, when its platform gives one, is checked before the existing device's prompt
+/// (bam.maui#116): one that doesn't verify ends the join, and a device that sends none can still join, but the prompt
+/// says its hardware can't be checked (<see cref="JoinHardware"/>), unless the helper was made to require one.
 /// The chain names the new device by <see cref="NeutralDeviceLabel"/> only. Nothing here pushes: the caller saves the
 /// profile and pushes the head, as after creation. Results never throw for what the other device sent; argument
 /// errors from this device's own caller do.
@@ -39,6 +42,8 @@ public sealed class DevicePairing
     private readonly AccountKeyChainVerifier _verifier;
     private readonly AccountKeyServiceOptions _options;
     private readonly TimeProvider _time;
+    private readonly IJoinAttestationVerifier _attestation;
+    private readonly bool _requireAttestation;
     private readonly DetachedSignatureVerifier _signatures = new DetachedSignatureVerifier();
     private readonly Dictionary<string, IssuedInvite> _issued = new Dictionary<string, IssuedInvite>(StringComparer.Ordinal);
     private readonly object _issuedLock = new object();
@@ -56,7 +61,13 @@ public sealed class DevicePairing
     /// <param name="verifier">Verifies chains at the options' level.</param>
     /// <param name="options">The same options as the <see cref="AccountKeyService"/>.</param>
     /// <param name="time">The clock for invites; the system clock when null.</param>
-    public DevicePairing(IDeviceKeyStore store, AccountKeyChainAppender appender, AccountKeyChainVerifier verifier, AccountKeyServiceOptions options, TimeProvider? time = null)
+    /// <param name="attestation">Checks a joining device's key attestation. When null, an <see cref="AndroidJoinAttestationVerifier"/>
+    /// with no status list, which refuses every Android attestation (revocation unchecked): a host that pairs Android
+    /// devices gives one with a <see cref="GoogleAttestationStatusSource"/>.</param>
+    /// <param name="requireAttestation">Refuse a joining device that sends no attestation, instead of letting it join as
+    /// <see cref="JoinHardware.Unverified"/>. For deployments whose devices all attest (Android only).</param>
+    public DevicePairing(IDeviceKeyStore store, AccountKeyChainAppender appender, AccountKeyChainVerifier verifier, AccountKeyServiceOptions options, TimeProvider? time = null,
+        IJoinAttestationVerifier? attestation = null, bool requireAttestation = false)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _appender = appender ?? throw new ArgumentNullException(nameof(appender));
@@ -67,6 +78,8 @@ public sealed class DevicePairing
             throw new ArgumentException("The key scope is empty.", nameof(options));
         }
         _time = time ?? TimeProvider.System;
+        _attestation = attestation ?? new AndroidJoinAttestationVerifier(null, null, _time);
+        _requireAttestation = requireAttestation;
     }
 
     /// <summary>Step 1, on the existing device: an invite for its profile's account.</summary>
@@ -121,25 +134,27 @@ public sealed class DevicePairing
             {
                 return new JoinStart.Unsupported(unsupported);
             }
-            DeviceKeyResult<DeviceKeyInfo> madeDevice = await CreateKeyAsync(DeviceKeyAccess.BiometryOrDevicePasscode, cancellationToken).ConfigureAwait(false);
+            byte[] attestationChallenge = IJoinAttestationVerifier.JoinChallengeFor(invite.AccountId, invite.Level, invite.Nonce);
+            DeviceKeyResult<DeviceKeyInfo> madeDevice = await CreateKeyAsync(DeviceKeyAccess.BiometryOrDevicePasscode, attestationChallenge, cancellationToken).ConfigureAwait(false);
             device = madeDevice.Value;
             if (!madeDevice.Succeeded || device is null)
             {
                 return await FailJoinAsync(madeDevice.Error, device, null).ConfigureAwait(false);
             }
-            DeviceKeyResult<DeviceKeyInfo> madeRequest = await CreateKeyAsync(DeviceKeyAccess.None, cancellationToken).ConfigureAwait(false);
+            DeviceKeyResult<DeviceKeyInfo> madeRequest = await CreateKeyAsync(DeviceKeyAccess.None, null, cancellationToken).ConfigureAwait(false);
             request = madeRequest.Value;
             if (!madeRequest.Succeeded || request is null)
             {
                 return await FailJoinAsync(madeRequest.Error, device, request).ConfigureAwait(false);
             }
-            byte[] payload = JoinRequest.Payload(invite.AccountId, invite.Level, invite.Nonce, device.PublicKeySpki, request.PublicKeySpki, device.Protection, kind);
+            DeviceKeyAttestation? attested = device.Attestation is { Certificates.Count: > 0 and <= JoinRequest.MaxAttestationCertificates } ? device.Attestation : null;
+            byte[] payload = JoinRequest.Payload(invite.AccountId, invite.Level, invite.Nonce, device.PublicKeySpki, request.PublicKeySpki, device.Protection, kind, attested);
             DeviceKeyResult<DeviceKeySignature> signed = await _store.SignAsync(device.Id, payload, promptReason, cancellationToken).ConfigureAwait(false);
             if (!signed.Succeeded || signed.Value is null)
             {
                 return await FailJoinAsync(signed.Error, device, request).ConfigureAwait(false);
             }
-            JoinRequest joinRequest = new JoinRequest(invite.AccountId, invite.Level, invite.Nonce, device.PublicKeySpki, request.PublicKeySpki, device.Protection, kind, signed.Value.Der);
+            JoinRequest joinRequest = new JoinRequest(invite.AccountId, invite.Level, invite.Nonce, device.PublicKeySpki, request.PublicKeySpki, device.Protection, kind, signed.Value.Der, attested);
             AccountDeviceKey listed = new AccountDeviceKey(device.PublicKeySpki, request.PublicKeySpki, string.Empty, device.Protection);
             byte[] secret = System.Security.Cryptography.RandomNumberGenerator.GetBytes(JoinCode.RandomBytes);
             PendingJoin pendingJoin = new PendingJoin(invite, kind, device.Id, request.Id, listed.DeviceFingerprint, listed.RequestFingerprint, joinRequest, secret);
@@ -369,7 +384,52 @@ public sealed class DevicePairing
             return new DeviceAddition.Rejected("This device's saved chain doesn't verify; load the profile again.");
         }
         AccountKeyState state = verified.State;
-        AccountDeviceKey candidate = new AccountDeviceKey(request.DeviceSpki, request.RequestSpki, string.Empty, request.Protection);
+        DeviceKeyProtection protection = request.Protection;
+        JoinHardware hardware;
+        if (request.Attestation is null)
+        {
+            if (_requireAttestation)
+            {
+                return new DeviceAddition.Rejected("This device couldn't prove its keys are in secure hardware: it sent no attestation.");
+            }
+            hardware = JoinHardware.Unverified;
+            promptReason = WithSentence(promptReason, "Its hardware can't be checked.");
+            // Only Android reports StrongBox, and Android attests: a StrongBox claim with no attestation is recorded as
+            // hardware, so "strongbox" on an entry added here always means proved.
+            if (protection > DeviceKeyProtection.Hardware)
+            {
+                protection = DeviceKeyProtection.Hardware;
+            }
+        }
+        else
+        {
+            JoinAttestationVerdict verdict;
+            try
+            {
+                verdict = await _attestation.VerifyAsync(request.Attestation, request.DeviceSpki,
+                    IJoinAttestationVerifier.JoinChallengeFor(request.AccountId, request.Level, request.Nonce), cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return new DeviceAddition.DeviceKeyFailed(new DeviceKeyError(DeviceKeyErrorCategory.Cancelled, "Adding the device was cancelled."));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                verdict = new JoinAttestationVerdict(false, null, "checking its attestation failed (" + ex.GetType().Name + ")");
+            }
+            if (!verdict.Verified && verdict.Retryable)
+            {
+                return new DeviceAddition.CheckUnavailable("This device couldn't check the new device's hardware: " + verdict.Reason + ".");
+            }
+            if (!verdict.Verified || verdict.Protection is null or < DeviceKeyProtection.Hardware)
+            {
+                return new DeviceAddition.Rejected("This device couldn't prove its keys are in secure hardware: " + (verdict.Verified ? "it proved no hardware protection" : verdict.Reason) + ".");
+            }
+            // The chain records what was proved here, not what the device claimed.
+            protection = verdict.Protection.Value;
+            hardware = JoinHardware.Verified;
+        }
+        AccountDeviceKey candidate = new AccountDeviceKey(request.DeviceSpki, request.RequestSpki, string.Empty, protection);
         HashSet<string> held = new HashSet<string>(state.Devices.Keys.Concat(state.Devices.Values.Select(record => record.Key.RequestFingerprint)), StringComparer.Ordinal);
         if (held.Contains(candidate.DeviceFingerprint) || held.Contains(candidate.RequestFingerprint))
         {
@@ -377,7 +437,7 @@ public sealed class DevicePairing
             return new DeviceAddition.Rejected("That device's keys are already on the account.");
         }
         string label = NeutralDeviceLabel.For(request.Kind, state.Devices.Values.Select(record => record.Key.Name));
-        AddDeviceOperation operation = new AddDeviceOperation(new AccountDeviceKey(request.DeviceSpki, request.RequestSpki, label, request.Protection));
+        AddDeviceOperation operation = new AddDeviceOperation(new AccountDeviceKey(request.DeviceSpki, request.RequestSpki, label, protection));
         AccountKeyAppendResult appended;
         try
         {
@@ -394,7 +454,7 @@ public sealed class DevicePairing
         }
         return appended switch
         {
-            AccountKeyAppendResult.Appended added => new DeviceAddition.Added(profile with { Chain = added.Chain }, added),
+            AccountKeyAppendResult.Appended added => new DeviceAddition.Added(profile with { Chain = added.Chain }, added, hardware),
             AccountKeyAppendResult.Refused refused => new DeviceAddition.Refused(refused),
             AccountKeyAppendResult.DeviceKeyFailed failed => new DeviceAddition.DeviceKeyFailed(failed.Error),
             _ => new DeviceAddition.DeviceKeyFailed(new DeviceKeyError(DeviceKeyErrorCategory.InvalidRequest, "The appender failed without saying why."))
@@ -495,6 +555,13 @@ public sealed class DevicePairing
         public byte[]? Challenge { get; set; }
     }
 
+    // The caller's reason, then another sentence: a full stop between them when the reason has none.
+    private static string WithSentence(string reason, string sentence)
+    {
+        string trimmed = reason.TrimEnd();
+        return trimmed + (trimmed.EndsWith('.') || trimmed.EndsWith('?') || trimmed.EndsWith('!') ? " " : ". ") + sentence;
+    }
+
     private bool SignatureVerifies(JoinRequest request)
     {
         try
@@ -509,13 +576,14 @@ public sealed class DevicePairing
         }
     }
 
-    private Task<DeviceKeyResult<DeviceKeyInfo>> CreateKeyAsync(DeviceKeyAccess access, CancellationToken cancellationToken)
+    private Task<DeviceKeyResult<DeviceKeyInfo>> CreateKeyAsync(DeviceKeyAccess access, byte[]? attestationChallenge, CancellationToken cancellationToken)
     {
         DeviceKeyCreateRequest request = new DeviceKeyCreateRequest
         {
             Scope = _options.EffectiveScope,
             Access = access,
-            MinimumProtection = DeviceKeyProtection.Hardware
+            MinimumProtection = DeviceKeyProtection.Hardware,
+            AttestationChallenge = attestationChallenge
         };
         return Task.Run(() => _store.CreateAsync(request, cancellationToken), cancellationToken);
     }

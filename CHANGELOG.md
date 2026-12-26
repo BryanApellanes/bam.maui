@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Pairing checks a joining device's key attestation (bam.maui#116)
+
+- **Why:** a joining device used to say how its keys were held, and the chain recorded that as it was said.
+- **The joining device:** creates its device key with an attestation challenge made from the invite's account, level and nonce (`IJoinAttestationVerifier.JoinChallengeFor`). It carries the platform's attestation in `JoinRequest.Attestation`, inside the signed payload and the commitment. The join payload is now `bam.maui.join.v2`.
+- **The existing device:** checks the attestation before its own prompt, with bam.encryption's Android verifier (`AndroidJoinAttestationVerifier`).
+  - One that doesn't verify ends the join: "This device couldn't prove its keys are in secure hardware: …".
+  - The chain records the protection proved, not the one claimed.
+  - `DeviceAddition.Added.Hardware` says `Verified`.
+- **A device with no attestation** (Windows and Apple for now) still joins as `Unverified`, and the existing device's prompt adds "Its hardware can't be checked." A helper made with `requireAttestation: true` refuses it instead. Nothing tells an Android device from one that can't attest, so an Android device that leaves its attestation out is treated the same way.
+- **Revocation:** Google's status list is required by default. `GoogleAttestationStatusSource` fetches it from `https://android.googleapis.com/attestation/status`, keeps it 12 hours, and falls back to a copy under a day old when a fetch fails. With no source, every Android attestation is refused, so a host that pairs Android devices passes one to `DevicePairing`.
+- **Size:** a real Android chain is 4–6 KB of DER, which makes a join request 8–11 KB of text and a reveal 11–15 KB. `JoinRequest` text may now be up to 24 KB, and a reveal up to about 33 KB. That's more than one QR code holds. Carrying it is the transport's job (bam.maui#117's relay, or a multi-part QR code).
+- **A check that can't be made** (Google's list couldn't be fetched) returns `DeviceAddition.CheckUnavailable`: nothing is signed, the invite stays open, and the same code can be tried again. Code that switches on `DeviceAddition` has a new case.
+- **An unattested StrongBox claim** is recorded as `Hardware`; only a verified attestation records more.
+- **Android's signing prompt** now has the fixed title "Confirm it's you" and shows the reason as its description, which wraps. This applies to every signing prompt in `bam.maui.devicekeys`, not only pairing.
+
 ### A reusable app shell, `bam.maui.hosting` (bam.maui#30)
 
 - **What it is:** the parts of an app's start-up that aren't about passkeys, so a second app (the social app, bam.maui#136) starts the same way as the sample:
