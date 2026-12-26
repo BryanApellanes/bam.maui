@@ -458,7 +458,7 @@ public sealed class ProfileVault : IProfileVault
     }
 
     // Account ids are fingerprints; anything else could reach into another key's name.
-    private static bool IsAccountId(string? accountId)
+    internal static bool IsAccountId(string? accountId)
         => !string.IsNullOrEmpty(accountId) && accountId.Length <= 128 && accountId.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or ':');
 
     private sealed record Check(string? Unreadable, string? Unavailable, string? KeysGone)
