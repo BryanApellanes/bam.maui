@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Checks checkout-bamtk-pin.sh against a throwaway bamtk-like repository: a merged pin is checked out; a commit off the
+# branch, a short id, an unknown commit and a missing file are refused and leave the checkout where it was.
+set -uo pipefail
+
+script="$(cd "$(dirname "$0")" && pwd)/checkout-bamtk-pin.sh"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+git() { command git -c user.name=test -c user.email=test@example.invalid -c init.defaultBranch=bamtk -c advice.detachedHead=false "$@"; }
+
+git init -q "$work/origin"
+(cd "$work/origin" && git commit -q --allow-empty -m a && git commit -q --allow-empty -m b \
+  && git checkout -q -b side && git commit -q --allow-empty -m off-branch && git checkout -q bamtk && git commit -q --allow-empty -m c)
+merged=$(git -C "$work/origin" rev-parse bamtk~1)
+side=$(git -C "$work/origin" rev-parse side)
+git clone -q --depth 1 --branch bamtk "file://$work/origin" "$work/bamtk"
+tip=$(git -C "$work/bamtk" rev-parse HEAD)
+
+passed=0; failed=0
+check() { if [ "$2" = "$3" ]; then passed=$((passed + 1)); else failed=$((failed + 1)); echo "FAILED: $1 (got '$2', want '$3')"; fi; }
+run() { printf '%s\n' "$1" > "$work/pin"; (cd "$work/bamtk" && bash "$script" "$work/pin") > "$work/out" 2>&1; echo $?; }
+
+check "an off-branch commit is refused" "$(run "$side")" 1
+check "  with a reason" "$(grep -c "isn't on bamtk's bamtk branch" "$work/out")" 1
+check "  and the checkout doesn't move" "$(git -C "$work/bamtk" rev-parse HEAD)" "$tip"
+check "a short id is refused" "$(run "${merged:0:12}")" 1
+check "an unknown commit is refused" "$(run 0123456789abcdef0123456789abcdef01234567)" 1
+rm -f "$work/pin"
+check "a missing file is refused" "$( (cd "$work/bamtk" && bash "$script" "$work/pin") > /dev/null 2>&1; echo $?)" 1
+check "a merged commit is checked out, from a shallow clone" "$(run "$merged")" 0
+check "  at the pin" "$(git -C "$work/bamtk" rev-parse HEAD)" "$merged"
+printf '%s\r\n' "$tip" > "$work/pin"
+check "a CRLF file is read" "$( (cd "$work/bamtk" && bash "$script" "$work/pin") > /dev/null 2>&1; echo $?)" 0
+
+echo "checkout-bamtk-pin: $passed passed, $failed failed"
+[ "$failed" = 0 ]
