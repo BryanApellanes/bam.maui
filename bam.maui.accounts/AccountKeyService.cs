@@ -46,9 +46,9 @@ public sealed class AccountKeyService : IAccountKeyService
         {
             throw new ArgumentException("The key scope is empty.", nameof(options));
         }
-        if (_options.PushTimeout <= TimeSpan.Zero)
+        if (_options.PushTimeout <= TimeSpan.Zero || _options.PushTimeout > AccountKeyServiceOptions.MaxPushTimeout)
         {
-            throw new ArgumentException("The push timeout must be positive.", nameof(options));
+            throw new ArgumentException("The push timeout must be positive and at most " + AccountKeyServiceOptions.MaxPushTimeout + ".", nameof(options));
         }
     }
 
@@ -123,30 +123,92 @@ public sealed class AccountKeyService : IAccountKeyService
         };
     }
 
+    // A finished push's own outcome. The type, not the message: a message can carry a server's text or a URL with a
+    // token in it. One target failing never stops the others.
+    private static ChainPushOutcome Completed(string name, Task<AccountKeyPushResult> push)
+    {
+        if (push.IsCompletedSuccessfully)
+        {
+            AccountKeyPushResult? result = push.Result;
+            return result is null ? new ChainPushOutcome(name, null, "The target gave no result.") : new ChainPushOutcome(name, result, null);
+        }
+        if (push.IsCanceled)
+        {
+            return new ChainPushOutcome(name, null, "The push failed: TaskCanceledException.");
+        }
+        Exception failure = push.Exception?.InnerException ?? (Exception?)push.Exception ?? new InvalidOperationException();
+        return new ChainPushOutcome(name, null, "The push failed: " + failure.GetType().Name + ".");
+    }
+
     private async Task<ChainPushOutcome> PushOneAsync(IChainPushTarget target, string accountId, IReadOnlyList<byte[]> envelopes, CancellationToken cancellationToken)
     {
         string name = NameOf(target);
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return new ChainPushOutcome(name, null, "The push was cancelled.");
+        }
+        // The target's own source, not linked to the caller's token: cancelling it runs the target's callbacks, and they
+        // must never run on the caller's thread or inside the wait's timer, where one that throws would end the process
+        // and one that blocks would hold the push past its timeout.
+        CancellationTokenSource targetSource = new CancellationTokenSource();
+        // Task.Run so a target that blocks before returning its task can't hold up the caller or the targets after it.
+        Task<AccountKeyPushResult> push = Task.Run(() => target.PushAsync(accountId, envelopes, targetSource.Token), CancellationToken.None);
         try
         {
-            // WaitAsync bounds a target that ignores the token: it stops waiting, not the target.
-            AccountKeyPushResult? result = await target.PushAsync(accountId, envelopes, cancellationToken).WaitAsync(_options.PushTimeout, cancellationToken).ConfigureAwait(false);
+            // Its own timer, so a target that ignores its token is still bounded: the service stops waiting, not the target.
+            AccountKeyPushResult? result = await push.WaitAsync(_options.PushTimeout, cancellationToken).ConfigureAwait(false);
             return result is null
                 ? new ChainPushOutcome(name, null, "The target gave no result.")
                 : new ChainPushOutcome(name, result, null);
         }
-        catch (TimeoutException)
+        catch (Exception) when (push.IsCompleted)
         {
-            return new ChainPushOutcome(name, null, "The target didn't answer in time.");
+            // The target finished, whatever the wait threw (its own exception, or our timer or the caller's cancel
+            // firing just as it finished): its own outcome stands.
+            return Completed(name, push);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             return new ChainPushOutcome(name, null, "The push was cancelled.");
         }
+        catch (TimeoutException)
+        {
+            return new ChainPushOutcome(name, null, "The target didn't answer in time.");
+        }
         catch (Exception ex)
         {
-            // One target failing never stops the others. The type, not the message: a message can carry a server's
-            // text or a URL with a token in it.
             return new ChainPushOutcome(name, null, "The push failed: " + ex.GetType().Name + ".");
+        }
+        finally
+        {
+            if (push.IsCompleted)
+            {
+                targetSource.Dispose();
+            }
+            else
+            {
+                // Tell the target to stop, off this thread and without waiting; its callbacks' failures are observed here.
+                _ = StopTargetAsync(targetSource, push);
+            }
+        }
+    }
+
+    // Cancels an abandoned push's token on the thread pool, observes whatever the callbacks or the push itself throw,
+    // and disposes the source only once the callbacks have run.
+    private static async Task StopTargetAsync(CancellationTokenSource source, Task push)
+    {
+        _ = push.ContinueWith(static task => _ = task.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        try
+        {
+            await Task.Run(source.Cancel).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // A target's callback threw; that's the target's failure, already reported as a timeout or a cancel.
+        }
+        finally
+        {
+            source.Dispose();
         }
     }
 

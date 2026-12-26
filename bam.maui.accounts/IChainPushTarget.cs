@@ -15,7 +15,8 @@ public interface IChainPushTarget
     /// <summary>Sends the envelopes since the target's last known head.</summary>
     /// <param name="accountId">The account id: the genesis device key's fingerprint.</param>
     /// <param name="envelopes">The new envelopes, oldest first; for a new account, the genesis envelope alone.</param>
-    /// <param name="cancellationToken">Cancels the push.</param>
+    /// <param name="cancellationToken">Cancelled when the caller cancels or the push timeout passes; honour it, since a
+    /// push that runs on afterwards may still land after it was reported as failed.</param>
     /// <returns>What the target made of them.</returns>
     Task<AccountKeyPushResult> PushAsync(string accountId, IReadOnlyList<byte[]> envelopes, CancellationToken cancellationToken = default);
 }

@@ -27,6 +27,8 @@ internal sealed class HardwareLikeStore : IDeviceKeyStore, IDisposable
 
     public List<DeviceKeyCreateRequest> Requests { get; } = new List<DeviceKeyCreateRequest>();
 
+    public List<int> CreateThreads { get; } = new List<int>();
+
     public DeviceKeyError? FailSign { get; set; }
 
     public int? FailCreateNumber { get; set; }
@@ -61,6 +63,7 @@ internal sealed class HardwareLikeStore : IDeviceKeyStore, IDisposable
     {
         Creates++;
         Requests.Add(request);
+        CreateThreads.Add(Environment.CurrentManagedThreadId);
         MaybeThrow("create" + Creates);
         if (FailCreateNumber == Creates)
         {
@@ -88,11 +91,22 @@ internal sealed class HardwareLikeStore : IDeviceKeyStore, IDisposable
     public async Task<DeviceKeyResult<DeviceKeyInfo>> GetAsync(DeviceKeyId id, CancellationToken cancellationToken = default)
     {
         MaybeThrow("get");
+        if (FailGet)
+        {
+            return DeviceKeyResult<DeviceKeyInfo>.Failure(DeviceKeyErrorCategory.PlatformFailure, "told to fail");
+        }
         DeviceKeyResult<DeviceKeyInfo> found = await _inner.GetAsync(id, cancellationToken);
         return found.Succeeded && found.Value is not null ? DeviceKeyResult<DeviceKeyInfo>.Success(Describe(found.Value)) : found;
     }
 
-    public Task<DeviceKeyResult<IReadOnlyList<DeviceKeyInfo>>> ListAsync(string scope, CancellationToken cancellationToken = default) => _inner.ListAsync(scope, cancellationToken);
+    public bool FailList { get; set; }
+
+    public bool FailGet { get; set; }
+
+    public Task<DeviceKeyResult<IReadOnlyList<DeviceKeyInfo>>> ListAsync(string scope, CancellationToken cancellationToken = default)
+        => FailList
+            ? Task.FromResult(DeviceKeyResult<IReadOnlyList<DeviceKeyInfo>>.Failure(DeviceKeyErrorCategory.PlatformFailure, "told to fail"))
+            : _inner.ListAsync(scope, cancellationToken);
 
     public Task<DeviceKeyResult<bool>> DeleteAsync(DeviceKeyId id, CancellationToken cancellationToken = default) => _inner.DeleteAsync(id, cancellationToken);
 
@@ -161,6 +175,101 @@ internal sealed class HangingPushTarget : IChainPushTarget
         Calls++;
         return _never.Task;
     }
+}
+
+/// <summary>A target that blocks its caller before returning a task.</summary>
+internal sealed class BlockingPushTarget : IChainPushTarget
+{
+    public string Name => "blocking";
+
+    public Task<AccountKeyPushResult> PushAsync(string accountId, IReadOnlyList<byte[]> envelopes, CancellationToken cancellationToken = default)
+    {
+        Thread.Sleep(3000);
+        return Task.FromResult<AccountKeyPushResult>(new AccountKeyPushResult.AlreadyHeld());
+    }
+}
+
+/// <summary>A target that waits on its token and records when it is cancelled.</summary>
+internal sealed class TokenHonouringTarget : IChainPushTarget
+{
+    public string Name => "honouring";
+
+    public TaskCompletionSource<bool> SawCancel { get; } = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public async Task<AccountKeyPushResult> PushAsync(string accountId, IReadOnlyList<byte[]> envelopes, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            SawCancel.TrySetResult(true);
+            throw;
+        }
+        return new AccountKeyPushResult.AlreadyHeld();
+    }
+}
+
+/// <summary>A target that waits on its token, with a cancellation callback that throws or blocks.</summary>
+internal sealed class BadCallbackTarget : IChainPushTarget
+{
+    private readonly bool _throws;
+
+    public BadCallbackTarget(bool throws) => _throws = throws;
+
+    public string Name => _throws ? "throwing-callback" : "blocking-callback";
+
+    public TaskCompletionSource<bool> CallbackRan { get; } = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public async Task<AccountKeyPushResult> PushAsync(string accountId, IReadOnlyList<byte[]> envelopes, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.Register(() =>
+        {
+            CallbackRan.TrySetResult(true);
+            if (_throws)
+            {
+                throw new InvalidOperationException("callback");
+            }
+            Thread.Sleep(3000);
+        });
+        await Task.Delay(Timeout.Infinite, CancellationToken.None);
+        return new AccountKeyPushResult.AlreadyHeld();
+    }
+}
+
+/// <summary>A secure store that throws on reads, or is slow on every call to widen races.</summary>
+internal sealed class AwkwardSecureStore : ISecureValueStore
+{
+    private readonly InMemorySecureValueStore _inner = new InMemorySecureValueStore();
+
+    public bool ThrowOnGet { get; set; }
+
+    public int DelayMs { get; set; }
+
+    public async Task<string?> GetAsync(string key)
+    {
+        await Pause();
+        if (ThrowOnGet)
+        {
+            throw new IOException("keystore busy");
+        }
+        return await _inner.GetAsync(key);
+    }
+
+    public async Task SetAsync(string key, string value)
+    {
+        await Pause();
+        await _inner.SetAsync(key, value);
+    }
+
+    public async Task<bool> RemoveAsync(string key)
+    {
+        await Pause();
+        return await _inner.RemoveAsync(key);
+    }
+
+    private Task Pause() => DelayMs > 0 ? Task.Delay(DelayMs) : Task.CompletedTask;
 }
 
 /// <summary>A target whose Name getter throws.</summary>

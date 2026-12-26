@@ -1,9 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
 	<!-- The app side of the account key chain (bam.maui#36, threeheadz-tracker#45): creating a profile signs its genesis
-	     entry with a hardware device key and pushes it to every target. A project of its own so an app that only signs in
+	     entry with a hardware device key; the app saves it in the profile vault, then pushes it to every target. A project of its own so an app that only signs in
 	     with passkeys (bam.maui) doesn't take bam.protocol. The core has no platform code, so it targets net10.0 alone;
-	     the profile vault and account screens that need MAUI come in later changes. -->
+	     the MAUI SecureStorage adapter and the account screens come in later changes. -->
 	<PropertyGroup>
 		<TargetFramework>net10.0</TargetFramework>
 		<ImplicitUsings>enable</ImplicitUsings>

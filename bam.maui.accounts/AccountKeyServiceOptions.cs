@@ -6,6 +6,9 @@ public sealed class AccountKeyServiceOptions
     /// <summary>The push timeout when none is set.</summary>
     public static readonly TimeSpan DefaultPushTimeout = TimeSpan.FromSeconds(15);
 
+    /// <summary>The longest push timeout: what a cancellation timer can hold (about 24.8 days).</summary>
+    public static readonly TimeSpan MaxPushTimeout = TimeSpan.FromMilliseconds(int.MaxValue);
+
     /// <summary>
     /// The level profiles are made for. Required, like the verifier's <c>AccountKeyChainOptions.ExpectedLevel</c>, and
     /// it must be the same value: feed both from one setting at registration. A mismatch is refused by the appender.
@@ -19,7 +22,10 @@ public sealed class AccountKeyServiceOptions
     /// </summary>
     public string? Scope { get; init; }
 
-    /// <summary>How long one push target gets before its push counts as failed. Must be positive.</summary>
+    /// <summary>
+    /// How long one push target gets before its push counts as failed; its token is cancelled then too. Positive and at
+    /// most <see cref="MaxPushTimeout"/>.
+    /// </summary>
     public TimeSpan PushTimeout { get; init; } = DefaultPushTimeout;
 
     /// <summary>The scope keys are created under: <see cref="Scope"/> when set, else <see cref="ScopeFor"/> of <see cref="Level"/>.</summary>
