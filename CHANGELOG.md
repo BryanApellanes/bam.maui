@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### The nuget package packs from inputs its tag names (bam.maui#111)
+
+Changed
+- `nuget.yml`'s pack job checks bamtk out at `build/release-bamtk.commit`, the sample release's pin. It installs the pinned toolchain with `build/install-dotnet-verified.ps1`, and restores from a committed `bam.maui/packages.release.lock.json` in locked mode (`build/pack-nuget.sh --locked`). Before, it packed bamtk's tip with the newest 10.0 SDK and resolved packages freely.
+- The toolchain pins moved from the top of `sample.yml` to `build/release-toolchain.pins`, which `build/load-release-toolchain.sh` checks and loads in each job that installs it.
+- `build/release-lock.sh` takes the lock files to guard. The library's lock file is used only when `BamMauiPackageLock=true`, so ordinary builds, the tests and the sample never touch it.
+- Every pull request's build job also packs the library that way, as a dry run, after building the sample against the pin.
+
 ### The release pins bamtk with bam.encryption#80, and its branch checks can't be shadowed by a tag (bam.maui#106, bam.maui#107)
 
 Changed

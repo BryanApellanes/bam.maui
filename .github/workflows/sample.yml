@@ -29,14 +29,6 @@ concurrency:
 env:
   BAM_ARG_STYLE: Posix
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
-  # The toolchain the release builds with (bam.maui#89), and the build job's release check too (bam.maui#102). Raise all
-  # three together: the SDK and workload set to ones the build and emulator jobs have passed with (their logs print
-  # "Installed version is" and "Installing workload version"), and the SDK's win-x64 zip SHA-512 from
-  # https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json. Then regenerate
-  # bam.maui.sample/packages.release.lock.json with that SDK: it holds the SDK's own packs.
-  RELEASE_DOTNET_SDK: 10.0.405
-  RELEASE_DOTNET_SDK_SHA512: 0f6f74b00a3a610520f722ae54ef00fdd5039df797eae23f42ed705a0d7d156759ca4aedbf888f5039d60d75e9a547e330e03e3f73a567a06c519fb09237c282
-  RELEASE_MAUI_WORKLOAD: 10.0.405.2
 
 jobs:
   build:
@@ -66,10 +58,12 @@ jobs:
           git config --global url."https://github.com/".insteadOf "git@github.com:"
           bash submodules/bam.maui/build/init-framework.sh --depth 1
 
-      - name: Test the bamtk pin script
+      - name: Test the bamtk pin and toolchain scripts
         working-directory: bamtk/submodules/bam.maui
         shell: bash
-        run: bash build/checkout-bamtk-pin.test.sh
+        run: |
+          bash build/checkout-bamtk-pin.test.sh
+          bash build/load-release-toolchain.test.sh
 
       - name: Install .NET 10 and the MAUI workload
         shell: pwsh
@@ -144,6 +138,11 @@ jobs:
 
       # Last, because it moves the framework: the release's inputs must still build, with the release's own toolchain,
       # so a pin, lock file or toolchain that has fallen behind fails here rather than at release (bam.maui#102).
+      - name: Load the release toolchain pins
+        working-directory: bamtk/submodules/bam.maui
+        shell: bash
+        run: bash build/load-release-toolchain.sh
+
       - name: Install the release's .NET SDK and MAUI workload
         shell: pwsh
         working-directory: bamtk/submodules/bam.maui
@@ -164,6 +163,8 @@ jobs:
           "$dotnet" build bam.maui.sample/bam.maui.sample.csproj -f net10.0-android -c Release -p:BamSampleLockedRestore=true -nologo
           "$dotnet" build bam.maui.sample/bam.maui.sample.csproj -f net10.0-windows10.0.19041.0 -c Release -p:BamSampleLockedRestore=true -nologo
           bash build/release-lock.sh unchanged
+          # The nuget package's inputs too (bam.maui#111): the same pack the nuget workflow runs, as a dry run.
+          PATH="$(cygpath -u "$RUNNER_TEMP")/dotnet-release:$PATH" bash build/pack-nuget.sh 0.0.0-preview.0 "$RUNNER_TEMP/packages-pinned" --allow-missing-dependencies --locked
 
   emulator:
     # bam.maui#48: install the dev sample on an Android 15 (API 35) emulator, check it starts with a PIN set, then drive
@@ -314,8 +315,8 @@ jobs:
           git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main || { echo "::error::$GITHUB_REF_NAME points at a commit that isn't on main."; exit 1; }
 
       # The framework this bam.maui commit names (bam.maui#102), not bamtk's tip. Move build/release-bamtk.commit forward
-      # only to a bamtk commit the build and emulator jobs have passed on, and Release-restore the sample in the same PR
-      # with the release SDK so packages.release.lock.json matches. repo-ci's pointer chain doesn't touch this file.
+      # only to a bamtk commit the build and emulator jobs have passed on, and regenerate both packages.release.lock.json
+      # files in the same PR (bam.maui.sample/README.md, "Moving them"). repo-ci's pointer chain doesn't touch this file.
       - name: Move bamtk to the commit this release names
         working-directory: bamtk
         shell: bash
@@ -329,8 +330,13 @@ jobs:
           bash submodules/bam.maui/build/init-framework.sh --depth 1
           echo "BAMTK_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
 
+      - name: Load the release toolchain pins
+        working-directory: bamtk/submodules/bam.maui
+        shell: bash
+        run: bash build/load-release-toolchain.sh
+
       # This job later holds the signing key, so it runs only toolchain bits it has checked (bam.maui#89): see the script.
-      # The pins are the RELEASE_* values at the top of this file.
+      # The pins are in build/release-toolchain.pins.
       - name: Install the pinned .NET SDK and MAUI workload, after checking the SDK archive
         shell: pwsh
         working-directory: bamtk/submodules/bam.maui

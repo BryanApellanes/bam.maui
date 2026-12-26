@@ -1,5 +1,6 @@
-# Installs a pinned .NET SDK and MAUI workload set for the sample's release job (bam.maui#89).  That job later holds the
-# signing key, so nothing from the toolchain runs until it is checked:
+# Installs a pinned .NET SDK and MAUI workload set for the release builds (bam.maui#89, #111): the sample's release job,
+# the nuget pack and the build job's release check.  The release job later holds the signing key, so nothing from the
+# toolchain runs until it is checked:
 #   - The SDK zip is downloaded from Microsoft's release URL and must match a pinned SHA-512 before any of it is read.
 #     The hash pins the exact bytes, so Microsoft's install script isn't used: it unpacks before anything could check
 #     the archive, and it doesn't keep entries inside its target folder.
