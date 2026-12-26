@@ -7,8 +7,8 @@
 #   SMOKE_PIN     lock-screen PIN to set (default 1234)
 #   SMOKE_WAIT    seconds to wait for the first frame (default 120)
 #   SMOKE_SETTLE  seconds to keep watching after it (default 5)
-#   SMOKE_UNLOCK_TRIES  tries at unlocking the device (default 5)
-#   SMOKE_UNLOCK_PAUSE  seconds after each try for the lock screen to go (default 2)
+#   SMOKE_UNLOCK_WAIT   seconds to keep trying to unlock the device (default 120)
+#   SMOKE_UNLOCK_PAUSE  seconds after each try for the lock screen to go (default 3)
 set -euo pipefail
 apk="${1:?usage: emulator-smoke.sh <apk> <package>}"
 package="${2:?usage: emulator-smoke.sh <apk> <package>}"
@@ -22,11 +22,13 @@ keyguard_showing() { local state; state=$("$adb" shell dumpsys window) || return
 
 # unlock: wake the device and unlock it with the PIN, then read the lock state again, until it's confirmed gone. A PIN
 # typed before the pad takes keys is lost, and the lock screen can come up after a first look said it hadn't, so one
-# try isn't enough. Stops the run when the device can't be unlocked or its state can't be read: an app started
-# behind the lock screen is resumed but never draws, which would otherwise look like an app that hangs.
+# try isn't enough. Right after boot the lock screen ignores keys until the system UI is up, which can take longer
+# than a few quick tries, so this keeps trying for a fixed time rather than a fixed count. Stops the run when the
+# device can't be unlocked or its state can't be read: an app started behind the lock screen is resumed but never
+# draws, which would otherwise look like an app that hangs.
 unlock() {
-    local state
-    for _ in $(seq 1 "${SMOKE_UNLOCK_TRIES:-5}"); do
+    local state deadline=$((SECONDS + ${SMOKE_UNLOCK_WAIT:-120}))
+    while :; do
         "$adb" shell input keyevent KEYCODE_WAKEUP
         state=$("$adb" shell dumpsys window) || { echo "::error::couldn't read whether the lock screen is showing"; exit 1; }
         grep -qE "(mShowingLockscreen|isKeyguardShowing|KeyguardShowing|mDreamingLockscreen)=true" <<<"$state" || return 0
@@ -34,10 +36,11 @@ unlock() {
         "$adb" shell input keyevent KEYCODE_MENU
         "$adb" shell input text "$pin"
         "$adb" shell input keyevent KEYCODE_ENTER
-        sleep "${SMOKE_UNLOCK_PAUSE:-2}"
+        sleep "${SMOKE_UNLOCK_PAUSE:-3}"
+        [ "$SECONDS" -lt "$deadline" ] || break
     done
     keyguard_showing || return 0
-    echo "::error::couldn't unlock the device: the lock screen is still showing after ${SMOKE_UNLOCK_TRIES:-5} tries"
+    echo "::error::couldn't unlock the device: the lock screen is still showing after ${SMOKE_UNLOCK_WAIT:-120}s"
     exit 1
 }
 
