@@ -47,10 +47,11 @@ public abstract record ProfileLoad
     public sealed record Unreadable(string Reason) : ProfileLoad;
 
     /// <summary>
-    /// The record is good but its chain file is missing or isn't the chain the record names: on iOS, for instance, the
-    /// record and keys survive a reinstall and app files don't. The chain is public, so pull it again (from the account's
-    /// home or another device), build the profile from these values and the chain, and save it: the save checks it as a
-    /// load would. Don't delete the record or its keys for this.
+    /// The record is good but its chain file is missing, damaged, or isn't the chain the record names: on iOS, for
+    /// instance, the record and keys survive a reinstall and app files don't. The chain is public, so pull it again (from
+    /// the account's home or another device) and save it with <see cref="ProfileVault.SaveRecoveredAsync"/>, which
+    /// refuses a pulled chain that doesn't reach this record's length and head (<see cref="Admits"/>), so a stale source
+    /// can't move the device back. Don't delete the record or its keys for this.
     /// </summary>
     /// <param name="AccountId">The account.</param>
     /// <param name="DeviceKey">This device's key on the account.</param>
@@ -60,5 +61,16 @@ public abstract record ProfileLoad
     /// <param name="ChainHead">The hash of that chain's last entry, which a pulled chain of that length should end with.</param>
     /// <param name="Reason">Why, for logs.</param>
     public sealed record ChainNeeded(string AccountId, Bam.Encryption.DeviceKeys.DeviceKeyId DeviceKey, Bam.Encryption.DeviceKeys.DeviceKeyId RequestKey, string DeviceLabel,
-        long ChainLength, string ChainHead, string Reason) : ProfileLoad;
+        long ChainLength, string ChainHead, string Reason) : ProfileLoad
+    {
+        /// <summary>Whether <paramref name="chain"/> reaches the saved anchor: at least <see cref="ChainLength"/> entries, the first that many ending in <see cref="ChainHead"/>.</summary>
+        /// <param name="chain">A pulled chain.</param>
+        /// <returns>Whether it extends, or is, the chain last saved.</returns>
+        public bool Admits(Bam.Protocol.Accounts.AccountKeyChain chain)
+        {
+            ArgumentNullException.ThrowIfNull(chain);
+            return ChainLength >= 1 && chain.NextSeq >= ChainLength
+                && string.Equals(new Bam.Protocol.Accounts.AccountKeyChain(chain.Envelopes.Take((int)ChainLength)).NextPrev, ChainHead, StringComparison.Ordinal);
+        }
+    }
 }

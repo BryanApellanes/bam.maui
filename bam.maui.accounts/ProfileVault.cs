@@ -87,7 +87,32 @@ public sealed class ProfileVault : IProfileVault
     }
 
     /// <inheritdoc />
-    public async Task SaveAsync(AccountProfile profile)
+    public Task SaveAsync(AccountProfile profile) => SaveCoreAsync(profile, null);
+
+    /// <summary>
+    /// Saves a profile rebuilt after <see cref="ProfileLoad.ChainNeeded"/> with a chain pulled from elsewhere. The pulled
+    /// chain must reach the saved anchor (<see cref="ProfileLoad.ChainNeeded.Admits"/>), so a stale or hostile source
+    /// can't move this device back to an older chain, and the saved record must still be the one the load saw.
+    /// </summary>
+    /// <param name="needed">The load result.</param>
+    /// <param name="pulled">The chain pulled from the account's home or another device.</param>
+    /// <returns>The profile saved.</returns>
+    /// <exception cref="ArgumentException">The pulled chain doesn't reach the anchor, or the profile wouldn't load.</exception>
+    /// <exception cref="InvalidOperationException">The saved record changed since the load, or a store failed.</exception>
+    public async Task<AccountProfile> SaveRecoveredAsync(ProfileLoad.ChainNeeded needed, AccountKeyChain pulled)
+    {
+        ArgumentNullException.ThrowIfNull(needed);
+        ArgumentNullException.ThrowIfNull(pulled);
+        if (!needed.Admits(pulled))
+        {
+            throw new ArgumentException("The pulled chain doesn't reach the chain this device last saved; it may be older. Pull it again from a current source.", nameof(pulled));
+        }
+        AccountProfile profile = new AccountProfile(needed.AccountId, _level, needed.DeviceKey, needed.RequestKey, needed.DeviceLabel, pulled);
+        await SaveCoreAsync(profile, needed).ConfigureAwait(false);
+        return profile;
+    }
+
+    private async Task SaveCoreAsync(AccountProfile profile, ProfileLoad.ChainNeeded? anchor)
     {
         ArgumentNullException.ThrowIfNull(profile);
         if (profile.Level != _level)
@@ -118,6 +143,10 @@ public sealed class ProfileVault : IProfileVault
             if (existing is not null && VersionOf(existing) is int version && version > CurrentVersion)
             {
                 throw new InvalidOperationException("A newer version of the app saved this profile; this version won't overwrite it.");
+            }
+            if (anchor is not null && !StillAnchoredAt(existing, anchor))
+            {
+                throw new InvalidOperationException("The saved profile changed since it was loaded; load it again.");
             }
             ProfileList current = await ReadOrRebuildIndexAsync().ConfigureAwait(false);
             if (current.State == ProfileListState.Incomplete)
@@ -262,7 +291,9 @@ public sealed class ProfileVault : IProfileVault
         }
         if (check.Unreadable is not null)
         {
-            return new ProfileLoad.Unreadable(check.Unreadable);
+            // In a version 2 record the chain came from the file: a chain that doesn't verify there (a changed entry below
+            // the head, say) is the file's fault, and the record can be repaired by pulling the chain again.
+            return inFile && check.ChainFault ? ChainNeeded(record, accountId, check.Unreadable) : new ProfileLoad.Unreadable(check.Unreadable);
         }
         if (check.KeysGone is not null)
         {
@@ -346,8 +377,9 @@ public sealed class ProfileVault : IProfileVault
         {
             names = await _files.ListAsync(ChainPrefix(accountId)).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            // Best effort, after the commit: a store failure here mustn't report a committed save as failed.
             return false;
         }
         foreach (string name in names.Where(name => !string.Equals(name, keep, StringComparison.Ordinal)))
@@ -356,12 +388,31 @@ public sealed class ProfileVault : IProfileVault
             {
                 removed |= await _files.DeleteAsync(name).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 // Left for a later save or delete.
             }
         }
         return removed;
+    }
+
+    // Whether the saved record is still the one a ChainNeeded came from.
+    private static bool StillAnchoredAt(string? existing, ProfileLoad.ChainNeeded anchor)
+    {
+        if (existing is null)
+        {
+            return false;
+        }
+        try
+        {
+            ProfileRecord? record = JsonSerializer.Deserialize<ProfileRecord>(existing);
+            return record is not null && record.Version == CurrentVersion && record.ChainLength == anchor.ChainLength
+                && string.Equals(record.ChainHead, anchor.ChainHead, StringComparison.Ordinal);
+        }
+        catch (Exception ex) when (ex is JsonException or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
     }
 
     // ChainNeeded only for a record whose own fields would pass the checks, so the app never builds a profile from bad
@@ -401,11 +452,11 @@ public sealed class ProfileVault : IProfileVault
         }
         if (_verifier.Verify(chain) is not AccountKeyVerification.Verified verified)
         {
-            return Check.Bad("The chain doesn't verify.");
+            return Check.BadChain("The chain doesn't verify.");
         }
         if (!string.Equals(verified.State.AccountId, accountId, StringComparison.Ordinal) || verified.State.Level != _level)
         {
-            return Check.Bad("The chain belongs to another account or level.");
+            return Check.BadChain("The chain belongs to another account or level.");
         }
         DeviceKeyResult<DeviceKeyInfo> device;
         DeviceKeyResult<DeviceKeyInfo> request;
@@ -585,11 +636,13 @@ public sealed class ProfileVault : IProfileVault
     internal static bool IsAccountId(string? accountId)
         => !string.IsNullOrEmpty(accountId) && accountId.Length <= 128 && accountId.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or ':');
 
-    private sealed record Check(string? Unreadable, string? Unavailable, string? KeysGone)
+    private sealed record Check(string? Unreadable, string? Unavailable, string? KeysGone, bool ChainFault = false)
     {
         public static readonly Check Ok = new Check(null, null, null);
 
         public static Check Bad(string reason) => new Check(reason, null, null);
+
+        public static Check BadChain(string reason) => new Check(reason, null, null, true);
 
         public static Check Down(string reason) => new Check(null, reason, null);
 

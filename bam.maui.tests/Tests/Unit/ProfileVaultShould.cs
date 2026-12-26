@@ -142,7 +142,7 @@ public class ProfileVaultShould : UnitTestMenuContainer
                 "another account's chain file", "a chain file that isn't JSON", "a missing chain length", "a chain head that doesn't match"
             };
             // A bad chain in the file the record names asks for the chain again; anything else in the record is unreadable.
-            HashSet<int> chainNeeded = new HashSet<int> { 2, 4, 11, 12, 14 };
+            HashSet<int> chainNeeded = new HashSet<int> { 2, 4, 5, 11, 12, 14 };
             for (int i = 0; i < names.Length; i++)
             {
                 string expected = chainNeeded.Contains(i) ? "ChainNeeded:" : "Unreadable:";
@@ -513,9 +513,24 @@ public class ProfileVaultShould : UnitTestMenuContainer
             ProfileLoad.ChainNeeded? needed = lost as ProfileLoad.ChainNeeded;
             bool carriesWhatsNeeded = needed is not null && needed.AccountId == one.AccountId && needed.DeviceKey == two.DeviceKey && needed.RequestKey == two.RequestKey
                 && needed.DeviceLabel == two.DeviceLabel && needed.ChainLength == 2 && needed.ChainHead == two.Chain.NextPrev;
-            // The app pulls the chain (here, the one it had) and saves a profile built from the result.
-            vault.SaveAsync(new AccountProfile(needed!.AccountId, ProcessModes.Dev, needed.DeviceKey, needed.RequestKey, needed.DeviceLabel, two.Chain)).GetAwaiter().GetResult();
+            // A pulled chain older than the anchor is refused, and the record is untouched.
+            bool olderRefused = !needed!.Admits(one.Chain) && Throws<ArgumentException>(() => vault.SaveRecoveredAsync(needed, one.Chain).GetAwaiter().GetResult());
+            bool recordUntouched = store.GetAsync(key).GetAwaiter().GetResult() == record;
+            AccountProfile three = Grow(keys, two);
+            bool longerAdmitted = needed.Admits(three.Chain) && needed.Admits(two.Chain);
+            // The app pulls the chain (here, the one it had) and saves it through the anchor check.
+            vault.SaveRecoveredAsync(needed, two.Chain).GetAwaiter().GetResult();
             string recovered = Describe(vault.LoadAsync(one.AccountId).GetAwaiter().GetResult());
+            // A ChainNeeded from before a later save no longer applies.
+            vault.SaveAsync(three).GetAwaiter().GetResult();
+            bool staleRefused = Throws<InvalidOperationException>(() => vault.SaveRecoveredAsync(needed, three.Chain).GetAwaiter().GetResult());
+            vault.SaveAsync(two).GetAwaiter().GetResult();
+            // An entry changed below the head keeps the length and head: the file is still at fault.
+            byte[] firstFlipped = two.Chain.Envelopes[0].ToArray();
+            firstFlipped[^1] ^= 0x01;
+            files.WriteAsync(name, System.Text.Encoding.UTF8.GetBytes(ChainText(new AccountKeyChain(new[] { firstFlipped, two.Chain.Envelopes[1] })))).GetAwaiter().GetResult();
+            string belowHead = Describe(vault.LoadAsync(one.AccountId).GetAwaiter().GetResult());
+            vault.SaveAsync(two).GetAwaiter().GetResult();
             string unavailable = Describe(new ProfileVault(store, new FlakyFiles(files) { FailRead = true }, keys, AccountKit.Verifier(ProcessModes.Dev), new AccountKeyServiceOptions { Level = ProcessModes.Dev })
                 .LoadAsync(one.AccountId).GetAwaiter().GetResult());
 
@@ -532,7 +547,8 @@ public class ProfileVaultShould : UnitTestMenuContainer
             vault.SaveAsync(two).GetAwaiter().GetResult();
             JsonNode rewritten = JsonNode.Parse(store.GetAsync(key).GetAwaiter().GetResult()!)!;
             bool movedOut = (int)rewritten["Version"]! == 2 && rewritten["Envelopes"] is null && files.Names.Count == 1;
-            return new ChainFileOutcome(record.Length, rolledBack, lost.GetType().Name, carriesWhatsNeeded, recovered, unavailable, versionOne, movedOut);
+            return new ChainFileOutcome(record.Length, rolledBack, lost.GetType().Name, carriesWhatsNeeded, recovered, unavailable, versionOne, movedOut,
+                olderRefused, recordUntouched, longerAdmitted, staleRefused, belowHead);
         })
         .TheTest
         .ShouldPass<ChainFileOutcome>((because, outcome) =>
@@ -541,7 +557,12 @@ public class ProfileVaultShould : UnitTestMenuContainer
             because.ItsTrue($"a chain file rolled back to an older chain asks for the chain again ({outcome.RolledBack})", outcome.RolledBack == nameof(ProfileLoad.ChainNeeded));
             because.ItsTrue($"so does a missing chain file ({outcome.Lost})", outcome.Lost == nameof(ProfileLoad.ChainNeeded));
             because.ItsTrue("carrying the account, both key ids, the label, and the length and head to check a pulled chain against", outcome.CarriesWhatsNeeded);
-            because.ItsTrue($"and saving a profile built from it with the pulled chain loads ({outcome.Recovered})", outcome.Recovered == "Found:2");
+            because.ItsTrue("a pulled chain older than the saved one is refused, not admitted", outcome.OlderRefused);
+            because.ItsTrue("and the record is left as it was", outcome.RecordUntouched);
+            because.ItsTrue("the same chain or a longer one that extends it is admitted", outcome.LongerAdmitted);
+            because.ItsTrue($"and saving the pulled chain through the anchor check loads ({outcome.Recovered})", outcome.Recovered == "Found:2");
+            because.ItsTrue("a ChainNeeded from before a later save is refused", outcome.StaleRefused);
+            because.ItsTrue($"an entry changed below the head asks for the chain again, not a delete ({outcome.BelowHead})", outcome.BelowHead == nameof(ProfileLoad.ChainNeeded));
             because.ItsTrue($"a file store that throws is unavailable ({outcome.Unavailable})", outcome.Unavailable == "Unavailable");
             because.ItsTrue($"a version 1 record with the chain inside still loads ({outcome.VersionOne})", outcome.VersionOne == "Found:2");
             because.ItsTrue("and its next save moves the chain out to one file", outcome.MovedOut);
@@ -633,10 +654,27 @@ public class ProfileVaultShould : UnitTestMenuContainer
                 files.BeforeReplace = path => seenBeforeReplace = File.ReadAllBytes(path);
                 files.WriteAsync("bam.accounts.dev.chain.a", new byte[] { 4, 5 }).GetAwaiter().GetResult();
                 files.BeforeReplace = null;
-                File.WriteAllBytes(Path.Combine(folder, "bam.accounts.dev.chain.a.0123.writing"), new byte[] { 9 });
+                File.WriteAllBytes(Path.Combine(folder, ".bam.accounts.dev.chain.a." + new string('c', 32) + ".writing"), new byte[] { 9 });
+                // A stored file whose name looks like a temporary one, and another name's write in flight during a delete.
+                files.WriteAsync("bam.accounts.dev.chain.a.draft.writing", new byte[] { 7 }).GetAwaiter().GetResult();
+                bool otherWriteSurvived = false;
+                IReadOnlyList<string> listedDuringWrite = Array.Empty<string>();
+                files.BeforeReplace = path =>
+                {
+                    files.BeforeReplace = null;
+                    listedDuringWrite = files.ListAsync("bam.accounts.dev.chain.").GetAwaiter().GetResult();
+                    files.DeleteAsync("bam.accounts.dev.chain.a").GetAwaiter().GetResult();
+                };
+                files.WriteAsync("bam.accounts.dev.chain.a.b", new byte[] { 8 }).GetAwaiter().GetResult();
+                otherWriteSurvived = files.ReadAsync("bam.accounts.dev.chain.a.b").GetAwaiter().GetResult() is { Length: 1 };
+                bool lookalikeKept = files.ReadAsync("bam.accounts.dev.chain.a.draft.writing").GetAwaiter().GetResult() is { Length: 1 };
+                files.WriteAsync("bam.accounts.dev.chain.a", new byte[] { 4, 5 }).GetAwaiter().GetResult();
+                File.WriteAllBytes(Path.Combine(folder, ".bam.accounts.dev.chain.a." + new string('c', 32) + ".writing"), new byte[] { 9 });
                 IReadOnlyList<string> listed = files.ListAsync("bam.accounts.dev.chain.").GetAwaiter().GetResult();
                 byte[]? replaced = files.ReadAsync("bam.accounts.dev.chain.a").GetAwaiter().GetResult();
-                int leftovers = Directory.GetFiles(folder).Length - 1;
+                int leftovers = Directory.GetFiles(folder).Length - 1 - 2;
+                files.DeleteAsync("bam.accounts.dev.chain.a.draft.writing").GetAwaiter().GetResult();
+                files.DeleteAsync("bam.accounts.dev.chain.a.b").GetAwaiter().GetResult();
                 bool deleted = files.DeleteAsync("bam.accounts.dev.chain.a").GetAwaiter().GetResult();
                 bool deletedAgain = files.DeleteAsync("bam.accounts.dev.chain.a").GetAwaiter().GetResult();
                 int refused = 0;
@@ -647,7 +685,8 @@ public class ProfileVaultShould : UnitTestMenuContainer
                 bool relativeRefused = Throws<ArgumentException>(() => new DirectoryAppFileStore("relative/folder"));
                 return new FolderOutcome(missingBeforeFolder, replaced is not null && replaced.SequenceEqual(new byte[] { 4, 5 }), leftovers, deleted, deletedAgain, refused,
                     Directory.GetFiles(folder).Length, relativeRefused, seenBeforeReplace is not null && seenBeforeReplace.SequenceEqual(new byte[] { 1, 2, 3 }),
-                    listed.Count == 1 && listed[0] == "bam.accounts.dev.chain.a");
+                    listed.OrderBy(n => n, StringComparer.Ordinal).SequenceEqual(new[] { "bam.accounts.dev.chain.a", "bam.accounts.dev.chain.a.b", "bam.accounts.dev.chain.a.draft.writing" }), otherWriteSurvived, lookalikeKept,
+                    listedDuringWrite.OrderBy(n => n, StringComparer.Ordinal).SequenceEqual(new[] { "bam.accounts.dev.chain.a", "bam.accounts.dev.chain.a.draft.writing" }));
             }
             finally
             {
@@ -666,7 +705,10 @@ public class ProfileVaultShould : UnitTestMenuContainer
             because.ItsTrue("a delete says whether there was a file, and removes a stopped write's temporary file", outcome.Deleted && !outcome.DeletedAgain);
             because.ItsTrue($"every name that could leave the folder, hide, meet another name, or be a Windows device is refused ({outcome.Refused} of 15)", outcome.Refused == 15);
             because.ItsTrue("until the new content is complete, the file still holds the old", outcome.OldUntilReplaced);
-            because.ItsTrue("a listing leaves out temporary files", outcome.ListedOnlyTheFile);
+            because.ItsTrue("a listing shows every stored file, including one ending in .writing, and leaves out temporary files", outcome.ListedOnlyTheFile);
+            because.ItsTrue("a delete doesn't take another name's write in flight", outcome.OtherWriteSurvived);
+            because.ItsTrue("nor a stored file whose name ends in .writing", outcome.LookalikeKept);
+            because.ItsTrue("a write in flight never shows in a listing", outcome.TemporaryHiddenDuringWrite);
             because.ItsTrue($"and nothing was written for them ({outcome.FilesAfter})", outcome.FilesAfter == 0);
             because.ItsTrue("a folder that isn't a full path is refused", outcome.RelativeRefused);
         })
@@ -836,7 +878,8 @@ public class ProfileVaultShould : UnitTestMenuContainer
 
     private sealed record Saved(string Record, string Chain);
 
-    private sealed record ChainFileOutcome(int RecordLength, string RolledBack, string Lost, bool CarriesWhatsNeeded, string Recovered, string Unavailable, string VersionOne, bool MovedOut);
+    private sealed record ChainFileOutcome(int RecordLength, string RolledBack, string Lost, bool CarriesWhatsNeeded, string Recovered, string Unavailable, string VersionOne, bool MovedOut,
+        bool OlderRefused, bool RecordUntouched, bool LongerAdmitted, bool StaleRefused, string BelowHead);
 
     private sealed record CommitOutcome(bool DeleteStopThrew, string AfterRecordRemoveStop, string DuringSave, bool SaveFinished, string AfterSave, bool FileStopThrew, string AfterFileStop, bool RecordStopThrew, string AfterRecordStop, int FilesAfterRecordStop, string AfterRetry, int FilesAfterRetry,
         string AfterCleanupStop, int FilesAfterCleanupStop, int FilesAfterNextSave, string AfterShorter, bool Deleted, string AfterDeleteStop, int FilesAfterDeleteStop, int FilesAfterSecondDelete);
@@ -844,7 +887,7 @@ public class ProfileVaultShould : UnitTestMenuContainer
     private sealed record RaceOutcome(int Saves, int SaveErrors, int Loads, int LoadErrors, int Files);
 
     private sealed record FolderOutcome(bool MissingBeforeFolder, bool Replaced, int Leftovers, bool Deleted, bool DeletedAgain, int Refused, int FilesAfter, bool RelativeRefused,
-        bool OldUntilReplaced, bool ListedOnlyTheFile);
+        bool OldUntilReplaced, bool ListedOnlyTheFile, bool OtherWriteSurvived, bool LookalikeKept, bool TemporaryHiddenDuringWrite);
 
     private sealed record RoundTripOutcome(List<string> Listed, ProfileListState State, string AccountId, string Loaded, bool SameProfile, List<string> Keys, string Unknown);
 

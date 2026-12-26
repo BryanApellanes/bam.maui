@@ -14,6 +14,8 @@ public sealed class DirectoryAppFileStore : IAppFileStore
 {
     private const string TemporarySuffix = ".writing";
 
+    // One small semaphore per path touched in the process, never removed: a holder might still be using it. Chain names
+    // change with each save, so this grows by one entry per chain version written, bounded by the chain's entry cap.
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> FileLocks = new ConcurrentDictionary<string, SemaphoreSlim>(StringComparer.OrdinalIgnoreCase);
 
     private readonly string _directory;
@@ -67,8 +69,9 @@ public sealed class DirectoryAppFileStore : IAppFileStore
         string path = PathOf(name);
         SemaphoreSlim gate = LockOf(path);
         await gate.WaitAsync().ConfigureAwait(false);
-        // A name of its own per write, so two processes never share a temporary file.
-        string temporary = path + "." + Guid.NewGuid().ToString("N") + TemporarySuffix;
+        // A name of its own per write, so two processes never share a temporary file. It starts with '.', which no
+        // AppFileName does, so it can't meet a stored file's name or another name's temporary file.
+        string temporary = Path.Combine(_directory, TemporaryPrefix(name) + Guid.NewGuid().ToString("N") + TemporarySuffix);
         try
         {
             Directory.CreateDirectory(_directory);
@@ -106,7 +109,7 @@ public sealed class DirectoryAppFileStore : IAppFileStore
         {
             if (Directory.Exists(_directory))
             {
-                foreach (string leftover in Directory.EnumerateFiles(_directory, Path.GetFileName(path) + ".*" + TemporarySuffix))
+                foreach (string leftover in Directory.EnumerateFiles(_directory, TemporaryPrefix(name) + "*" + TemporarySuffix).Where(file => IsTemporaryOf(name, Path.GetFileName(file))))
                 {
                     File.Delete(leftover);
                 }
@@ -135,12 +138,26 @@ public sealed class DirectoryAppFileStore : IAppFileStore
         List<string> names = Directory.EnumerateFiles(_directory)
             .Select(Path.GetFileName)
             .OfType<string>()
-            .Where(file => file.StartsWith(prefix, StringComparison.Ordinal) && AppFileName.IsValid(file) && !file.EndsWith(TemporarySuffix, StringComparison.Ordinal))
+            .Where(file => file.StartsWith(prefix, StringComparison.Ordinal) && AppFileName.IsValid(file))
             .ToList();
         return Task.FromResult<IReadOnlyList<string>>(names);
     }
 
     private string PathOf(string name) => Path.Combine(_directory, AppFileName.Checked(name));
+
+    private static string TemporaryPrefix(string name) => "." + name + ".";
+
+    // Exactly "." + name + "." + 32 lowercase hex digits + ".writing", so a sweep for one name never takes another's.
+    private static bool IsTemporaryOf(string name, string? file)
+    {
+        string prefix = TemporaryPrefix(name);
+        if (file is null || !file.StartsWith(prefix, StringComparison.Ordinal) || !file.EndsWith(TemporarySuffix, StringComparison.Ordinal)
+            || file.Length != prefix.Length + 32 + TemporarySuffix.Length)
+        {
+            return false;
+        }
+        return file.AsSpan(prefix.Length, 32).ToString().All(c => char.IsAsciiDigit(c) || c is >= 'a' and <= 'f');
+    }
 
     private static SemaphoreSlim LockOf(string path) => FileLocks.GetOrAdd(path, _ => new SemaphoreSlim(1, 1));
 }
