@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Pairing transports, the chain message and the account short name (bam.maui#156)
+- New in bam.maui.accounts: `IInviteTransport` (existing device) and `IJoinTransport` (new device), the carrier for the four pairing messages, the chain and the ends. They carry text and don't parse it.
+- `RelayPairingTransport` posts and polls the account server's per-link mailbox under `account/devices/link/pair/`. It reads again every `RelayPairingOptions.PollInterval` (3 seconds) through "not yet", a dropped connection or a rate limit, and stops on the text, an end, a refusal or the caller's token. The link secret goes only on the new device's calls. `RelayPairingLink.ToString` never shows it, and no exception holds it or any message text.
+- `TextPairingTransport` carries the same messages as text the app shows and asks for: face to face, and the fallback for a chain the relay can't take.
+- `PairingEnd` says why a pairing ended (`PairingEndReason`), which side ended it (`PairingSide`), and whether that came after the existing device added the new one. `PairingTransportException.Code` gives a server refusal's code, or the transport's own `Unreachable`, `InvalidResponse` or `PairingTooLarge`.
+- `ChainMessage` writes the account key chain as `bam-chain.1.` text. `FitsSlot` says whether it fits the relay's 48 KB chain slot, and `TryParse` reads up to 1 MB.
+- `AccountShortName.Format` gives the account name people compare: the first 20 hex characters of the account id, in five groups of four.
+
 ### Device links have a purpose, and approvals say whether they are a pairing (bam.maui#155)
 - New `DeviceLinkPurpose` (`Passkey`, the default, and `Pair`) on `DeviceLinkRequest`, `DeviceLinkTicket` (as the server echoed it) and `DeviceLinkPreview`. A missing or unknown value reads as `Passkey`, so a server that doesn't know the field never yields a pairing.
 - `RequestLinkAsync` stops with `PairingDisabled` when a pairing request isn't answered with the `Pair` echo, and refuses a pairing opened for an ordinary request.

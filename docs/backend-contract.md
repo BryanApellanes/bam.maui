@@ -337,3 +337,21 @@ Device linking runs over `IDeviceLinkBackend`. With your own `IPasskeyBackend`, 
 
 - [HTTP backend](../bam.maui/README.md#http-backend) and [Errors](../bam.maui/README.md#errors) in the library reference.
 - [Troubleshooting](troubleshooting.md), for what each category looks like on screen.
+
+## The pairing mailbox (bam.maui#156)
+bam.maui.accounts' `RelayPairingTransport` uses these routes, all POST under `account/devices/link/pair/`, with JSON bodies, nothing in the URL, and the `X-Bam-Account` header. The server half is bam.useraccounts#213, which agreed this shape. Enum values go out as names.
+
+| Route | Who | Body |
+|---|---|---|
+| `approver/post`, `approver/read` | the signed-in existing device | `linkId`, `slot`, and `text` on a post |
+| `requester/post`, `requester/read` | the new device, anonymous | `linkId`, `secret`, `slot`, and `text` on a post |
+| `requester/confirm` | the new device | `linkId`, `secret` |
+| `approver/end`, `requester/end` | either side | `linkId` (and `secret` for the new device), `reason` |
+
+- **Slots,** in order: `Invite`, `Commitment`, `Challenge`, `Reveal`, `Added`, `Chain`.
+- **Every route returns the state:** `phase` (`Open`, `Paired` or `Ended`), `endReason`, `endedBy` (`Approver`, `Requester` or `Link`), `addedUtc`, `deniedUtc`, and `text` on reads.
+  - "Not yet" is `Open` with no `text`.
+  - The client accepts only names for `phase`, `endReason` and `endedBy`, and treats anything else as `InvalidResponse`.
+- **Refusals** carry `error`: `DeviceLinkCodeInvalid`, `PairingDisabled`, `PairingSlotTaken`, `PairingOutOfOrder`, `PairingTooLarge`, `PairingWindowClosed`, `PairingAlreadyAdded`, `DeviceLinkDenied` or `RateLimited`.
+  - The client reads again through `RateLimited` and an unreachable server.
+  - Any other refusal stops the call with its code.
