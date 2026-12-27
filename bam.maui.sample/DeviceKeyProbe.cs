@@ -215,7 +215,14 @@ public sealed class DeviceKeyProbe
     private static string Failed(string step, DeviceKeyError? error)
     {
         string outcome = Outcome(error);
-        return Line(step, outcome, "category=" + (error?.Category.ToString() ?? "none"));
+        string detail = "category=" + (error?.Category.ToString() ?? "none");
+        // A platform failure names what failed, so a CI log can tell one from another (bam.maui#49). The store's messages
+        // carry only exception type names, never OS text (bam.maui#103), so the detail holds no key name or scope.
+        if (error is { Category: DeviceKeyErrorCategory.PlatformFailure })
+        {
+            detail += " detail=" + Token(error.Message ?? string.Empty);
+        }
+        return Line(step, outcome, detail);
     }
 
     private static string Outcome(DeviceKeyError? error)
