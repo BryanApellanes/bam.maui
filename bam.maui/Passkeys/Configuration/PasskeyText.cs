@@ -65,6 +65,12 @@ public sealed class PasskeyText
     /// <summary>Shown while a ceremony runs and the system prompt is up.</summary>
     public string Working { get; set; } = "Follow the prompt on your device.";
 
+    /// <summary>
+    /// Shown while the system prompt is up to confirm a recent sign-in, which the backend asked for before adding or
+    /// removing a passkey.
+    /// </summary>
+    public string ConfirmingRecentSignIn { get; set; } = "Confirm it's you with your passkey to continue.";
+
     /// <summary>The button that stops a ceremony in progress.</summary>
     public string Cancel { get; set; } = "Cancel";
 

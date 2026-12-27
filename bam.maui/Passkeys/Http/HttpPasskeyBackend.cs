@@ -237,6 +237,18 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
     }
 
     /// <inheritdoc />
+    public async Task<PasskeyAuthenticationChallenge> BeginReauthenticationAsync(CancellationToken cancellationToken = default)
+    {
+        byte[] body = Body(_ => { });
+        JsonElement root = await SendAsync(HttpMethod.Post, Routes.ReauthenticationBegin, Routes.ReauthenticationBegin, body, cancellationToken).ConfigureAwait(false);
+        return new PasskeyAuthenticationChallenge
+        {
+            Options = new WebAuthnRequestOptions(RequiredObject(root, "options", Routes.ReauthenticationBegin)),
+            CeremonyId = RequiredString(root, "ceremonyId", Routes.ReauthenticationBegin, MaxCeremonyIdLength)
+        };
+    }
+
+    /// <inheritdoc />
     public async Task<PasskeySignIn> CompleteAuthenticationAsync(PasskeyAuthenticationChallenge challenge, WebAuthnAssertionResponse response, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(challenge);
@@ -538,6 +550,8 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
                 return PasskeyErrorCategory.NotSignedIn;
             case BackendCodes.RateLimited:
                 return PasskeyErrorCategory.RateLimited;
+            case BackendCodes.RecentSignInRequired:
+                return PasskeyErrorCategory.RecentSignInRequired;
             case BackendCodes.BadRequest:
             case BackendCodes.InvalidHandle:
             case BackendCodes.HandleTaken:
@@ -1030,6 +1044,7 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
         internal const string AdditionalComplete = "passkey/additional/complete";
         internal const string AssertionBegin = "passkey/assertion/begin";
         internal const string AssertionComplete = "passkey/assertion/complete";
+        internal const string ReauthenticationBegin = "passkey/reauthentication/begin";
         internal const string Passkeys = "passkeys";
         internal const string PasskeyById = "passkeys/{id}";
         internal const string PasskeyName = "passkeys/{id}/name";
@@ -1059,6 +1074,7 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
         internal const string NotFound = "NotFound";
         internal const string LastPasskey = "LastPasskey";
         internal const string RateLimited = "RateLimited";
+        internal const string RecentSignInRequired = "RecentSignInRequired";
         internal const string ProfileNotSaved = "ProfileNotSaved";
         internal const string KeySetHandoverRequired = "KeySetHandoverRequired";
         internal const string LastCredential = "LastCredential";

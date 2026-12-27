@@ -42,6 +42,7 @@ A refusal (any non-2xx status) is read from its body when that body is a JSON ob
 |---|---|
 | `NotSignedIn` | `NotSignedIn` |
 | `RateLimited` | `RateLimited` |
+| `RecentSignInRequired` | `RecentSignInRequired` (see [a recent sign-in](#a-recent-sign-in)) |
 | `BadRequest`, `InvalidHandle`, `HandleTaken`, `EmailRequired`, `InviteRequired`, `NotFound`, `LastPasskey`, `LastCredential`, `KeySetHandoverRequired`, `InvalidHeir`, `NotKeySet`, `RotationUnavailable`, `KeySetChanged`, `HeirGone`, `RemovesRequired`, `HeirTooNew`, `RecoveryPending`, `NoKeySet` | `InvalidOptions` |
 | `DeviceLinkCodeInvalid`, `DeviceLinkDenied`, `DeviceLinkLocked`, `DeviceLinkUsed`, `DeviceLinkPending` | `InvalidOptions` |
 | `HandoverExpired`, `DeviceLinkExpired` | `ExpiredChallenge` |
@@ -147,6 +148,17 @@ Returned by `registration/complete`, `assertion/complete` and `devices/link/fini
 ## Managing passkeys
 
 All of these need a signed-in session.
+
+### A recent sign-in
+
+A server may want a recent passkey sign-in before it adds or removes a passkey (bam.useraccounts#193). Past its limit it refuses `passkey/additional/begin` or `DELETE passkeys/{id}` with 403 and `{"error":"RecentSignInRequired"}`, and keeps the session. The passkey screens then:
+
+1. show `PasskeyText.ConfirmingRecentSignIn` and call `IPasskeyClient.ConfirmRecentSignInAsync`, which sends `POST passkey/reauthentication/begin` with `{}`, puts up the system prompt with the server's `options` as they are sent, and sends the assertion to `POST passkey/assertion/complete` with that `ceremonyId`. The server renews the session there, and the new cookie replaces the old one;
+2. make the refused call again, once. A second refusal is shown (`PasskeyMessages.RecentSignInRequired`), not asked again. A dismissed prompt ends quietly, and nothing is sent again.
+
+The server must accept only a passkey of the session's own account at `assertion/complete` for that ceremony, and refuse any other without changing the session; the client can't check this. The bam host binds the ceremony to the session's handle and refuses another person's passkey.
+
+`passkey/reauthentication/begin` answers as `passkey/assertion/begin` does: `options` (request options, required) and `ceremonyId` (required, at most 1,024 characters).
 
 ### `POST passkey/additional/begin`
 
@@ -292,6 +304,8 @@ A server that keys registrations by ceremony id should override the three ceremo
 `PasskeyClient` calls these. Their defaults call the older members, which carry no ceremony id, so a backend written before them still works.
 
 ### Members with defaults
+
+`BeginReauthenticationAsync` defaults to refusing with `FeatureDisabled`, for a server that never asks for a recent sign-in. A server that does should return the options it wants answered, with the ceremony id its `CompleteAuthenticationAsync` reads, and refuse the guarded calls with a `PasskeyException` whose category is `RecentSignInRequired`.
 
 `GetPasskeyListAsync` defaults to `GetPasskeysAsync` with no key-set state, and `DeletePasskeyAsync(credentialId)` defaults to `DeletePasskeyAsync(credentialId, PasskeyKeySetRemoval.Default)`. The key-set handover and recovery members have no default; a server without key sets can refuse them with a `PasskeyException`.
 

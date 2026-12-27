@@ -52,6 +52,9 @@ public sealed class PasskeyMessages
     /// <summary>Shown for <see cref="PasskeyErrorCategory.RateLimited"/>.</summary>
     public string RateLimited { get; set; } = "Too many attempts. Wait a moment and try again.";
 
+    /// <summary>Shown for <see cref="PasskeyErrorCategory.RecentSignInRequired"/>, when confirming with a passkey didn't clear it or the client can't confirm.</summary>
+    public string RecentSignInRequired { get; set; } = "Sign in again with your passkey, then try again.";
+
     /// <summary>Shown for anything else.</summary>
     public string Unknown { get; set; } = "Something went wrong. Try again.";
 
@@ -77,6 +80,7 @@ public sealed class PasskeyMessages
             PasskeyErrorCategory.CredentialAlreadyRegistered => CredentialAlreadyRegistered,
             PasskeyErrorCategory.NotSignedIn => NotSignedIn,
             PasskeyErrorCategory.RateLimited => RateLimited,
+            PasskeyErrorCategory.RecentSignInRequired => RecentSignInRequired,
             _ => Unknown
         };
     }
