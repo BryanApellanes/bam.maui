@@ -62,6 +62,19 @@ public interface IPasskeyClient
         return Task.FromResult(PasskeyResult.Failure(new PasskeyError(PasskeyErrorCategory.FeatureDisabled, new PasskeyMessages().FeatureDisabled)));
     }
 
+    /// <summary>
+    /// As <see cref="ConfirmRecentSignInAsync(CancellationToken)"/>, before removing a passkey: the confirmation doesn't
+    /// accept <paramref name="removingCredentialId"/> (see <see cref="IPasskeyBackend.BeginReauthenticationAsync(string?, CancellationToken)"/>).
+    /// The default ignores the id.
+    /// </summary>
+    /// <param name="removingCredentialId">The passkey being removed, or null.</param>
+    /// <param name="cancellationToken">Cancels the ceremony.</param>
+    /// <returns>Success once the backend has renewed the session.</returns>
+    Task<PasskeyResult> ConfirmRecentSignInAsync(string? removingCredentialId, CancellationToken cancellationToken = default)
+    {
+        return ConfirmRecentSignInAsync(cancellationToken);
+    }
+
     /// <summary>Signs in without a username: the operating system offers the passkeys it holds for the relying party.</summary>
     /// <param name="cancellationToken">Cancels the ceremony.</param>
     /// <returns>The signed-in account on success.</returns>

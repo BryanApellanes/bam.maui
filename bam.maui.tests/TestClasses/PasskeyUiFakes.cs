@@ -231,6 +231,15 @@ public sealed class ScriptedPasskeyClient : IPasskeyClient
         return AddResults.Count > 0 ? AddResults.Dequeue() : AddResult;
     }
 
+    /// <summary>The passkeys ConfirmRecentSignInAsync was told are being removed, in order.</summary>
+    public List<string> ConfirmedRemoving { get; } = new List<string>();
+
+    public Task<PasskeyResult> ConfirmRecentSignInAsync(string? removingCredentialId, CancellationToken cancellationToken = default)
+    {
+        ConfirmedRemoving.Add(removingCredentialId ?? "none");
+        return ConfirmRecentSignInAsync(cancellationToken);
+    }
+
     public Task<PasskeyResult> ConfirmRecentSignInAsync(CancellationToken cancellationToken = default)
     {
         Calls.Add("confirm");

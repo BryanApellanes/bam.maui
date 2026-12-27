@@ -237,9 +237,22 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
     }
 
     /// <inheritdoc />
-    public async Task<PasskeyAuthenticationChallenge> BeginReauthenticationAsync(CancellationToken cancellationToken = default)
+    public Task<PasskeyAuthenticationChallenge> BeginReauthenticationAsync(CancellationToken cancellationToken = default)
     {
-        byte[] body = Body(_ => { });
+        return BeginReauthenticationAsync(null, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public async Task<PasskeyAuthenticationChallenge> BeginReauthenticationAsync(string? removingCredentialId, CancellationToken cancellationToken = default)
+    {
+        // A server without bam.useraccounts#203 ignores the member; the screens check the session afterwards anyway.
+        byte[] body = Body(writer =>
+        {
+            if (!string.IsNullOrEmpty(removingCredentialId))
+            {
+                writer.WriteString("removingCredentialId", removingCredentialId);
+            }
+        });
         JsonElement root = await SendAsync(HttpMethod.Post, Routes.ReauthenticationBegin, Routes.ReauthenticationBegin, body, cancellationToken).ConfigureAwait(false);
         return new PasskeyAuthenticationChallenge
         {

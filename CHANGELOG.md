@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### A recent sign-in before removing a passkey can't use that passkey (bam.maui#148)
+
+- When a server asks for a recent sign-in before a removal, the confirmation names the passkey being removed (`{"removingCredentialId":"<id>"}` on `passkey/reauthentication/begin`), and the server leaves it out of the prompt (bam.useraccounts#205). Before, the person could confirm with the very passkey they were removing, and the retried removal then signed them out with no warning.
+- This covers removing, removing without moving the account key, handing it over, and recovering it with a lost passkey named. If the passkey is the account's only one, the server says so (`LastPasskey`) before any prompt, and the screen shows "the last passkey" message.
+- After any confirmation the list is fetched again, so "You signed in with this one" follows the passkey the session was renewed with, even when the retried call is then cancelled.
+- Against a server without bam.useraccounts#205: if the passkey being removed has become the session's, the removal isn't made again; the screen asks again, with the warning that removing it signs the person out.
+- New, with defaults for existing implementations: `IPasskeyBackend.BeginReauthenticationAsync(string?, CancellationToken)`, `IPasskeyClient.ConfirmRecentSignInAsync(string?, CancellationToken)`, and, for custom screens, `PasskeyFlowViewModel.RunRemovalAsync`, `RecentSignInConfirmedAsync` and `RecentSignInFailed`.
+
 ### Adding or removing a passkey asks for a recent sign-in when the server wants one (bam.maui#144)
 
 - A server may refuse adding or removing a passkey until the person has signed in with a passkey recently (bam.useraccounts#193). Its 403 `RecentSignInRequired` used to read as `ServerVerificationFailed`, with no way forward but signing in again. It is now its own category, `PasskeyErrorCategory.RecentSignInRequired`.

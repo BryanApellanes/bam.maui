@@ -106,6 +106,15 @@ public sealed class FakePasskeyBackend : IPasskeyBackend
     /// <summary>The options BeginReauthenticationAsync returns, as the server would send them.</summary>
     public string ReauthenticationOptions { get; set; } = "{\"challenge\":\"again\",\"userVerification\":\"preferred\",\"allowCredentials\":[{\"type\":\"public-key\",\"id\":\"AQID\"}]}";
 
+    /// <summary>The passkey the last BeginReauthenticationAsync was told is being removed.</summary>
+    public string? ReauthenticationRemoving { get; private set; }
+
+    public Task<PasskeyAuthenticationChallenge> BeginReauthenticationAsync(string? removingCredentialId, CancellationToken cancellationToken = default)
+    {
+        ReauthenticationRemoving = removingCredentialId;
+        return BeginReauthenticationAsync(cancellationToken);
+    }
+
     public Task<PasskeyAuthenticationChallenge> BeginReauthenticationAsync(CancellationToken cancellationToken = default)
     {
         Enter("backend.beginReauthentication", cancellationToken);
