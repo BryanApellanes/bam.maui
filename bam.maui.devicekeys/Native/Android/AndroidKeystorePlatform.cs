@@ -24,7 +24,8 @@ namespace Bam.Maui.DeviceKeys;
 /// is decided by <c>KeyStore.getKey</c>, which from Android 12 (keystore2) returns null only when there is none and
 /// throws on a keystore error, where <c>containsAlias</c> answers false for both.  On Android 6-11 <c>getKey</c> also
 /// answers null when the keystore service can't be reached, so there a null for a noted key is checked again on a
-/// freshly loaded keystore, and the keystore must list its keys, before it reads as invalidated (<see cref="LegacyKeyLookup"/>,
+/// freshly loaded keystore, and a key the keystore still lists is a failure rather than invalidated; a load error counts
+/// as "no key" only when the service says the key isn't found or was invalidated (<see cref="LegacyKeyLookup"/>,
 /// bam.maui#49).  The store's notes live under <c>Context.NoBackupFilesDir</c>, which Auto
 /// Backup never copies, so a restore onto another phone can't bring back a note without its key.
 /// Hardware-backed keys with a purpose and digest need Android 6 (API 23); <see cref="NativeDeviceKeyStore.ForThisDevice"/>
@@ -201,27 +202,27 @@ internal sealed class AndroidKeystorePlatform : INativeKeyPlatform
         return Guard(() =>
         {
             KeyStore store = Open();
-            bool held;
-            try
+            // A listed entry existed, even one the OS invalidated and won't return.
+            bool held = store.ContainsAlias(name);
+            if (!held)
             {
-                held = PrivateKey(store, name) is not null;
-            }
-            catch (UnrecoverableKeyException)
-            {
-                // A key the OS invalidated is still there to delete.
-                held = true;
+                try
+                {
+                    held = PrivateKey(store, name) is not null;
+                }
+                catch (UnrecoverableKeyException)
+                {
+                    held = true;
+                }
             }
             // Always asked: deleting an alias that isn't there is a no-op, and a keystore error throws rather than
-            // leaving a live key behind a "deleted" answer.
-            try
-            {
-                store.DeleteEntry(name);
-            }
-            catch (KeyStoreException) when (!OperatingSystem.IsAndroidVersionAtLeast(31) && !Aliases(Open()).Contains(name, StringComparer.Ordinal))
-            {
-                // Android 11 throws here for a key it invalidated, whose private half is already gone, though the entry
-                // is removed (seen on the API 30 emulator). Gone from a fresh listing is gone; still listed, it throws.
-            }
+            // leaving a live key behind a "deleted" answer. Below Android 12 a first error gets a second delete
+            // (LegacyKeyDelete).
+            LegacyKeyDelete.Run(
+                () => store.DeleteEntry(name),
+                () => Open().DeleteEntry(name),
+                OperatingSystem.IsAndroidVersionAtLeast(31),
+                ex => ex is KeyStoreException);
             Note(StrongBoxNote + name, false);
             Note(CurrentSetNote + name, false);
             return held;
@@ -258,7 +259,9 @@ internal sealed class AndroidKeystorePlatform : INativeKeyPlatform
         {
             // Android 11-14 report a key the OS invalidated this way from KeyStore.getKey, with no cause.
             NativeKeyFailure failure = NativeKeyErrors.FromUnrecoverableKey(ex.Cause is KeyPermanentlyInvalidatedException, ex.Cause is not null, ex.Message);
-            throw new NativeKeyException(failure, "The Keystore can't load the key: " + ex.GetType().Name, ex);
+            // The mapped code, never the OS text, so a probe log names the error without carrying device detail.
+            LegacyKeystoreError cause = LegacyKeystoreErrors.Classify(ex.Cause?.Class?.Name, ex.Cause?.Message);
+            throw new NativeKeyException(failure, "The Keystore can't load the key: " + ex.GetType().Name + " (" + cause + ")", ex);
         }
         catch (KeyPermanentlyInvalidatedException ex)
         {
@@ -304,20 +307,27 @@ internal sealed class AndroidKeystorePlatform : INativeKeyPlatform
             () => Aliases(Open()));
     }
 
-    private static IPrivateKey? LookUp(KeyStore store, string name)
+    private static LegacyLookup<IPrivateKey> LookUp(KeyStore store, string name)
     {
-        // Android 11 reports a key it invalidated as an UnrecoverableKeyException with no invalidation cause (seen on the
-        // API 30 emulator); below Android 12 that counts as "no key" and gets LegacyKeyLookup's checks.
+        // Below Android 12 getKey throws UnrecoverableKeyException for every service error while reading the key; only
+        // "not found" and "invalidated" mean the key is gone (LegacyKeystoreErrors). Android 11 reports a key it
+        // invalidated when the lock screen was cleared this way (seen on the API 30 emulator).
         return LegacyKeyLookup.Read(
             () => store.GetKey(name, null)?.JavaCast<IPrivateKey>(),
             OperatingSystem.IsAndroidVersionAtLeast(31),
-            ex => ex is UnrecoverableKeyException unloadable && unloadable.Cause is not KeyPermanentlyInvalidatedException);
+            ex => ex is UnrecoverableKeyException unloadable
+                && LegacyKeystoreErrors.SaysGone(LegacyKeystoreErrors.Classify(unloadable.Cause?.Class?.Name, unloadable.Cause?.Message)));
     }
 
     private static List<string> Aliases(KeyStore store)
     {
         List<string> aliases = new List<string>();
-        Java.Util.IEnumeration enumeration = store.Aliases() ?? throw new NativeKeyException(NativeKeyFailure.Other, "The Keystore didn't list its keys.");
+        // An outage lists nothing rather than failing, so an empty list proves nothing (LegacyKeyLookup).
+        Java.Util.IEnumeration? enumeration = store.Aliases();
+        if (enumeration is null)
+        {
+            return aliases;
+        }
         while (enumeration.HasMoreElements)
         {
             if (enumeration.NextElement()?.ToString() is { } alias)
