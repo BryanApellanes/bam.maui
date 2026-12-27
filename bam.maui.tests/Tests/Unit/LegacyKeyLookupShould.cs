@@ -32,10 +32,12 @@ public class LegacyKeyLookupShould : UnitTestMenuContainer
         .ShouldPass<ClassifyOutcome>((because, outcome) =>
         {
             because.ItsTrue("not found and invalidated are read", outcome.NotFound == LegacyKeystoreError.KeyNotFound && outcome.Invalidated == LegacyKeystoreError.PermanentlyInvalidated);
-            because.ItsTrue("and only they say the key is gone", LegacyKeystoreErrors.SaysGone(outcome.NotFound) && LegacyKeystoreErrors.SaysGone(outcome.Invalidated));
-            because.ItsTrue("a system error, a locked or an uninitialized keystore are failures",
-                outcome.System == LegacyKeystoreError.SystemError && outcome.Locked == LegacyKeystoreError.Locked && outcome.Uninitialized == LegacyKeystoreError.Uninitialized
-                && !LegacyKeystoreErrors.SaysGone(outcome.System) && !LegacyKeystoreErrors.SaysGone(outcome.Locked) && !LegacyKeystoreErrors.SaysGone(outcome.Uninitialized));
+            because.ItsTrue("they say the key is gone", LegacyKeystoreErrors.SaysGone(outcome.NotFound) && LegacyKeystoreErrors.SaysGone(outcome.Invalidated));
+            because.ItsTrue("so does no master key: Android 11's key after the lock screen is cleared",
+                outcome.Uninitialized == LegacyKeystoreError.Uninitialized && LegacyKeystoreErrors.SaysGone(outcome.Uninitialized));
+            because.ItsTrue("a system error and a locked keystore are failures",
+                outcome.System == LegacyKeystoreError.SystemError && outcome.Locked == LegacyKeystoreError.Locked
+                && !LegacyKeystoreErrors.SaysGone(outcome.System) && !LegacyKeystoreErrors.SaysGone(outcome.Locked));
             because.ItsTrue("an unknown code is Other", outcome.Unknown == LegacyKeystoreError.Other && !LegacyKeystoreErrors.SaysGone(outcome.Unknown));
             because.ItsTrue("so is the right text on another exception type, or in another case", outcome.WrongType == LegacyKeystoreError.Other && outcome.WrongCase == LegacyKeystoreError.Other);
             because.ItsTrue("and no cause is NoCause, never gone", outcome.NoCause == LegacyKeystoreError.NoCause && !LegacyKeystoreErrors.SaysGone(outcome.NoCause));

@@ -25,7 +25,7 @@ namespace Bam.Maui.DeviceKeys;
 /// throws on a keystore error, where <c>containsAlias</c> answers false for both.  On Android 6-11 <c>getKey</c> also
 /// answers null when the keystore service can't be reached, so there a null for a noted key is checked again on a
 /// freshly loaded keystore, and a key the keystore still lists is a failure rather than invalidated; a load error counts
-/// as "no key" only when the service says the key isn't found or was invalidated (<see cref="LegacyKeyLookup"/>,
+/// as "no key" only when the service says the key is gone (<see cref="LegacyKeyLookup"/>,
 /// bam.maui#49).  The store's notes live under <c>Context.NoBackupFilesDir</c>, which Auto
 /// Backup never copies, so a restore onto another phone can't bring back a note without its key.
 /// Hardware-backed keys with a purpose and digest need Android 6 (API 23); <see cref="NativeDeviceKeyStore.ForThisDevice"/>
@@ -310,8 +310,8 @@ internal sealed class AndroidKeystorePlatform : INativeKeyPlatform
     private static LegacyLookup<IPrivateKey> LookUp(KeyStore store, string name)
     {
         // Below Android 12 getKey throws UnrecoverableKeyException for every service error while reading the key; only
-        // "not found" and "invalidated" mean the key is gone (LegacyKeystoreErrors). Android 11 reports a key it
-        // invalidated when the lock screen was cleared this way (seen on the API 30 emulator).
+        // "not found", "invalidated" and "no master key" mean the key is gone (LegacyKeystoreErrors). Android 11 reports a
+        // key it invalidated when the lock screen was cleared as the last (seen on the API 30 emulator).
         return LegacyKeyLookup.Read(
             () => store.GetKey(name, null)?.JavaCast<IPrivateKey>(),
             OperatingSystem.IsAndroidVersionAtLeast(31),

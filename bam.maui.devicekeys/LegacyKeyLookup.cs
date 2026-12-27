@@ -17,9 +17,9 @@ internal readonly record struct LegacyLookup<TKey>(TKey? Key, bool Gone)
 /// <item>A listing can't prove the service answered: an outage lists no aliases rather than throwing. So a service that
 /// fails both lookups and the listing still reads as <c>KeyInvalidated</c>. That is the one case this can't tell
 /// apart.</item>
-/// <item>A load that throws, with the service saying the key isn't found or was invalidated
+/// <item>A load that throws, with the service saying the key isn't found, was invalidated or has no master key
 /// (<see cref="LegacyKeystoreErrors.SaysGone"/>), is that answer: Android 11 reports a key it invalidated when the lock
-/// screen was cleared this way (seen on the API 30 emulator). Every other load error stays a failure.</item>
+/// screen was cleared the last way (seen on the API 30 emulator). Every other load error stays a failure.</item>
 /// </list>
 /// </summary>
 internal static class LegacyKeyLookup
