@@ -285,6 +285,15 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
     /// <summary>Whether the recovery panel names a lost passkey (and so offers removing it without moving the key).</summary>
     public bool HasRecoveryRemoves => _recoveryRemoves is not null;
 
+    /// <summary>
+    /// The recovery panel's extra line when the lost passkey is the one this session was opened with, or empty: starting the
+    /// recovery and removing it without moving the key both take it out of sign-in, which signs the person out here.
+    /// </summary>
+    public string RecoveryWarning => _recoveryOpen && _recoveryRemoves is { IsCurrent: true } ? Text.RemoveCurrentMessage : string.Empty;
+
+    /// <summary>Whether <see cref="RecoveryWarning"/> has text.</summary>
+    public bool HasRecoveryWarning => RecoveryWarning.Length > 0;
+
     /// <summary>Adds a passkey: the system prompt creates it, then the list loads again.</summary>
     public PasskeyCommand AddCommand { get; }
 
@@ -450,11 +459,25 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
         }
         _listStale = false;
         string? asking = _pendingRemoval?.CredentialId;
+        string? lost = _recoveryOpen ? _recoveryRemoves?.CredentialId : null;
         FillPasskeys(list.Value.Passkeys);
         if (asking is not null)
         {
             // An open removal question follows its row, so its warning matches the refreshed session.
             PendingRemoval = Find(asking);
+        }
+        if (lost is not null)
+        {
+            // So does an open recovery panel's lost passkey; one that is gone closes the panel.
+            if (Find(lost) is { } fresh)
+            {
+                _recoveryRemoves = fresh;
+                RaiseRecoveryRemoves();
+            }
+            else
+            {
+                CloseRecovery();
+            }
         }
         _pendingRecovery = list.Value.PendingRecovery;
         _keySetRecoverable = list.Value.KeySetRecoverable;
@@ -596,14 +619,15 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
 
     private void OpenRecovery(PasskeyItem? removes)
     {
+        // The row as the list has it now: the move panel can hold one from before a recent sign-in refreshed the list.
+        removes = removes is null ? null : Find(removes.CredentialId) ?? removes;
         Editing = null;
         PendingRemoval = null;
         CloseHandover();
         FillHeirs(removes);
         _recoveryRemoves = removes;
         _recoveryOpen = true;
-        OnPropertyChanged(nameof(RecoveryRemoves));
-        OnPropertyChanged(nameof(HasRecoveryRemoves));
+        RaiseRecoveryRemoves();
         Reset();
         RaiseShows();
         RaiseCommands();
@@ -643,6 +667,14 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
         return RunRemovalAsync(item.CredentialId, async token => WithKeepWording(await Client.DeletePasskeyAsync(item.CredentialId, PasskeyKeySetRemoval.KeepKeySet, token)), RemovedAsync, typedInput: true, workingText: Text.Updating);
     }
 
+    private void RaiseRecoveryRemoves()
+    {
+        OnPropertyChanged(nameof(RecoveryRemoves));
+        OnPropertyChanged(nameof(HasRecoveryRemoves));
+        OnPropertyChanged(nameof(RecoveryWarning));
+        OnPropertyChanged(nameof(HasRecoveryWarning));
+    }
+
     private Task CloseRecoveryAsync()
     {
         CloseRecovery();
@@ -659,8 +691,7 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
         _recoveryRemoves = null;
         SelectedHeir = null;
         HeirChoices.Clear();
-        OnPropertyChanged(nameof(RecoveryRemoves));
-        OnPropertyChanged(nameof(HasRecoveryRemoves));
+        RaiseRecoveryRemoves();
         RaiseShows();
         RaiseCommands();
     }

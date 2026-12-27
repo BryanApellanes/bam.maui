@@ -170,6 +170,8 @@ public sealed class PasskeyManagementView : PasskeyScreenLayout
         SemanticProperties.SetHeadingLevel(recoveryTitle, SemanticHeadingLevel.Level2);
         Label lostNote = PasskeyViewParts.Fixed(text.RecoveryLostMessage, 16, PasskeyResourceKeys.Text);
         PasskeyViewParts.ShowWhen(lostNote, nameof(PasskeyManagementViewModel.HasRecoveryRemoves));
+        Label recoveryWarning = PasskeyViewParts.Body(nameof(PasskeyManagementViewModel.RecoveryWarning), PasskeyResourceKeys.Text);
+        PasskeyViewParts.ShowWhen(recoveryWarning, nameof(PasskeyManagementViewModel.HasRecoveryWarning));
         Picker recoveryHeir = HeirPicker(text);
         VerticalStackLayout keepLost = new VerticalStackLayout
         {
@@ -189,6 +191,7 @@ public sealed class PasskeyManagementView : PasskeyScreenLayout
                 recoveryTitle,
                 PasskeyViewParts.Fixed(text.RecoveryMessage),
                 lostNote,
+                recoveryWarning,
                 PasskeyViewParts.Fixed(text.MoveAccountKeyTo, 14, PasskeyResourceKeys.Text),
                 recoveryHeir,
                 PasskeyViewParts.Primary(text.StartRecovery, nameof(PasskeyManagementViewModel.StartRecoveryCommand)),
