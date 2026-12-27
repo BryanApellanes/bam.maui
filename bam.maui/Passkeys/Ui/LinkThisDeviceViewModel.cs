@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using Bam.Logging;
 
 namespace Bam.Maui.Passkeys;
@@ -6,7 +7,9 @@ namespace Bam.Maui.Passkeys;
 /// <summary>
 /// The new device's side of device linking (bam.maui#40): name this device, get a code, wait while a signed-in device
 /// approves it, then make this device's own passkey and sign in.  The passkey is made only when the person presses
-/// <see cref="CreatePasskeyCommand"/>, so the system prompt always follows their own tap.
+/// <see cref="CreatePasskeyCommand"/>, so the system prompt always follows their own tap.  Before that the screen names
+/// the account the device joins (<see cref="JoiningText"/>), and <see cref="NotMyAccountCommand"/> stops without making
+/// a passkey (bam.maui#145).
 /// </summary>
 public sealed class LinkThisDeviceViewModel : PasskeyFlowViewModel
 {
@@ -15,6 +18,7 @@ public sealed class LinkThisDeviceViewModel : PasskeyFlowViewModel
     private string _platform = string.Empty;
     private DeviceLinkTicket? _ticket;
     private WebAuthnCreationOptions? _approved;
+    private string? _account;
     private bool _stopped;
 
     /// <summary>Creates the view model.</summary>
@@ -29,6 +33,7 @@ public sealed class LinkThisDeviceViewModel : PasskeyFlowViewModel
         _links = links ?? throw new ArgumentNullException(nameof(links));
         StartCommand = new PasskeyCommand(StartAsync, () => IsReady && !IsApproved && !string.IsNullOrWhiteSpace(DeviceName));
         CreatePasskeyCommand = new PasskeyCommand(CreatePasskeyAsync, () => IsReady && IsApproved);
+        NotMyAccountCommand = new PasskeyCommand(NotMyAccountAsync, () => IsReady && IsApproved);
     }
 
     /// <inheritdoc />
@@ -89,6 +94,12 @@ public sealed class LinkThisDeviceViewModel : PasskeyFlowViewModel
     /// <summary>True once the signed-in device approved and this device can make its passkey.</summary>
     public bool IsApproved => _approved is not null;
 
+    /// <summary>
+    /// Once approved, which account this device joins: the account's name from the server's creation options
+    /// (<c>user.name</c>), cleaned for display.  Empty until then.
+    /// </summary>
+    public string JoiningText => _account is null ? string.Empty : PasskeyText.WithIsolatedName(Text.LinkJoiningAccount, _account);
+
     /// <summary>True while the screen offers <see cref="CreatePasskeyCommand"/>.</summary>
     public bool ShowsCreatePasskey => IsApproved && IsReady;
 
@@ -100,6 +111,12 @@ public sealed class LinkThisDeviceViewModel : PasskeyFlowViewModel
 
     /// <summary>Makes this device's passkey and finishes the link.</summary>
     public PasskeyCommand CreatePasskeyCommand { get; }
+
+    /// <summary>
+    /// Stops after the approval without making a passkey, for an account that isn't the person's own: the screen goes
+    /// back to the name field.  Nothing is sent; the server's link expires unused.
+    /// </summary>
+    public PasskeyCommand NotMyAccountCommand { get; }
 
     /// <summary>
     /// Stops waiting for the approval when the screen goes away, so a left page doesn't keep claiming until the code
@@ -125,6 +142,7 @@ public sealed class LinkThisDeviceViewModel : PasskeyFlowViewModel
         base.RaiseCommands();
         StartCommand?.RaiseCanExecuteChanged();
         CreatePasskeyCommand?.RaiseCanExecuteChanged();
+        NotMyAccountCommand?.RaiseCanExecuteChanged();
     }
 
     /// <inheritdoc />
@@ -174,13 +192,67 @@ public sealed class LinkThisDeviceViewModel : PasskeyFlowViewModel
     // Try again after a wait that failed waits on the same request; a request that ended offers only Back (start again).
     private Task WaitAsync(DeviceLinkTicket ticket)
     {
-        return RunAsync(token => _links.WaitForApprovalAsync(ticket, token), options =>
+        return RunAsync(token => NamedAccountAsync(ticket, token), approval =>
         {
-            _approved = options;
+            _approved = approval.Options;
+            _account = approval.Account;
             Reset();
             RaiseLink();
             return Task.CompletedTask;
         }, workingText: Text.LinkWaiting);
+    }
+
+    // The account goes on screen before the passkey is made, so options that don't name it end the request like a bad
+    // answer: the passkey couldn't be made from them anyway.
+    private async Task<PasskeyResult<Approval>> NamedAccountAsync(DeviceLinkTicket ticket, CancellationToken token)
+    {
+        PasskeyResult<WebAuthnCreationOptions> result = await _links.WaitForApprovalAsync(ticket, token);
+        if (!result.Succeeded)
+        {
+            return PasskeyResult<Approval>.Failure(result.Error!);
+        }
+        if (AccountOf(result.Value) is string account)
+        {
+            return PasskeyResult<Approval>.Success(new Approval(result.Value!, account));
+        }
+        Logger?.Warning("Passkey {0} screen: the approved options name no account; the request ended as a bad answer.", Flow.ToString());
+        PasskeyErrorCategory category = PasskeyErrorCategory.InvalidServerResponse;
+        return PasskeyResult<Approval>.Failure(new PasskeyError(category, Configuration.Messages.For(category)));
+    }
+
+    // user.name from the creation options, cleaned for display, or null when the options don't carry one.
+    internal static string? AccountOf(WebAuthnCreationOptions? options)
+    {
+        if (options is null)
+        {
+            return null;
+        }
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(options.Json);
+            if (document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("user", out JsonElement user)
+                && user.ValueKind == JsonValueKind.Object
+                && user.TryGetProperty("name", out JsonElement name)
+                && name.ValueKind == JsonValueKind.String)
+            {
+                return DisplayText.Clean(name.GetString());
+            }
+        }
+        catch (JsonException)
+        {
+        }
+        return null;
+    }
+
+    private Task NotMyAccountAsync()
+    {
+        _ticket = null;
+        _approved = null;
+        _account = null;
+        Reset();
+        RaiseLink();
+        return Task.CompletedTask;
     }
 
     private Task CreatePasskeyAsync()
@@ -200,6 +272,7 @@ public sealed class LinkThisDeviceViewModel : PasskeyFlowViewModel
         await Navigator.SignedInAsync(signIn, PasskeyFlow.LinkDevice);
         _ticket = null;
         _approved = null;
+        _account = null;
         Reset();
         RaiseLink();
     }
@@ -213,6 +286,7 @@ public sealed class LinkThisDeviceViewModel : PasskeyFlowViewModel
         {
             _ticket = null;
             _approved = null;
+            _account = null;
         }
         RaiseLink();
         return Task.CompletedTask;
@@ -226,8 +300,11 @@ public sealed class LinkThisDeviceViewModel : PasskeyFlowViewModel
         OnPropertyChanged(nameof(AddressText));
         OnPropertyChanged(nameof(HasAddress));
         OnPropertyChanged(nameof(IsApproved));
+        OnPropertyChanged(nameof(JoiningText));
         OnPropertyChanged(nameof(ShowsCreatePasskey));
         OnPropertyChanged(nameof(ShowsForm));
         RaiseCommands();
     }
+
+    private sealed record Approval(WebAuthnCreationOptions Options, string Account);
 }

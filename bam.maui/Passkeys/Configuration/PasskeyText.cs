@@ -372,6 +372,15 @@ public sealed class PasskeyText
     /// <summary>Under <see cref="LinkApprovedTitle"/>.</summary>
     public string LinkApprovedMessage { get; set; } = "Now make a passkey for this device.";
 
+    /// <summary>
+    /// Once approved, before the passkey is made: which account this device joins.  <c>{0}</c> is the account's name from
+    /// the server's options.
+    /// </summary>
+    public string LinkJoiningAccount { get; set; } = "This device will join the account {0}. Go on only if that's your account.";
+
+    /// <summary>The button that stops before the passkey is made, when the account isn't the person's own.</summary>
+    public string LinkNotMyAccount { get; set; } = "That's not my account";
+
     /// <summary>The heading of an error screen on the new-device side.</summary>
     public string LinkDeviceFailedTitle { get; set; } = "Couldn't link this device";
 
@@ -390,8 +399,14 @@ public sealed class PasskeyText
     /// <summary>The button that looks up the code.</summary>
     public string CheckLinkCode { get; set; } = "Check the code";
 
-    /// <summary>The heading of the preview.  <c>{0}</c> is the device's name.</summary>
-    public string ApproveDeviceQuestion { get; set; } = "Let {0} sign in to your account?";
+    /// <summary>
+    /// The heading of the preview.  <c>{0}</c> is the name the device gave itself, which no one has checked, so the
+    /// wording presents it as the device's own claim.
+    /// </summary>
+    public string ApproveDeviceQuestion { get; set; } = "Let a device that calls itself {0} sign in to your account?";
+
+    /// <summary>The heading of the preview when the new device sent no name.</summary>
+    public string ApproveUnnamedDeviceQuestion { get; set; } = "Let a device that gave no name sign in to your account?";
 
     /// <summary>Under the preview's heading.  <c>{0}</c> is the platform, <c>{1}</c> when it asked, in local time.</summary>
     public string ApproveDeviceDetail { get; set; } = "{0}, asked at {1}";

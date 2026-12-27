@@ -66,8 +66,12 @@ public sealed class ApproveDeviceViewModel : PasskeyFlowViewModel
     /// <summary>True while the code field is on screen.</summary>
     public bool ShowsForm => IsReady && !HasOutcome;
 
-    /// <summary>The preview's heading, naming the device.</summary>
-    public string PreviewTitle => _preview is null ? string.Empty : PasskeyText.WithIsolatedName(Text.ApproveDeviceQuestion, DeviceNameOf(_preview));
+    /// <summary>The preview's heading, giving the name the device calls itself as its own claim.</summary>
+    public string PreviewTitle => _preview is null
+        ? string.Empty
+        : DisplayText.Clean(_preview.DeviceName) is string name
+            ? PasskeyText.WithIsolatedName(Text.ApproveDeviceQuestion, name)
+            : Text.ApproveUnnamedDeviceQuestion;
 
     /// <summary>The preview's platform and when it asked.</summary>
     public string PreviewDetail => _preview is null

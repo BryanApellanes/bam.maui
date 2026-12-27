@@ -227,6 +227,8 @@ No ceremony or management method throws for an expected failure. Each returns a 
 | `ApproveAsync(code, linkId)` | Signed-in device | Approve with a passkey of the signed-in account. `linkId` is the previewed request's (`DeviceLinkPreview.LinkId`): if the code now names another request, the approval fails before the passkey prompt, so a person only ever approves the device they saw |
 | `DenyAsync(linkId)` | Signed-in device | Refuse the request |
 
+An app with its own screens should do what the library's do: before calling `FinishLinkAsync`, show the account the options name (`user.name`) and let the person stop, and on the approving side present the device's name as what it calls itself, since no one has checked it.
+
 The new device's calls need `EnableAuthentication`; the signed-in device's need `EnableManagement`. A refusal's `BackendCode` names it: `DeviceLinkCodeInvalid`, `DeviceLinkExpired`, `DeviceLinkDenied`, `DeviceLinkLocked`, `DeviceLinkUsed`, or `DeviceLinkApprovalRefused`. `DeviceLinkDisabled` means the server answered a link route with a bare 404, or no link backend is bound. `IsAvailable` turns false then, for every link client the registry resolves, for the rest of the process; the library's screens hide their entry points on it. As with the passkey calls, the caller's token cancels finish, approve and deny only until the request is sent.
 
 ### Errors

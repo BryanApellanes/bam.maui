@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Device linking names the account before the new device makes its passkey (bam.maui#145)
+
+- Once approved, the new device's screen says which account it will join, from the creation options' `user.name` ("This device will join the account {0}. Go on only if that's your account.", `PasskeyText.LinkJoiningAccount`), as the web page does. "That's not my account" (`LinkNotMyAccount`, `LinkThisDeviceViewModel.NotMyAccountCommand`) stops without making a passkey and goes back to the name field. Options that name no account end the request as `InvalidServerResponse`, since no passkey could be made from them.
+- The approving screen presents the device's name as the device's own claim: "Let a device that calls itself {0} sign in to your account?" (`ApproveDeviceQuestion`), or "Let a device that gave no name sign in to your account?" (`ApproveUnnamedDeviceQuestion`). The warning stays beside it.
+- Nothing on the wire changes.
+
 ### Adding or removing a passkey asks for a recent sign-in when the server wants one (bam.maui#144)
 
 - A server may refuse adding or removing a passkey until the person has signed in with a passkey recently (bam.useraccounts#193). Its 403 `RecentSignInRequired` used to read as `ServerVerificationFailed`, with no way forward but signing in again. It is now its own category, `PasskeyErrorCategory.RecentSignInRequired`.

@@ -68,7 +68,9 @@ public sealed class LinkThisDeviceView : PasskeyScreenLayout
             {
                 approvedTitle,
                 PasskeyViewParts.Fixed(text.LinkApprovedMessage),
-                PasskeyViewParts.Primary(text.CreatePasskey, nameof(LinkThisDeviceViewModel.CreatePasskeyCommand))
+                PasskeyViewParts.Body(nameof(LinkThisDeviceViewModel.JoiningText), PasskeyResourceKeys.Text),
+                PasskeyViewParts.Primary(text.CreatePasskey, nameof(LinkThisDeviceViewModel.CreatePasskeyCommand)),
+                PasskeyViewParts.Secondary(text.LinkNotMyAccount, nameof(LinkThisDeviceViewModel.NotMyAccountCommand))
             }
         };
         PasskeyViewParts.ShowWhen(approved, nameof(LinkThisDeviceViewModel.ShowsCreatePasskey));
