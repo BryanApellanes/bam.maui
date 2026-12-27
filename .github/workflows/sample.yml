@@ -170,10 +170,18 @@ jobs:
     # bam.maui#48: install the dev sample on an Android 15 (API 35) emulator, check it starts with a PIN set, then drive
     # bam.maui#86's device-key probe through every step. GitHub-hosted Linux runners have KVM,
     # and this repository is public, so the minutes are free. No secrets, read-only token: this job runs branch code.
+    # API 30 (Android 11) runs the device-key probe too: before Android 12 the Keystore answers "no key" for an outage as
+    # well as an absence, and the store checks a noted key's null again there (bam.maui#49). Android 11 is also the
+    # oldest that makes per-use authenticated keys.
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [35, 30]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
       SMOKE_PACKAGE: net.bamapps.passkeysample.dev
+      SMOKE_API: ${{ matrix.api }}
     steps:
       - name: Check out bamtk
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -235,11 +243,11 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Boot an API 35 emulator
+      - name: Boot an API ${{ matrix.api }} emulator
         timeout-minutes: 15
         run: |
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
-          image="system-images;android-35;google_apis;x86_64"
+          image="system-images;android-$SMOKE_API;google_apis;x86_64"
           yes | "$sdk/sdkmanager" --install platform-tools emulator "$image" > /dev/null
           # avdmanager and the emulator don't always agree on where AVDs live; give both the same folder.
           export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
@@ -276,7 +284,9 @@ jobs:
 
       - name: Run the fingerprint probe
         # bam.maui#49: enrol a fingerprint, sign with a Biometry key and a BiometryCurrentSet key by a touch, enrol a
-        # second fingerprint, then see the Biometry key still sign and the BiometryCurrentSet key invalidated.
+        # second fingerprint, then see the Biometry key still sign and the BiometryCurrentSet key invalidated. API 35
+        # only: the script walks that image's Settings enrolment screens.
+        if: matrix.api == 35
         timeout-minutes: 15
         working-directory: bamtk/submodules/bam.maui
         run: bash build/fingerprint-probe.sh "$SMOKE_PACKAGE"

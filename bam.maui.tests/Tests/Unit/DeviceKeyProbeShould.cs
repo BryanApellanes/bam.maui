@@ -140,8 +140,7 @@ public class DeviceKeyProbeShould : UnitTestMenuContainer
             because.ItsTrue($"no key store: {outcome.NoStore}", outcome.NoStore == "probe create fail no-key-store");
             because.ItsTrue($"a store that throws still writes a line: {outcome.Thrown}", outcome.Thrown == "probe status fail exception=InvalidOperationException");
             because.ItsTrue($"so does one that can't be opened: {outcome.Unopened}", outcome.Unopened == "probe create fail exception=PlatformNotSupportedException");
-            because.ItsTrue($"a keystore that fails isn't a missing key: {outcome.Broken}", outcome.Broken.StartsWith("probe status fail category=", StringComparison.Ordinal)
-                && !outcome.Broken.Contains("key=absent", StringComparison.Ordinal));
+            because.ItsTrue($"a keystore that fails isn't a missing key, and says what failed as one token: {outcome.Broken}", outcome.Broken == "probe status fail category=PlatformFailure detail=keystore_down");
             because.ItsTrue($"a device without hardware says why: {outcome.Unsupported}", outcome.Unsupported.StartsWith("probe status fail unsupported reason=", StringComparison.Ordinal)
                 && !outcome.Unsupported.Substring("probe status fail unsupported reason=".Length).Contains(' '));
             because.ItsTrue($"every run wrote exactly one line ({outcome.Written})", outcome.Written == 8);

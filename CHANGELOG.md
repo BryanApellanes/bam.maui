@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Android 6-11: a Keystore outage no longer reads as a removed key (bam.maui#49)
+
+- Before Android 12, `KeyStore.getKey` answers null when the Keystore service can't be reached, as well as when there is no key, so a healthy key the store made could read as `KeyInvalidated`. A null for a noted key is now checked again with a second lookup on a freshly loaded keystore, and a key the keystore still lists after both is `PlatformFailure` (`LegacyKeyLookup`). An outage lists no keys rather than failing, so one that spans both lookups and the listing still reads as `KeyInvalidated`. Android 11 reports a key it invalidated when the lock screen was cleared as an `UnrecoverableKeyException` whose cause is the service's error, which used to read as `PlatformFailure`. Below Android 12, a load error now counts as "no key" only when that error says the key isn't found, was invalidated, or has no master key to decrypt it (`UNINITIALIZED`, what the API 30 emulator gives after the lock screen is cleared; a readable key never gives it) (`LegacyKeystoreErrors`). Any other error, such as a system error or a locked keystore, stays `PlatformFailure`. The failure message names the error's code.
+- Android 11 also throws `KeyStoreException` when deleting such a key, and throws the same way when the service fails. On Android 7-11 a delete that throws is now retried once on a freshly loaded keystore (`LegacyKeyDelete`): only a second delete that succeeds counts as done, and a second error is reported. Android 6 gets no retry, because its `deleteEntry` returns quietly both for a missing entry and for a failing service. A deleted entry the OS had invalidated now reports that it existed.
+- The `currentset.` note is cleared before a key is made, so a crash mid-create leaves the weaker answer (`Biometry`).
+- The emulator job also runs the device-key probe on API 30.
+
 ### CI checks fingerprint-gated keys on the emulator (bam.maui#49)
 
 - The sample's probe steps can name a fingerprint key: `create:biometry` (any enrolled fingerprint) or `create:currentset` (the fingerprints enrolled when it was made), and likewise for `status`, `sign` and `delete`.
