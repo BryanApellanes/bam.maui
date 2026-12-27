@@ -122,19 +122,22 @@ public class LegacyKeyLookupShould : UnitTestMenuContainer
     [UnitTest]
     public void CountADeleteThatThrowsAsDoneOnlyWhenASecondDeleteSucceeds()
     {
-        When.A<LegacyKeyLookupShould>("deletes on old and new Android, with a first error, a failing service and another error", () => this, _ =>
+        When.A<LegacyKeyLookupShould>("deletes on Android 6, 7-11 and 12, with a first error, a failing service and another error", () => this, _ =>
         {
             Func<Exception, bool> isStoreError = ex => ex is StoreError;
             Deletes clean = new Deletes(false, false);
-            bool cleanDone = !Throws(() => LegacyKeyDelete.Run(clean.Delete, clean.Again, false, isStoreError));
+            bool cleanDone = !Throws(() => LegacyKeyDelete.Run(clean.Delete, clean.Again, false, true, isStoreError));
             Deletes invalidated = new Deletes(true, false);
-            bool invalidatedDone = !Throws(() => LegacyKeyDelete.Run(invalidated.Delete, invalidated.Again, false, isStoreError));
+            bool invalidatedDone = !Throws(() => LegacyKeyDelete.Run(invalidated.Delete, invalidated.Again, false, true, isStoreError));
             Deletes down = new Deletes(true, true);
-            bool downThrows = Throws(() => LegacyKeyDelete.Run(down.Delete, down.Again, false, isStoreError));
+            bool downThrows = Throws(() => LegacyKeyDelete.Run(down.Delete, down.Again, false, true, isStoreError));
             Deletes onTwelve = new Deletes(true, false);
-            bool onTwelveThrows = Throws(() => LegacyKeyDelete.Run(onTwelve.Delete, onTwelve.Again, true, isStoreError));
-            bool otherThrows = Throws(() => LegacyKeyDelete.Run(() => throw new TimeoutException(), () => { }, false, isStoreError));
-            return new DeleteOutcome(cleanDone, clean.Calls, invalidatedDone, invalidated.Calls, downThrows, down.Calls, onTwelveThrows, onTwelve.Calls, otherThrows);
+            bool onTwelveThrows = Throws(() => LegacyKeyDelete.Run(onTwelve.Delete, onTwelve.Again, true, true, isStoreError));
+            Deletes onSix = new Deletes(true, false);
+            bool onSixThrows = Throws(() => LegacyKeyDelete.Run(onSix.Delete, onSix.Again, false, false, isStoreError));
+            bool otherThrows = Throws(() => LegacyKeyDelete.Run(() => throw new TimeoutException(), () => { }, false, true, isStoreError));
+            return new DeleteOutcome(cleanDone, clean.Calls, invalidatedDone, invalidated.Calls, downThrows, down.Calls, onTwelveThrows, onTwelve.Calls,
+                onSixThrows, onSix.Calls, otherThrows);
         })
         .TheTest
         .ShouldPass<DeleteOutcome>((because, outcome) =>
@@ -143,6 +146,7 @@ public class LegacyKeyLookupShould : UnitTestMenuContainer
             because.ItsTrue("a first error with a second delete that succeeds is done: Android 11's invalidated key", outcome.InvalidatedDone && outcome.InvalidatedCalls == 2);
             because.ItsTrue("a second error is reported, even if a listing would come back empty", outcome.DownThrows && outcome.DownCalls == 2);
             because.ItsTrue("from Android 12 a first error is reported with no retry", outcome.OnTwelveThrows && outcome.OnTwelveCalls == 1);
+            because.ItsTrue("so is one on Android 6, whose quiet retry proves nothing", outcome.OnSixThrows && outcome.OnSixCalls == 1);
             because.ItsTrue("and an error that isn't the keystore's is never retried", outcome.OtherThrows);
         })
         .SoBeHappy()
@@ -281,5 +285,5 @@ public class LegacyKeyLookupShould : UnitTestMenuContainer
         string? Absent, int UnlistedCalls, string? EmptyListing, int EmptyCalls, NativeKeyFailure? ListedFailure, int ListedCalls);
 
     private sealed record DeleteOutcome(bool CleanDone, int CleanCalls, bool InvalidatedDone, int InvalidatedCalls, bool DownThrows, int DownCalls,
-        bool OnTwelveThrows, int OnTwelveCalls, bool OtherThrows);
+        bool OnTwelveThrows, int OnTwelveCalls, bool OnSixThrows, int OnSixCalls, bool OtherThrows);
 }

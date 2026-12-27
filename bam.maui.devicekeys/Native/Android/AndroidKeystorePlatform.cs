@@ -216,12 +216,13 @@ internal sealed class AndroidKeystorePlatform : INativeKeyPlatform
                 }
             }
             // Always asked: deleting an alias that isn't there is a no-op, and a keystore error throws rather than
-            // leaving a live key behind a "deleted" answer. Below Android 12 a first error gets a second delete
-            // (LegacyKeyDelete).
+            // leaving a live key behind a "deleted" answer. On Android 7-11 a first error gets a second delete
+            // (LegacyKeyDelete); on Android 6 it is reported.
             LegacyKeyDelete.Run(
                 () => store.DeleteEntry(name),
                 () => Open().DeleteEntry(name),
                 OperatingSystem.IsAndroidVersionAtLeast(31),
+                OperatingSystem.IsAndroidVersionAtLeast(24),
                 ex => ex is KeyStoreException);
             Note(StrongBoxNote + name, false);
             Note(CurrentSetNote + name, false);
