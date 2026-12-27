@@ -55,7 +55,14 @@ public enum PasskeyErrorCategory
     RateLimited,
 
     /// <summary>Anything else.</summary>
-    Unknown
+    Unknown,
+
+    /// <summary>
+    /// The backend needs a recent passkey sign-in before it changes the account's passkeys.  The session is kept:
+    /// confirming with a passkey (<see cref="IPasskeyClient.ConfirmRecentSignInAsync"/>) and making the same call
+    /// again works.
+    /// </summary>
+    RecentSignInRequired
 }
 
 /// <summary>

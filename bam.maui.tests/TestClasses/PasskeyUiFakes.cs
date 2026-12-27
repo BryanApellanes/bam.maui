@@ -149,6 +149,12 @@ public sealed class ScriptedPasskeyClient : IPasskeyClient
     /// <summary>What GetRegisteredPasskeysAsync returns, one per call; the last one repeats.</summary>
     public Queue<PasskeyResult<IReadOnlyList<PasskeyCredential>>> ListResults { get; } = new Queue<PasskeyResult<IReadOnlyList<PasskeyCredential>>>();
     public PasskeyResult<string> AddResult { get; set; } = PasskeyResult<string>.Success("added-1");
+    /// <summary>What AddPasskeyAsync returns, one per call, before falling back to AddResult.</summary>
+    public Queue<PasskeyResult<string>> AddResults { get; } = new Queue<PasskeyResult<string>>();
+    /// <summary>What ConfirmRecentSignInAsync returns.</summary>
+    public PasskeyResult ConfirmResult { get; set; } = PasskeyResult.Success();
+    /// <summary>Runs as ConfirmRecentSignInAsync starts, so a test can look at the screen while its prompt is up.</summary>
+    public Action? WhileConfirming { get; set; }
     public PasskeyResult RenameResult { get; set; } = PasskeyResult.Success();
     public PasskeyResult<PasskeySignOut> DeleteResult { get; set; } = PasskeyResult<PasskeySignOut>.Success(new PasskeySignOut { SignedOut = false });
     public PasskeyResult<PasskeySignOut> SignOutResult { get; set; } = PasskeyResult<PasskeySignOut>.Success(new PasskeySignOut { SignedOut = true, NextUrl = "/account/signedout" });
@@ -222,7 +228,14 @@ public sealed class ScriptedPasskeyClient : IPasskeyClient
         Calls.Add("add");
         AddedName = name;
         await WaitAsync(cancellationToken);
-        return AddResult;
+        return AddResults.Count > 0 ? AddResults.Dequeue() : AddResult;
+    }
+
+    public Task<PasskeyResult> ConfirmRecentSignInAsync(CancellationToken cancellationToken = default)
+    {
+        Calls.Add("confirm");
+        WhileConfirming?.Invoke();
+        return Task.FromResult(ConfirmResult);
     }
 
     public Task<PasskeyResult<PasskeySignIn>> AuthenticateAsync(CancellationToken cancellationToken = default)

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Adding or removing a passkey asks for a recent sign-in when the server wants one (bam.maui#144)
+
+- A server may refuse adding or removing a passkey until the person has signed in with a passkey recently (bam.useraccounts#193). Its 403 `RecentSignInRequired` used to read as `ServerVerificationFailed`, with no way forward but signing in again. It is now its own category, `PasskeyErrorCategory.RecentSignInRequired`.
+- The passkey screens then say "Confirm it's you with your passkey to continue." (`PasskeyText.ConfirmingRecentSignIn`), ask for a passkey, and make the same call again, once. A second refusal is shown, with its own message (`PasskeyMessages.RecentSignInRequired`), and isn't asked again. A dismissed prompt ends quietly.
+- `IPasskeyClient.ConfirmRecentSignInAsync` does the confirming, for an app with its own screens: `IPasskeyBackend.BeginReauthenticationAsync` (`POST passkey/reauthentication/begin`), the system prompt with the server's options as sent, then `CompleteAuthenticationAsync`, which renews the session. Both new members have defaults, so a client or backend written before them still builds; see [the backend contract](docs/backend-contract.md#a-recent-sign-in).
+- The new category comes after `Unknown`, so no existing value changes number.
+
 ### Android 6-11: a Keystore outage no longer reads as a removed key (bam.maui#49)
 
 - Before Android 12, `KeyStore.getKey` answers null when the Keystore service can't be reached, as well as when there is no key, so a healthy key the store made could read as `KeyInvalidated`. A null for a noted key is now checked again with a second lookup on a freshly loaded keystore, and a key the keystore still lists after both is `PlatformFailure` (`LegacyKeyLookup`). An outage lists no keys rather than failing, so one that spans both lookups and the listing still reads as `KeyInvalidated`. Android 11 reports a key it invalidated when the lock screen was cleared as an `UnrecoverableKeyException` whose cause is the service's error, which used to read as `PlatformFailure`. Below Android 12, a load error now counts as "no key" only when that error says the key isn't found, was invalidated, or has no master key to decrypt it (`UNINITIALIZED`, what the API 30 emulator gives after the lock screen is cleared; a readable key never gives it) (`LegacyKeystoreErrors`). Any other error, such as a system error or a locked keystore, stays `PlatformFailure`. The failure message names the error's code.

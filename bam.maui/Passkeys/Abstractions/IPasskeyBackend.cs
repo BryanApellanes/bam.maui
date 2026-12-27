@@ -112,6 +112,19 @@ public interface IPasskeyBackend
     /// <returns>Who the server says signed in.</returns>
     Task<PasskeySignIn> CompleteAuthenticationAsync(PasskeyAuthenticationChallenge challenge, WebAuthnAssertionResponse response, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Recent sign-in: asks the server for request options that confirm the signed-in person with one of the account's
+    /// own passkeys, after it refused a request with <see cref="PasskeyErrorCategory.RecentSignInRequired"/>.  The
+    /// assertion goes to <see cref="CompleteAuthenticationAsync"/>, which renews the session.  The default throws
+    /// <see cref="PasskeyErrorCategory.FeatureDisabled"/>, for a backend that never asks for a recent sign-in.
+    /// </summary>
+    /// <param name="cancellationToken">Cancels the call.</param>
+    /// <returns>The challenge to hand to the authenticator, with the server's options as sent.</returns>
+    Task<PasskeyAuthenticationChallenge> BeginReauthenticationAsync(CancellationToken cancellationToken = default)
+    {
+        throw new PasskeyException(PasskeyErrorCategory.FeatureDisabled, "This backend can't confirm a recent sign-in.");
+    }
+
     /// <summary>Lists the signed-in account's passkeys.</summary>
     /// <param name="cancellationToken">Cancels the call.</param>
     /// <returns>The registered passkeys, with only the metadata the server actually has.</returns>

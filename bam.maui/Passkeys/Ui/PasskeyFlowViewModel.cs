@@ -342,6 +342,22 @@ public abstract class PasskeyFlowViewModel : INotifyPropertyChanged
         try
         {
             result = await ceremony(source.Token);
+            if (result.Error is { Category: PasskeyErrorCategory.RecentSignInRequired })
+            {
+                // The backend wants a recent sign-in first: confirm it with a passkey once, then make the same call
+                // again.  A second refusal is shown, not asked again.
+                WorkingText = Text.ConfirmingRecentSignIn;
+                PasskeyResult confirmation = await Client.ConfirmRecentSignInAsync(source.Token);
+                if (confirmation.Succeeded)
+                {
+                    WorkingText = workingText ?? Text.Working;
+                    result = await ceremony(source.Token);
+                }
+                else if (confirmation.Error!.Category != PasskeyErrorCategory.FeatureDisabled)
+                {
+                    result = PasskeyResult<TValue>.Failure(confirmation.Error);
+                }
+            }
         }
         catch (OperationCanceledException) when (source.IsCancellationRequested)
         {

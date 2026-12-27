@@ -1,0 +1,273 @@
+using System.Net;
+using System.Text.Json;
+using Bam.DependencyInjection;
+using Bam.Maui.Passkeys;
+using Bam.Maui.Tests.TestClasses;
+using Bam.Test;
+
+namespace Bam.Maui.Tests.Unit;
+
+/// <summary>
+/// A backend that wants a recent passkey sign-in before adding or removing a passkey (bam.useraccounts#193): the
+/// refusal, the confirmation, and the screens asking for a passkey once and making the same call again (bam.maui#144).
+/// </summary>
+[UnitTestMenu("Recent Sign-in Should", Selector = "pkrsi")]
+public class RecentSignInShould : UnitTestMenuContainer
+{
+    private const string Credential = "{\"id\":\"AQID\",\"rawId\":\"AQID\",\"type\":\"public-key\",\"response\":{\"clientDataJSON\":\"e30\"}}";
+    private const string SessionCookie = ".Bam.Account=s3ss10n; Path=/; Secure; HttpOnly; SameSite=Lax";
+    private const string RenewedCookie = ".Bam.Account=r3n3w3d; Path=/; Secure; HttpOnly; SameSite=Lax";
+    private const string ServerOptions = "{\"challenge\":\"YWdhaW4\",\"rpId\":\"example.com\",\"allowCredentials\":[{\"type\":\"public-key\",\"id\":\"AQID\"}],\"userVerification\":\"preferred\"}";
+
+    public RecentSignInShould(ServiceRegistry serviceRegistry) : base(serviceRegistry) { }
+
+    [UnitTest]
+    public void ReadTheRefusalAndConfirmOverHttp()
+    {
+        After.Setup(reg => reg.Set(new FakeAccountEndpoints()))
+        .When<FakeAccountEndpoints>("signs in, is refused a removal for want of a recent sign-in, confirms, and removes again", (fake, reg) =>
+        {
+            fake.Respond(HttpStatusCode.OK, "{\"handle\":\"ada\",\"displayName\":\"Ada\",\"nextUrl\":\"/\"}", SessionCookie)
+                .Respond(HttpStatusCode.Forbidden, "{\"error\":\"RecentSignInRequired\",\"message\":\"Sign in again with your passkey to continue.\"}")
+                .Respond(HttpStatusCode.OK, "{\"options\":" + ServerOptions + ",\"ceremonyId\":\"reauth-7\"}")
+                .Respond(HttpStatusCode.OK, "{\"handle\":\"ada\",\"displayName\":\"Ada\",\"nextUrl\":\"/\"}", RenewedCookie)
+                .Respond(HttpStatusCode.OK, "{\"signedOut\":false}");
+            using HttpPasskeyBackend backend = HttpPasskeyBackend.Create(PasskeyClientFixture.ValidConfiguration(), null, fake);
+            PasskeyAuthenticationChallenge signInChallenge = new PasskeyAuthenticationChallenge { Options = new WebAuthnRequestOptions("{\"challenge\":\"x\"}"), CeremonyId = "ceremony-1" };
+
+            backend.CompleteAuthenticationAsync(signInChallenge, new WebAuthnAssertionResponse(Credential)).GetAwaiter().GetResult();
+            PasskeyException? refused = Caught(() => backend.DeletePasskeyAsync("BAUG"));
+            PasskeyAuthenticationChallenge again = backend.BeginReauthenticationAsync().GetAwaiter().GetResult();
+            backend.CompleteAuthenticationAsync(again, new WebAuthnAssertionResponse(Credential)).GetAwaiter().GetResult();
+            PasskeySignOut removed = backend.DeletePasskeyAsync("BAUG").GetAwaiter().GetResult();
+
+            List<RecordedRequest> requests = fake.Requests;
+            using JsonDocument completeBody = JsonDocument.Parse(requests[3].Body!);
+            using JsonDocument sentOptions = JsonDocument.Parse(again.Options.Json);
+            using JsonDocument serverOptions = JsonDocument.Parse(ServerOptions);
+            return new HttpOutcome(
+                refused?.Category,
+                refused?.BackendCode,
+                refused?.Message ?? string.Empty,
+                requests[2].Method + " " + requests[2].Uri,
+                requests[2].Body ?? "no body",
+                requests[2].Cookie,
+                JsonElement.DeepEquals(sentOptions.RootElement, serverOptions.RootElement),
+                again.CeremonyId,
+                requests[3].Uri,
+                completeBody.RootElement.GetProperty("ceremonyId").GetString(),
+                requests[4].Cookie,
+                removed.SignedOut);
+        })
+        .TheTest
+        .ShouldPass<HttpOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("the refusal is its own category: " + outcome.Category, outcome.Category == PasskeyErrorCategory.RecentSignInRequired);
+            because.ItsTrue("and keeps the server's code", outcome.Code == "RecentSignInRequired");
+            because.ItsTrue("but not the server's text: " + outcome.Message, !outcome.Message.Contains("Sign in again", StringComparison.Ordinal));
+            because.ItsTrue("the confirmation starts at reauthentication/begin: " + outcome.Begin, outcome.Begin.StartsWith("POST ", StringComparison.Ordinal) && outcome.Begin.EndsWith("/account/passkey/reauthentication/begin", StringComparison.Ordinal));
+            because.ItsTrue("with an empty object: " + outcome.BeginBody, outcome.BeginBody == "{}");
+            because.ItsTrue("on the session the refusal kept: " + outcome.BeginCookie, outcome.BeginCookie == ".Bam.Account=s3ss10n");
+            because.ItsTrue("the server's options come back as sent", outcome.OptionsAsSent);
+            because.ItsTrue("with its ceremony: " + outcome.CeremonyId, outcome.CeremonyId == "reauth-7");
+            because.ItsTrue("the assertion goes to assertion/complete: " + outcome.Complete, outcome.Complete.EndsWith("/account/passkey/assertion/complete", StringComparison.Ordinal));
+            because.ItsTrue("naming that ceremony: " + outcome.CompleteCeremonyId, outcome.CompleteCeremonyId == "reauth-7");
+            because.ItsTrue("and the removal goes again on the renewed session: " + outcome.RetryCookie, outcome.RetryCookie == ".Bam.Account=r3n3w3d");
+            because.ItsTrue("which keeps this session", !outcome.SignedOut);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void ConfirmWithTheServersOptionsAsSent()
+    {
+        After.Setup(reg => reg.Set(new PasskeyClientFixture()))
+        .When<PasskeyClientFixture>("confirms a recent sign-in, then with management off, then with the prompt dismissed", (fixture, reg) =>
+        {
+            PasskeyResult confirmed = fixture.Client().ConfirmRecentSignInAsync().GetAwaiter().GetResult();
+            string calls = string.Join(",", fixture.Log.Calls);
+            string? asserted = fixture.Authenticator.AssertedWithJson;
+            string? completedCeremony = fixture.Backend.CompletedChallenge?.CeremonyId;
+            bool completeCancellable = fixture.Backend.CancellableTokens["backend.completeAuthentication"];
+
+            PasskeyClientFixture off = new PasskeyClientFixture();
+            off.Configuration.Features.EnableManagement = false;
+            PasskeyResult disabled = off.Client().ConfirmRecentSignInAsync().GetAwaiter().GetResult();
+
+            PasskeyClientFixture dismissed = new PasskeyClientFixture();
+            dismissed.Authenticator.AssertFailure = new OperationCanceledException();
+            PasskeyResult cancelled = dismissed.Client().ConfirmRecentSignInAsync().GetAwaiter().GetResult();
+            bool completedAfterCancel = dismissed.Log.Calls.Contains("backend.completeAuthentication");
+
+            return new ConfirmOutcome(confirmed.Succeeded, calls, asserted == fixture.Backend.ReauthenticationOptions, completedCeremony, completeCancellable, disabled.Error?.Category, off.Log.Calls.Count, cancelled.Error?.Category, completedAfterCancel);
+        })
+        .TheTest
+        .ShouldPass<ConfirmOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("it succeeds", outcome.Succeeded);
+            because.ItsTrue("begin, prompt, complete: " + outcome.Calls, outcome.Calls.EndsWith("backend.beginReauthentication,authenticator.assert,backend.completeAuthentication", StringComparison.Ordinal));
+            because.ItsTrue("the prompt gets the server's options unchanged", outcome.OptionsUnchanged);
+            because.ItsTrue("the assertion answers the confirmation's ceremony: " + outcome.Ceremony, outcome.Ceremony == "reauth-1");
+            because.ItsTrue("and once sent, the caller can't cancel it", !outcome.CompleteCancellable);
+            because.ItsTrue("management off is disabled: " + outcome.Disabled, outcome.Disabled == PasskeyErrorCategory.FeatureDisabled);
+            because.ItsTrue("without calling anything", outcome.DisabledCalls == 0);
+            because.ItsTrue("a dismissed prompt is a cancellation: " + outcome.Cancelled, outcome.Cancelled == PasskeyErrorCategory.UserCancelled);
+            because.ItsTrue("that sends nothing", !outcome.CompletedAfterCancel);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void AskForAPasskeyOnceThenTryTheSameCallAgain()
+    {
+        After.Setup(reg => reg.Set(new ScriptedPasskeyClient()))
+        .When<ScriptedPasskeyClient>("removes and adds past the limit, is refused twice, dismisses the prompt, and removes within the limit", (client, reg) =>
+        {
+            PasskeyManagementViewModel screen = Screen(client);
+            Wait(screen.LoadAsync());
+            string confirmingLine = string.Empty;
+            client.WhileConfirming = () => confirmingLine = screen.WorkingText;
+
+            // Past the limit: the removal is refused, a passkey confirms it's them, and the removal goes again.
+            client.Calls.Clear();
+            client.DeleteResults.Enqueue(Refused<PasskeySignOut>());
+            Remove(screen, 1);
+            string removed = string.Join(",", client.Calls);
+            PasskeyViewState afterRemove = screen.State;
+
+            // Adding the same way.
+            client.Calls.Clear();
+            client.AddResults.Enqueue(Refused<string>());
+            Wait(screen.AddCommand.ExecuteAsync());
+            string added = string.Join(",", client.Calls);
+
+            // Refused again after confirming: shown, not asked again.
+            client.Calls.Clear();
+            client.DeleteResults.Enqueue(Refused<PasskeySignOut>());
+            client.DeleteResults.Enqueue(Refused<PasskeySignOut>());
+            Remove(screen, 1);
+            string twice = string.Join(",", client.Calls);
+            RefusedShot shown = new RefusedShot(screen.HasFailed, screen.ErrorMessage, screen.OffersTryAgain);
+            Wait(screen.BackCommand.ExecuteAsync());
+
+            // The confirmation's prompt dismissed: a quiet cancellation, and nothing goes again.
+            client.Calls.Clear();
+            client.ConfirmResult = PasskeyResult.Failure(ScriptedPasskeyClient.Error(PasskeyErrorCategory.UserCancelled));
+            client.DeleteResults.Enqueue(Refused<PasskeySignOut>());
+            Remove(screen, 1);
+            string dismissed = string.Join(",", client.Calls);
+            bool quiet = screen.State == PasskeyViewState.Ready && !screen.HasFailed;
+
+            // Within the limit nothing changes.
+            client.Calls.Clear();
+            client.ConfirmResult = PasskeyResult.Success();
+            Remove(screen, 1);
+            string within = string.Join(",", client.Calls);
+
+            return new RetryOutcome(removed, afterRemove, confirmingLine, added, twice, shown, dismissed, quiet, within);
+        })
+        .TheTest
+        .ShouldPass<RetryOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("a refused removal confirms, then removes again: " + outcome.Removed, outcome.Removed == "delete,confirm,delete,list");
+            because.ItsTrue("and succeeds: " + outcome.AfterRemove, outcome.AfterRemove != PasskeyViewState.Failed);
+            because.ItsTrue("the screen says why the prompt is up: " + outcome.ConfirmingLine, outcome.ConfirmingLine == new PasskeyText().ConfirmingRecentSignIn);
+            because.ItsTrue("a refused add does the same: " + outcome.Added, outcome.Added == "add,confirm,add,list");
+            because.ItsTrue("a second refusal asks no more: " + outcome.Twice, outcome.Twice == "delete,confirm,delete");
+            because.ItsTrue("it's shown: " + outcome.Shown, outcome.Shown.Failed && outcome.Shown.Message == "message for RecentSignInRequired");
+            because.ItsTrue("with try again, for the person to choose", outcome.Shown.TryAgain);
+            because.ItsTrue("a dismissed confirmation removes nothing more: " + outcome.Dismissed, outcome.Dismissed == "delete,confirm");
+            because.ItsTrue("and isn't an error", outcome.Quiet);
+            because.ItsTrue("within the limit, no confirmation: " + outcome.Within, outcome.Within == "delete,list");
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void ShowTheRefusalWhenTheClientCantConfirm()
+    {
+        After.Setup(reg => reg.Set(new ScriptedPasskeyClient()))
+        .When<ScriptedPasskeyClient>("is refused a removal with a client that can't confirm a recent sign-in", (client, reg) =>
+        {
+            PasskeyManagementViewModel screen = Screen(client);
+            Wait(screen.LoadAsync());
+            client.ConfirmResult = PasskeyResult.Failure(ScriptedPasskeyClient.Error(PasskeyErrorCategory.FeatureDisabled));
+            client.DeleteResults.Enqueue(Refused<PasskeySignOut>());
+            Remove(screen, 1);
+            return new RefusedShot(screen.HasFailed, screen.ErrorMessage, screen.OffersTryAgain);
+        })
+        .TheTest
+        .ShouldPass<RefusedShot>((because, shown) =>
+        {
+            because.ItsTrue("the refusal is shown, not \"unavailable\": " + shown.Message, shown.Failed && shown.Message == "message for RecentSignInRequired");
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void SayWhatToDoForTheRefusal()
+    {
+        After.Setup(reg => reg.Set(new PasskeyConfiguration()))
+        .When<PasskeyConfiguration>("looks up the message and the text for a recent sign-in", (configuration, reg) =>
+        {
+            return new WordingOutcome(configuration.Messages.For(PasskeyErrorCategory.RecentSignInRequired), configuration.Messages.Unknown, configuration.Text.ConfirmingRecentSignIn);
+        })
+        .TheTest
+        .ShouldPass<WordingOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("the refusal has its own message: " + outcome.Message, outcome.Message.Length > 0 && outcome.Message != outcome.Unknown);
+            because.ItsTrue("and the prompt has its own line: " + outcome.Prompt, outcome.Prompt.Length > 0);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    private static PasskeyManagementViewModel Screen(ScriptedPasskeyClient client)
+    {
+        client.ListResults.Enqueue(ScriptedPasskeyClient.Listed(ScriptedPasskeyClient.Phone, ScriptedPasskeyClient.Laptop));
+        return new PasskeyManagementViewModel(client, PasskeyClientFixture.ValidConfiguration(), new FakePasskeyNavigator());
+    }
+
+    private static void Remove(PasskeyManagementViewModel screen, int index)
+    {
+        Wait(screen.Passkeys[index].RemoveCommand.ExecuteAsync());
+        Wait(screen.ConfirmRemoveCommand.ExecuteAsync());
+    }
+
+    private static PasskeyResult<TValue> Refused<TValue>()
+    {
+        return PasskeyResult<TValue>.Failure(ScriptedPasskeyClient.Error(PasskeyErrorCategory.RecentSignInRequired, "RecentSignInRequired"));
+    }
+
+    private static void Wait(Task task)
+    {
+        task.GetAwaiter().GetResult();
+    }
+
+    private static PasskeyException? Caught(Func<Task> call)
+    {
+        try
+        {
+            call().GetAwaiter().GetResult();
+            return null;
+        }
+        catch (PasskeyException exception)
+        {
+            return exception;
+        }
+    }
+
+    private sealed record HttpOutcome(PasskeyErrorCategory? Category, string? Code, string Message, string Begin, string BeginBody, string? BeginCookie, bool OptionsAsSent, string? CeremonyId, string Complete, string? CompleteCeremonyId, string? RetryCookie, bool SignedOut);
+
+    private sealed record ConfirmOutcome(bool Succeeded, string Calls, bool OptionsUnchanged, string? Ceremony, bool CompleteCancellable, PasskeyErrorCategory? Disabled, int DisabledCalls, PasskeyErrorCategory? Cancelled, bool CompletedAfterCancel);
+
+    private sealed record RefusedShot(bool Failed, string Message, bool TryAgain);
+
+    private sealed record RetryOutcome(string Removed, PasskeyViewState AfterRemove, string ConfirmingLine, string Added, string Twice, RefusedShot Shown, string Dismissed, bool Quiet, string Within);
+
+    private sealed record WordingOutcome(string Message, string Unknown, string Prompt);
+}

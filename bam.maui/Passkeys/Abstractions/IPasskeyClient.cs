@@ -49,6 +49,19 @@ public interface IPasskeyClient
     /// <returns>The new passkey's credential id, once the backend has stored it.</returns>
     Task<PasskeyResult<string>> AddPasskeyAsync(string? name = null, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Confirms the signed-in person with one of the account's passkeys and renews the session, after adding or removing
+    /// a passkey failed with <see cref="PasskeyErrorCategory.RecentSignInRequired"/>.  Make the refused call again once
+    /// it succeeds; a second refusal is shown, not asked again.  The passkey screens do this themselves.  The default
+    /// fails with <see cref="PasskeyErrorCategory.FeatureDisabled"/>, for a client that can't.
+    /// </summary>
+    /// <param name="cancellationToken">Cancels the ceremony.</param>
+    /// <returns>Success once the backend has renewed the session.</returns>
+    Task<PasskeyResult> ConfirmRecentSignInAsync(CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult(PasskeyResult.Failure(new PasskeyError(PasskeyErrorCategory.FeatureDisabled, new PasskeyMessages().FeatureDisabled)));
+    }
+
     /// <summary>Signs in without a username: the operating system offers the passkeys it holds for the relying party.</summary>
     /// <param name="cancellationToken">Cancels the ceremony.</param>
     /// <returns>The signed-in account on success.</returns>

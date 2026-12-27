@@ -232,6 +232,7 @@ public class HttpPasskeyBackendShould : UnitTestMenuContainer
                 ["NotFound"] = PasskeyErrorCategory.InvalidOptions,
                 ["LastPasskey"] = PasskeyErrorCategory.InvalidOptions,
                 ["RateLimited"] = PasskeyErrorCategory.RateLimited,
+                ["RecentSignInRequired"] = PasskeyErrorCategory.RecentSignInRequired,
             };
             foreach (KeyValuePair<string, PasskeyErrorCategory> code in codes)
             {

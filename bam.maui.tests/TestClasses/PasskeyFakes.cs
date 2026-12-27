@@ -103,6 +103,18 @@ public sealed class FakePasskeyBackend : IPasskeyBackend
         return Task.FromResult(challenge);
     }
 
+    /// <summary>The options BeginReauthenticationAsync returns, as the server would send them.</summary>
+    public string ReauthenticationOptions { get; set; } = "{\"challenge\":\"again\",\"userVerification\":\"preferred\",\"allowCredentials\":[{\"type\":\"public-key\",\"id\":\"AQID\"}]}";
+
+    public Task<PasskeyAuthenticationChallenge> BeginReauthenticationAsync(CancellationToken cancellationToken = default)
+    {
+        Enter("backend.beginReauthentication", cancellationToken);
+        PasskeyAuthenticationChallenge challenge = ReturnNullOptions
+            ? null!
+            : new PasskeyAuthenticationChallenge { Options = new WebAuthnRequestOptions(ReauthenticationOptions), CeremonyId = "reauth-1" };
+        return Task.FromResult(challenge);
+    }
+
     public Task<PasskeySignIn> CompleteAuthenticationAsync(PasskeyAuthenticationChallenge challenge, WebAuthnAssertionResponse response, CancellationToken cancellationToken = default)
     {
         Enter("backend.completeAuthentication", cancellationToken);
