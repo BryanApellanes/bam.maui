@@ -413,7 +413,7 @@ public sealed class PasskeyText
     public string ApproveDeviceCallsItself { get; set; } = "It calls itself";
 
     /// <summary>In the preview in place of the name, when the new device sent none.</summary>
-    public string ApproveDeviceNoName { get; set; } = "It didn't give a name.";
+    public string ApproveDeviceNoName { get; set; } = "It didn't say what it is.";
 
     /// <summary>Under the preview's heading.  <c>{0}</c> is the platform, <c>{1}</c> when it asked, in local time.</summary>
     public string ApproveDeviceDetail { get; set; } = "{0}, asked at {1}";
