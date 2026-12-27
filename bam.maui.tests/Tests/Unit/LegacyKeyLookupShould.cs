@@ -46,6 +46,44 @@ public class LegacyKeyLookupShould : UnitTestMenuContainer
         .UnlessItFailed();
     }
 
+    [UnitTest]
+    public void TakeAKeyItCantLoadAsNoKeyOnlyBeforeAndroid12()
+    {
+        When.A<LegacyKeyLookupShould>("reads a key the keystore can't load, on old and new Android, and meets another failure", () => this, _ =>
+        {
+            Func<string?> unloadable = () => throw new InvalidOperationException("can't load");
+            Func<Exception, bool> isUnloadable = ex => ex is InvalidOperationException;
+            string? found = LegacyKeyLookup.Read(() => "key", false, isUnloadable);
+            string? old = LegacyKeyLookup.Read(unloadable, false, isUnloadable);
+            bool newThrows = Throws(() => LegacyKeyLookup.Read(unloadable, true, isUnloadable));
+            bool otherThrows = Throws(() => LegacyKeyLookup.Read<string>(() => throw new TimeoutException(), false, isUnloadable));
+            return new ReadOutcome(found, old, newThrows, otherThrows);
+        })
+        .TheTest
+        .ShouldPass<ReadOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("a key that loads is returned", outcome.Found == "key");
+            because.ItsTrue("before Android 12 a key it can't load is no key, for Confirm to check", outcome.Old is null);
+            because.ItsTrue("from Android 12 the failure goes to the caller", outcome.NewThrows);
+            because.ItsTrue("and any other failure always does", outcome.OtherThrows);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    private static bool Throws(Func<string?> read)
+    {
+        try
+        {
+            read();
+            return false;
+        }
+        catch (Exception)
+        {
+            return true;
+        }
+    }
+
     private static NativeKeyFailure? FailureOf(Func<string?> confirm)
     {
         try
@@ -93,6 +131,8 @@ public class LegacyKeyLookupShould : UnitTestMenuContainer
             return _aliases ?? throw new NativeKeyException(NativeKeyFailure.Other, "keystore down");
         }
     }
+
+    private sealed record ReadOutcome(string? Found, string? Old, bool NewThrows, bool OtherThrows);
 
     private sealed record LookupOutcome(string? Kept, int FoundCalls, string? OnTwelve, int ReliableCalls, string? NeverMade, int UnnotedCalls,
         string? Second, int RecoveredCalls, string? Absent, int GoneCalls, string? Invalidated, int ListedCalls, bool ListingThrows);

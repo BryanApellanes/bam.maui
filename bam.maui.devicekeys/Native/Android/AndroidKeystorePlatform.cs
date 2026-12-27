@@ -298,8 +298,12 @@ internal sealed class AndroidKeystorePlatform : INativeKeyPlatform
 
     private static IPrivateKey? LookUp(KeyStore store, string name)
     {
-        IKey? key = store.GetKey(name, null);
-        return key?.JavaCast<IPrivateKey>();
+        // Android 11 reports a key it invalidated as an UnrecoverableKeyException with no invalidation cause (seen on the
+        // API 30 emulator); below Android 12 that counts as "no key" and gets LegacyKeyLookup's checks.
+        return LegacyKeyLookup.Read(
+            () => store.GetKey(name, null)?.JavaCast<IPrivateKey>(),
+            OperatingSystem.IsAndroidVersionAtLeast(31),
+            ex => ex is UnrecoverableKeyException && ex.Cause is not KeyPermanentlyInvalidatedException);
     }
 
     private static List<string> Aliases(KeyStore store)
