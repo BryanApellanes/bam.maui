@@ -183,6 +183,7 @@ How a refusal maps. The endpoint's `error` code wins over the HTTP status, and i
 | `ProfileNotSaved` | `Unknown` |
 | `ProofRefused`, `RequestRefused`, `SignInFailed`, `SignUpFailed`, `SignUpClosed`, `PasskeyNotAdded`, `DeviceLinkApprovalRefused`, or another 4xx | `ServerVerificationFailed` |
 | `DeviceLinkDisabled` (the client's own code for a bare 404 on a device-link route) | `FeatureDisabled` |
+| `PairingDisabled` (the server can't pair devices; device linking stays offered) | `FeatureDisabled` |
 | 502, 503, 504, or a transport failure or timeout | `NetworkFailure` |
 | A redirect, a bare 404 or 405, another 5xx, or a success that isn't the contract (not JSON, a missing member, too large) | `InvalidServerResponse` |
 
@@ -224,12 +225,13 @@ No ceremony or management method throws for an expected failure. Each returns a 
 | `WaitForApprovalAsync(ticket)` | New device | Claim on the server's interval until approved (returns the creation options), denied, locked, used or expired. A dropped connection, a 502–504 or a rate limit doesn't end the wait; at the expiry one final claim decides |
 | `FinishLinkAsync(ticket, options, name?)` | New device | Make this device's passkey and finish; returns the sign-in |
 | `PreviewAsync(code)` | Signed-in device | Which device a code belongs to, and the site's warning |
-| `ApproveAsync(code, linkId)` | Signed-in device | Approve with a passkey of the signed-in account. `linkId` is the previewed request's (`DeviceLinkPreview.LinkId`): if the code now names another request, the approval fails before the passkey prompt, so a person only ever approves the device they saw |
+| `ApproveAsync(code, linkId)` | Signed-in device | Approve with a passkey of the signed-in account. `linkId` is the previewed request's (`DeviceLinkPreview.LinkId`): if the code now names another request, the approval fails before the passkey prompt, so a person only ever approves the device they saw. It approves ordinary links only (it sends `pairing: false`) |
+| `ApproveAsync(code, preview, pairing)` | Signed-in device | The same, from the preview itself, saying whether this is a pairing. A `pairing` flag that doesn't match `preview.Purpose` is refused with `DeviceLinkPurposeMismatch` before anything is sent or the passkey prompt shows. The approve screen calls it with `false` |
 | `DenyAsync(linkId)` | Signed-in device | Refuse the request |
 
 An app with its own screens should do what the library's do: before calling `FinishLinkAsync`, show the account the options name (`user.name`) and let the person stop, and on the approving side present the device's name as what it calls itself, since no one has checked it.
 
-The new device's calls need `EnableAuthentication`; the signed-in device's need `EnableManagement`. A refusal's `BackendCode` names it: `DeviceLinkCodeInvalid`, `DeviceLinkExpired`, `DeviceLinkDenied`, `DeviceLinkLocked`, `DeviceLinkUsed`, or `DeviceLinkApprovalRefused`. `DeviceLinkDisabled` means the server answered a link route with a bare 404, or no link backend is bound. `IsAvailable` turns false then, for every link client the registry resolves, for the rest of the process; the library's screens hide their entry points on it. As with the passkey calls, the caller's token cancels finish, approve and deny only until the request is sent.
+The new device's calls need `EnableAuthentication`; the signed-in device's need `EnableManagement`. A refusal's `BackendCode` names it: `DeviceLinkCodeInvalid`, `DeviceLinkExpired`, `DeviceLinkDenied`, `DeviceLinkLocked`, `DeviceLinkUsed`, or `DeviceLinkApprovalRefused`. `PairingDisabled` means the server can't pair devices: a pairing request came back without the `Pair` echo, or the server refused one, and ordinary links still work. `DeviceLinkPurposeMismatch` is the client's own: an approval whose `pairing` flag doesn't match the previewed link. A request's `Purpose` (`Passkey` or `Pair`) comes back on the ticket and the preview; a custom `IDeviceLinkClient` must refuse a ticket whose purpose differs from the request's. `DeviceLinkDisabled` means the server answered a link route with a bare 404, or no link backend is bound. `IsAvailable` turns false then, for every link client the registry resolves, for the rest of the process; the library's screens hide their entry points on it. As with the passkey calls, the caller's token cancels finish, approve and deny only until the request is sent.
 
 ### Errors
 

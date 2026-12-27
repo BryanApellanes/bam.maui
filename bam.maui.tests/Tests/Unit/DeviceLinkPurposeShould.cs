@@ -170,20 +170,26 @@ public class DeviceLinkPurposeShould : UnitTestMenuContainer
     public void RefuseAPairingCodeOnTheApproveScreen()
     {
         After.Setup(reg => reg.Set(new DeviceLinkFixture()))
-        .When<DeviceLinkFixture>("previews a pairing code on the ordinary approve screen and approves", (fixture, reg) =>
+        .When<DeviceLinkFixture>("checks a pairing code on the ordinary approve screen, then goes Back", (fixture, reg) =>
         {
             fixture.Backend.Preview = Preview(DeviceLinkPurpose.Pair);
             ApproveDeviceViewModel screen = new ApproveDeviceViewModel(new ScriptedPasskeyClient(), fixture.Client(), fixture.Configuration, new FakePasskeyNavigator());
             screen.Code = "abcd-efgh";
             Wait(screen.CheckCodeCommand.ExecuteAsync());
-            Wait(screen.ApproveCommand.ExecuteAsync());
-            return new ScreenOutcome(screen.ErrorMessage, fixture.Log.Joined);
+            ScreenShot refused = new ScreenShot(screen.ErrorMessage, screen.ShowsPreview, screen.ApproveCommand.CanExecute(null), screen.TryAgainCommand.CanExecute(null), screen.BackCommand.CanExecute(null));
+            Wait(screen.BackCommand.ExecuteAsync());
+            ScreenShot back = new ScreenShot(screen.ErrorMessage, screen.ShowsPreview, screen.ApproveCommand.CanExecute(null), screen.TryAgainCommand.CanExecute(null), screen.ShowsForm);
+            return new ScreenOutcome(refused, back, fixture.Log.Joined);
         })
         .TheTest
         .ShouldPass<ScreenOutcome>((because, outcome) =>
         {
-            because.ItsTrue("the screen says the code is for another kind of request: " + outcome.Message, outcome.Message == new PasskeyText().LinkPurposeMismatchMessage);
-            because.ItsTrue("before any passkey prompt: " + outcome.Calls, outcome.Calls == "link.preview");
+            because.ItsTrue("the screen says the code is for another kind of request: " + outcome.Refused.Message, outcome.Refused.Message == new PasskeyText().LinkPurposeMismatchMessage);
+            because.ItsTrue("the sign-in question never shows, Approve isn't offered, nor Try again; Back is: " + outcome.Refused,
+                !outcome.Refused.ShowsPreview && !outcome.Refused.CanApprove && !outcome.Refused.CanTryAgain && outcome.Refused.Last);
+            because.ItsTrue("Back returns to the code field, with no preview and no Approve: " + outcome.Back,
+                !outcome.Back.ShowsPreview && !outcome.Back.CanApprove && outcome.Back.Last);
+            because.ItsTrue("no passkey prompt and no approval: " + outcome.Calls, outcome.Calls == "link.preview");
         })
         .SoBeHappy()
         .UnlessItFailed();
@@ -238,6 +244,83 @@ public class DeviceLinkPurposeShould : UnitTestMenuContainer
             because.ItsTrue("and completes with it: " + outcome.PairCompleteBody, outcome.PairCompleteBody.Contains("\"pairing\":true"));
             because.ItsTrue("the existing begin sends false: " + outcome.PlainBeginBody, outcome.PlainBeginBody.Contains("\"pairing\":false") && !outcome.PlainApproval);
             because.ItsTrue("and so does its complete: " + outcome.PlainCompleteBody, outcome.PlainCompleteBody.Contains("\"pairing\":false"));
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void TakeTheRefusalsWordsFromTheAppsMessages()
+    {
+        After.Setup(reg => reg.Set(new DeviceLinkFixture()))
+        .When<DeviceLinkFixture>("rewords InvalidOptions and FeatureDisabled, then refuses a mismatch through the client, the interface default and a pre-pairing client, and a pairing with no link backend", (fixture, reg) =>
+        {
+            fixture.Configuration.Messages.InvalidOptions = "reworded invalid";
+            fixture.Configuration.Messages.FeatureDisabled = "reworded disabled";
+            PasskeyResult client = Wait(fixture.Client().ApproveAsync("abcd-efgh", Preview(DeviceLinkPurpose.Pair), false));
+            PasskeyResult noBackend = Wait(fixture.Client(withBackend: false).ApproveAsync("abcd-efgh", Preview(DeviceLinkPurpose.Pair), false));
+            IDeviceLinkClient old = new PrePairingClient(fixture.Client());
+            PasskeyResult defaultMismatch = Wait(old.ApproveAsync("abcd-efgh", Preview(DeviceLinkPurpose.Passkey), true));
+            PasskeyResult defaultPairing = Wait(old.ApproveAsync("abcd-efgh", Preview(DeviceLinkPurpose.Pair), true));
+            return new WordsOutcome(client.Error?.Message, client.Error?.BackendCode, noBackend.Error?.BackendCode,
+                defaultMismatch.Error?.Message, defaultPairing.Error?.Message);
+        })
+        .TheTest
+        .ShouldPass<WordsOutcome>((because, outcome) =>
+        {
+            PasskeyMessages defaults = new PasskeyMessages();
+            because.ItsTrue("the client's refusal uses the app's own words: " + outcome.ClientMessage, outcome.ClientMessage == "reworded invalid" && outcome.ClientCode == "DeviceLinkPurposeMismatch");
+            because.ItsTrue("with no link backend, linking is off comes first: " + outcome.NoBackendCode, outcome.NoBackendCode == "DeviceLinkDisabled");
+            because.ItsTrue("the interface default uses the default words, never developer text: " + outcome.DefaultMismatchMessage,
+                outcome.DefaultMismatchMessage == defaults.For(PasskeyErrorCategory.InvalidOptions));
+            because.ItsTrue("and so does its pairing refusal: " + outcome.DefaultPairingMessage, outcome.DefaultPairingMessage == defaults.For(PasskeyErrorCategory.FeatureDisabled));
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void TreatAServerSaysNoToPairingAsPairingOffNotLinkingOff()
+    {
+        After.Setup(reg => reg.Set(new FakeAccountEndpoints()))
+        .When<FakeAccountEndpoints>("asks to pair from a server whose mailbox is off, through the HTTP backend and the client, and reads the recovery plan on both sides", (endpoints, reg) =>
+        {
+            endpoints.Respond(HttpStatusCode.Conflict, "{\"error\":\"PairingDisabled\",\"message\":\"Off\"}");
+            endpoints.Respond(HttpStatusCode.Conflict, "{\"error\":\"PairingDisabled\",\"message\":\"Off\"}");
+            PasskeyConfiguration configuration = PasskeyClientFixture.ValidConfiguration();
+            using HttpPasskeyBackend passkeys = HttpPasskeyBackend.Create(configuration, null, endpoints);
+            HttpDeviceLinkBackend links = new HttpDeviceLinkBackend(passkeys);
+            PasskeyException? thrown = null;
+            try
+            {
+                links.RequestAsync(Request(DeviceLinkPurpose.Pair)).GetAwaiter().GetResult();
+            }
+            catch (PasskeyException refused)
+            {
+                thrown = refused;
+            }
+            DeviceLinkFixture fixture = new DeviceLinkFixture();
+            DeviceLinkClient client = new DeviceLinkClient(links, fixture.Authenticator, configuration, new PasskeyErrorNormalizer(configuration.Messages));
+            PasskeyResult<DeviceLinkTicket> result = Wait(client.RequestLinkAsync(Request(DeviceLinkPurpose.Pair)));
+            PasskeyError error = new PasskeyError(PasskeyErrorCategory.FeatureDisabled, "raw", "PairingDisabled");
+            PasskeyRecoveryPlan newDevice = PasskeyRecovery.For(error, PasskeyFlow.LinkDevice, configuration);
+            PasskeyRecoveryPlan approving = PasskeyRecovery.For(error, PasskeyFlow.ApproveDevice, configuration);
+            return new ServerOffOutcome(thrown?.Category, thrown?.BackendCode, result.Error?.Category, result.Error?.BackendCode, client.IsAvailable,
+                newDevice.Title, newDevice.Message, newDevice.Actions.Contains(PasskeyRecoveryAction.TryAgain), approving.Title, approving.Actions.Contains(PasskeyRecoveryAction.TryAgain),
+                PasskeyRecovery.EndsDeviceLink("PairingDisabled", PasskeyFlow.LinkDevice));
+        })
+        .TheTest
+        .ShouldPass<ServerOffOutcome>((because, outcome) =>
+        {
+            PasskeyText text = new PasskeyText();
+            because.ItsTrue("the HTTP backend reads it as pairing off: " + outcome.HttpCategory + " " + outcome.HttpCode, outcome.HttpCategory == PasskeyErrorCategory.FeatureDisabled && outcome.HttpCode == "PairingDisabled");
+            because.ItsTrue("so does the client: " + outcome.ClientCategory + " " + outcome.ClientCode, outcome.ClientCategory == PasskeyErrorCategory.FeatureDisabled && outcome.ClientCode == "PairingDisabled");
+            because.ItsTrue("and device linking stays offered", outcome.StillAvailable);
+            because.ItsTrue("the new device is told pairing isn't available: " + outcome.NewDeviceTitle + " / " + outcome.NewDeviceMessage,
+                outcome.NewDeviceTitle == text.PairingUnavailableTitle && outcome.NewDeviceMessage == text.PairingUnavailableMessage);
+            because.ItsTrue("with no Try again, on either side", !outcome.NewDeviceTryAgain && !outcome.ApprovingTryAgain);
+            because.ItsTrue("the approving side gets the same title: " + outcome.ApprovingTitle, outcome.ApprovingTitle == text.PairingUnavailableTitle);
+            because.ItsTrue("and it ends the request", outcome.Ends);
         })
         .SoBeHappy()
         .UnlessItFailed();
@@ -335,9 +418,16 @@ public class DeviceLinkPurposeShould : UnitTestMenuContainer
 
     private sealed record PredatesOutcome(string? OldBackendPairCode, string CallsAfterPair, bool OldBackendOrdinary, string? OldClientPairCode, string? OldClientMismatchCode, bool OldClientOrdinary);
 
+    private sealed record WordsOutcome(string? ClientMessage, string? ClientCode, string? NoBackendCode, string? DefaultMismatchMessage, string? DefaultPairingMessage);
+
+    private sealed record ServerOffOutcome(PasskeyErrorCategory? HttpCategory, string? HttpCode, PasskeyErrorCategory? ClientCategory, string? ClientCode, bool StillAvailable,
+        string NewDeviceTitle, string NewDeviceMessage, bool NewDeviceTryAgain, string ApprovingTitle, bool ApprovingTryAgain, bool Ends);
+
     private sealed record ChangedOutcome(PasskeyErrorCategory? Category, string Calls);
 
-    private sealed record ScreenOutcome(string Message, string Calls);
+    private sealed record ScreenShot(string Message, bool ShowsPreview, bool CanApprove, bool CanTryAgain, bool Last);
+
+    private sealed record ScreenOutcome(ScreenShot Refused, ScreenShot Back, string Calls);
 
     private sealed record WireOutcome(string OrdinaryBody, DeviceLinkPurpose OrdinaryPurpose, string PairingBody, DeviceLinkPurpose PairingPurpose, string Read,
         DeviceLinkPurpose PairPreview, DeviceLinkPurpose PlainPreview, string PairBeginBody, bool PairApproval, string PairCompleteBody,

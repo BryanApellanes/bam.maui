@@ -9,6 +9,7 @@
 - New `IDeviceLinkBackend.BeginApprovalAsync(string code, bool pairing, CancellationToken)` and `DeviceLinkApproval.Pairing`; `CompleteApprovalAsync` sends the flag again. `HttpDeviceLinkBackend` sends `purpose` (pairings only) and `pairing` (both approval calls) and reads `purpose` back; see docs/backend-contract.md.
 - Both new interface members have defaults for existing implementations, which refuse a pairing with `PairingDisabled` and approve ordinary links as before.
 - The approve screen (`ApproveDeviceViewModel`) approves ordinary links only and says a pairing code "is for a different kind of request". New `PasskeyText` entries: `PairingUnavailableTitle`, `PairingUnavailableMessage`, `LinkPurposeMismatchMessage`.
+- The approve screen refuses a pairing code as soon as it is checked, so it never asks "Let this device sign in?" for one, and Back returns to the code field. Every refusal from the new members takes its message from `PasskeyMessages`, so an app that rewords or localizes them sees its own words. `PairingDisabled` is in the contract's error table and the README.
 
 ### The move panel warns when its passkey is this session's; a removal of a passkey already gone isn't made again (bam.maui#153)
 - When the passkey the move panel would remove is the one this session signed in with, the panel says removing it signs you out here. New on `PasskeyManagementViewModel`: `HandoverWarning` and `HasHandoverWarning`, with the text `PasskeyText.RemoveCurrentMessage`.

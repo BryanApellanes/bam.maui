@@ -158,25 +158,30 @@ public sealed class DeviceLinkClient : IDeviceLinkClient
     /// <inheritdoc />
     public Task<PasskeyResult> ApproveAsync(string code, string linkId, CancellationToken cancellationToken = default)
     {
-        return ApproveCoreAsync(code, linkId, false, cancellationToken);
+        return ApproveCoreAsync(code, () => linkId, false, cancellationToken);
     }
 
     /// <inheritdoc />
     public Task<PasskeyResult> ApproveAsync(string code, DeviceLinkPreview preview, bool pairing, CancellationToken cancellationToken = default)
     {
-        PasskeyError? refusal = DeviceLinkPurposeCheck.Refusal(preview, pairing);
-        if (refusal is not null)
+        return ApproveCoreAsync(code, () =>
         {
-            // Refused before anything is sent and before the passkey prompt.
-            return Task.FromResult(PasskeyResult.Failure(refusal));
-        }
-        return ApproveCoreAsync(code, preview.LinkId, pairing, cancellationToken);
+            // Checked inside the run, after the feature and backend checks and before anything is sent or the passkey
+            // prompt, so the refusal is normalized with the app's own messages like every other error.
+            PasskeyException? refusal = DeviceLinkPurposeCheck.Refusal(preview, pairing);
+            if (refusal is not null)
+            {
+                throw refusal;
+            }
+            return preview.LinkId;
+        }, pairing, cancellationToken);
     }
 
-    private async Task<PasskeyResult> ApproveCoreAsync(string code, string linkId, bool pairing, CancellationToken cancellationToken)
+    private async Task<PasskeyResult> ApproveCoreAsync(string code, Func<string> previewedLinkId, bool pairing, CancellationToken cancellationToken)
     {
         PasskeyResult<bool> result = await RunWithAuthenticatorAsync<bool>(pairing ? "device pairing approval" : "device link approval", _configuration.Features.EnableManagement, async (backend, token) =>
         {
+            string linkId = previewedLinkId();
             string typed = RequireCode(code);
             if (string.IsNullOrWhiteSpace(linkId))
             {

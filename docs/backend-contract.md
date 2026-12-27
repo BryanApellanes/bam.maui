@@ -48,6 +48,7 @@ A refusal (any non-2xx status) is read from its body when that body is a JSON ob
 | `HandoverExpired`, `DeviceLinkExpired` | `ExpiredChallenge` |
 | `ProofRefused`, `RequestRefused`, `SignInFailed`, `SignUpFailed`, `SignUpClosed`, `PasskeyNotAdded`, `DeviceLinkApprovalRefused` | `ServerVerificationFailed` |
 | `ProfileNotSaved` | `Unknown` |
+| `PairingDisabled` (the server can't pair devices, for example its mailbox is off; ordinary device links stay offered) | `FeatureDisabled` |
 
 | Status, with no known code | Category |
 |---|---|

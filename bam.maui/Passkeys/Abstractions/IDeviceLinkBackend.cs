@@ -53,7 +53,8 @@ public interface IDeviceLinkBackend
 
     /// <summary>
     /// On a signed-in device: starts approving, saying whether the link is a pairing (bam.maui#155).  The returned
-    /// <see cref="DeviceLinkApproval.Pairing"/> carries the flag to <see cref="CompleteApprovalAsync"/>.  The default
+    /// <see cref="DeviceLinkApproval.Pairing"/> carries the flag to
+    /// <see cref="CompleteApprovalAsync(DeviceLinkApproval, WebAuthnAssertionResponse, CancellationToken)"/>.  The default
     /// sends today's approval when <paramref name="pairing"/> is false and refuses with <c>PairingDisabled</c> when it is
     /// true, so a backend written before pairing never approves a pairing as an ordinary link.
     /// </summary>
@@ -71,7 +72,7 @@ public interface IDeviceLinkBackend
     }
 
     /// <summary>On a signed-in device: approves with the assertion.</summary>
-    /// <param name="approval">The challenge from <see cref="BeginApprovalAsync"/>.</param>
+    /// <param name="approval">The challenge from <see cref="BeginApprovalAsync(string, bool, CancellationToken)"/>.</param>
     /// <param name="response">The authenticator's assertion.</param>
     /// <param name="cancellationToken">Never cancelled by <see cref="IDeviceLinkClient"/> once sent; bound the call yourself.</param>
     /// <returns>A task that completes when the request is approved.</returns>

@@ -148,6 +148,16 @@ public sealed class ApproveDeviceViewModel : PasskeyFlowViewModel
         string code = Normalize(Code);
         return RunAsync(token => _links.PreviewAsync(code, token), preview =>
         {
+            if (preview.Purpose == DeviceLinkPurpose.Pair)
+            {
+                // This screen asks "let this device sign in"; a pairing is approved from the pairing screen, so the
+                // question never shows for one (bam.maui#155).  Back returns to the code field.
+                _preview = null;
+                _previewedCode = null;
+                RaisePreview();
+                Refuse(new PasskeyError(PasskeyErrorCategory.InvalidOptions, Text.LinkPurposeMismatchMessage, HttpPasskeyBackend.BackendCodes.DeviceLinkPurposeMismatch));
+                return Task.CompletedTask;
+            }
             _preview = preview;
             _previewedCode = code;
             Reset();
@@ -212,9 +222,11 @@ public sealed class ApproveDeviceViewModel : PasskeyFlowViewModel
     /// <inheritdoc />
     protected override Task AfterBackAsync()
     {
-        // A request that ended, or one the code no longer names, can't be approved or denied any more: Back returns
-        // to the code field.
-        if (PasskeyRecovery.EndsDeviceLink(LastError?.BackendCode, Flow) || LastError?.BackendCode == HttpPasskeyBackend.BackendCodes.DeviceLinkCodeInvalid)
+        // A request that ended, one the code no longer names, or one this screen doesn't approve (a pairing) can't be
+        // approved or denied here: Back returns to the code field.
+        if (PasskeyRecovery.EndsDeviceLink(LastError?.BackendCode, Flow)
+            || LastError?.BackendCode == HttpPasskeyBackend.BackendCodes.DeviceLinkCodeInvalid
+            || LastError?.BackendCode == HttpPasskeyBackend.BackendCodes.DeviceLinkPurposeMismatch)
         {
             _preview = null;
             _previewedCode = null;
