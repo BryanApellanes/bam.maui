@@ -152,7 +152,7 @@ public sealed class GoogleAttestationStatusSource : IAttestationStatusSource
     /// <summary>The oldest list used when a fetch fails.</summary>
     public static readonly TimeSpan MaximumAge = TimeSpan.FromHours(24);
 
-    private const int MaxBytes = 4 * 1024 * 1024;
+    internal const int MaxBytes = 4 * 1024 * 1024;
     private readonly HttpClient _http;
     private readonly TimeProvider _time;
     private readonly SemaphoreSlim _gate = new SemaphoreSlim(1, 1);
@@ -194,17 +194,47 @@ public sealed class GoogleAttestationStatusSource : IAttestationStatusSource
         }
     }
 
+    /// <summary>
+    /// Whether the answer came from <see cref="StatusUri"/>'s host over https. A host's <see cref="HttpClient"/> may
+    /// follow redirects, so the final address is checked, not only the one asked for.
+    /// </summary>
+    internal static bool CameFromGoogle(HttpResponseMessage response)
+    {
+        Uri? final = response.RequestMessage?.RequestUri;
+        return final is not null
+            && final.Scheme == Uri.UriSchemeHttps
+            && string.Equals(final.Host, StatusUri.Host, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Reads at most <see cref="MaxBytes"/>, with or without a <c>Content-Length</c>; null past that.</summary>
+    internal static async Task<byte[]?> ReadBoundedAsync(HttpContent content, CancellationToken cancellationToken)
+    {
+        using Stream stream = await content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        using MemoryStream copy = new MemoryStream();
+        byte[] buffer = new byte[81920];
+        int read;
+        while ((read = await stream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+        {
+            if (copy.Length + read > MaxBytes)
+            {
+                return null;
+            }
+            copy.Write(buffer, 0, read);
+        }
+        return copy.ToArray();
+    }
+
     private async Task<AndroidAttestationStatusList?> FetchAsync(CancellationToken cancellationToken)
     {
         try
         {
             using HttpResponseMessage response = await _http.GetAsync(StatusUri, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > MaxBytes)
+            if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > MaxBytes || !CameFromGoogle(response))
             {
                 return null;
             }
-            byte[] body = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
-            if (body.Length > MaxBytes)
+            byte[]? body = await ReadBoundedAsync(response.Content, cancellationToken).ConfigureAwait(false);
+            if (body is null)
             {
                 return null;
             }
