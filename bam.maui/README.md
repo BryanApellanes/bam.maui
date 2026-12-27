@@ -177,6 +177,7 @@ How a refusal maps. The endpoint's `error` code wins over the HTTP status, and i
 |---|---|
 | `NotSignedIn`, or 401 | `NotSignedIn` |
 | `RateLimited`, or 429 | `RateLimited` |
+| `RecentSignInRequired` (adding or removing a passkey needs a recent passkey sign-in; the screens confirm with a passkey and try once more) | `RecentSignInRequired` |
 | `BadRequest`, `InvalidHandle`, `HandleTaken`, `EmailRequired`, `InviteRequired`, `NotFound`, `LastPasskey`, `LastCredential`, `KeySetHandoverRequired`, `InvalidHeir`, `NotKeySet`, `RotationUnavailable`, `KeySetChanged`, `HeirGone`, `RemovesRequired`, `HeirTooNew`, `RecoveryPending`, `NoKeySet`, `DeviceLinkCodeInvalid`, `DeviceLinkDenied`, `DeviceLinkLocked`, `DeviceLinkUsed`, `DeviceLinkPending`, or a bare 400 | `InvalidOptions` |
 | `HandoverExpired`, `DeviceLinkExpired` | `ExpiredChallenge` |
 | `ProfileNotSaved` | `Unknown` |
@@ -196,6 +197,7 @@ The host must list `https://<rp id>` in `PasskeyOptions.AllowedOrigins` for the 
 | `IsSupportedAsync`, `GetCapabilitiesAsync` | Ask the device, without prompting |
 | `RegisterPasskeyAsync(request)` | Create an account with its first passkey |
 | `AddPasskeyAsync(name?)` | Add a passkey to the signed-in account; returns its id |
+| `ConfirmRecentSignInAsync()` | Confirm the signed-in person with a passkey and renew the session, after adding or removing failed with `RecentSignInRequired`; then make the refused call again, once. The library's screens do this themselves |
 | `AuthenticateAsync()` | Username-less sign-in |
 | `AuthenticateWithUsernameAsync(handle)` | Username-first sign-in |
 | `GetRegisteredPasskeysAsync()`, `RenamePasskeyAsync(id, name?)`, `DeletePasskeyAsync(id)` | Manage the signed-in account's passkeys. Removal returns a `PasskeySignOut`, which says whether it ended the session |
@@ -229,7 +231,7 @@ The new device's calls need `EnableAuthentication`; the signed-in device's need 
 
 ### Errors
 
-`PasskeyErrorCategory` is the one vocabulary on every platform: `UserCancelled`, `NoCredentials`, `UnsupportedOperatingSystem`, `MissingCredentialProvider`, `DeviceSecurityNotConfigured`, `NetworkFailure`, `InvalidServerResponse`, `InvalidOptions`, `ExpiredChallenge`, `ServerVerificationFailed`, `PlatformFailure`, `FeatureDisabled`, `CredentialAlreadyRegistered`, `NotSignedIn`, `RateLimited`, `Unknown`. `PasskeyError.BackendCode` carries the backend's own refusal code when it sent one; it is a code to branch on, not text to show.
+`PasskeyErrorCategory` is the one vocabulary on every platform: `UserCancelled`, `NoCredentials`, `UnsupportedOperatingSystem`, `MissingCredentialProvider`, `DeviceSecurityNotConfigured`, `NetworkFailure`, `InvalidServerResponse`, `InvalidOptions`, `ExpiredChallenge`, `ServerVerificationFailed`, `PlatformFailure`, `FeatureDisabled`, `CredentialAlreadyRegistered`, `NotSignedIn`, `RateLimited`, `Unknown`, `RecentSignInRequired`. `PasskeyError.BackendCode` carries the backend's own refusal code when it sent one; it is a code to branch on, not text to show.
 
 Cancellation is not a failure; check `WasCancelled` and return the user to where they were. The message on a `PasskeyError` always comes from `PasskeyMessages`, never from an exception. Replace its members to reword or localize.
 

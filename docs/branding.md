@@ -111,6 +111,7 @@ Two classes hold every string the library shows. Both have English defaults. Rep
 | `RegistrationTitle` | `Create your {0} account` |
 | `CreatePasskey` | `Create a passkey` |
 | `Working` | `Follow the prompt on your device.` |
+| `ConfirmingRecentSignIn` | `Confirm it's you with your passkey to continue.` |
 | `RegisteredTitle` | `Your {0} account is ready` |
 | `UnavailableTitle` | `Passkeys aren't available` |
 | `DeviceSetupTitle` | `This device needs setting up` |
@@ -144,6 +145,7 @@ The full list, with a comment on each member, is in [PasskeyText.cs](https://git
 | `CredentialAlreadyRegistered` | This device already has a passkey for this account. |
 | `NotSignedIn` | Sign in again to continue. |
 | `RateLimited` | Too many attempts. Wait a moment and try again. |
+| `RecentSignInRequired` | Sign in again with your passkey, then try again. |
 | `Unknown` | Something went wrong. Try again. |
 
 `Validate()` throws `ArgumentException` (`PasskeyMessages.<category> must not be blank.`) for a blank one.

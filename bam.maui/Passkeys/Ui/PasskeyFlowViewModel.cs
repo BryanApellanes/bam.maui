@@ -199,8 +199,9 @@ public abstract class PasskeyFlowViewModel : INotifyPropertyChanged
     public string AlternativeLabel => Configuration.Experience.AlternativeSignInLabel ?? string.Empty;
 
     /// <summary>
-    /// The line shown while a call runs: <see cref="PasskeyText.Working"/> while the system prompt is up, or the line
-    /// the call asked for (see <see cref="RunAsync{TValue}"/>) when no prompt is.
+    /// The line shown while a call runs: <see cref="PasskeyText.Working"/> while the system prompt is up, the line
+    /// the call asked for (see <see cref="RunAsync{TValue}"/>) when no prompt is, or
+    /// <see cref="PasskeyText.ConfirmingRecentSignIn"/> while a refused call waits for a passkey to confirm a recent sign-in.
     /// </summary>
     public string WorkingText
     {

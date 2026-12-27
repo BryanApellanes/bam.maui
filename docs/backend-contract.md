@@ -156,6 +156,8 @@ A server may want a recent passkey sign-in before it adds or removes a passkey (
 1. show `PasskeyText.ConfirmingRecentSignIn` and call `IPasskeyClient.ConfirmRecentSignInAsync`, which sends `POST passkey/reauthentication/begin` with `{}`, puts up the system prompt with the server's `options` as they are sent, and sends the assertion to `POST passkey/assertion/complete` with that `ceremonyId`. The server renews the session there, and the new cookie replaces the old one;
 2. make the refused call again, once. A second refusal is shown (`PasskeyMessages.RecentSignInRequired`), not asked again. A dismissed prompt ends quietly, and nothing is sent again.
 
+The server must accept only a passkey of the session's own account at `assertion/complete` for that ceremony, and refuse any other without changing the session; the client can't check this. The bam host binds the ceremony to the session's handle and refuses another person's passkey.
+
 `passkey/reauthentication/begin` answers as `passkey/assertion/begin` does: `options` (request options, required) and `ceremonyId` (required, at most 1,024 characters).
 
 ### `POST passkey/additional/begin`

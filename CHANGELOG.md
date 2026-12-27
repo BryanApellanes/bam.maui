@@ -5,7 +5,7 @@
 ### Adding or removing a passkey asks for a recent sign-in when the server wants one (bam.maui#144)
 
 - A server may refuse adding or removing a passkey until the person has signed in with a passkey recently (bam.useraccounts#193). Its 403 `RecentSignInRequired` used to read as `ServerVerificationFailed`, with no way forward but signing in again. It is now its own category, `PasskeyErrorCategory.RecentSignInRequired`.
-- The passkey screens then say "Confirm it's you with your passkey to continue." (`PasskeyText.ConfirmingRecentSignIn`), ask for a passkey, and make the same call again, once. A second refusal is shown, with its own message (`PasskeyMessages.RecentSignInRequired`), and isn't asked again. A dismissed prompt ends quietly.
+- The passkey screens then say "Confirm it's you with your passkey to continue." (`PasskeyText.ConfirmingRecentSignIn`), ask for a passkey, and make the same call again, once. A second refusal is shown, with its own message (`PasskeyMessages.RecentSignInRequired`, "Sign in again with your passkey, then try again."), and isn't asked again. A dismissed prompt ends quietly.
 - `IPasskeyClient.ConfirmRecentSignInAsync` does the confirming, for an app with its own screens: `IPasskeyBackend.BeginReauthenticationAsync` (`POST passkey/reauthentication/begin`), the system prompt with the server's options as sent, then `CompleteAuthenticationAsync`, which renews the session. Both new members have defaults, so a client or backend written before them still builds; see [the backend contract](docs/backend-contract.md#a-recent-sign-in).
 - The new category comes after `Unknown`, so no existing value changes number.
 

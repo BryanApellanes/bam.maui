@@ -155,6 +155,12 @@ Only a definite dismissal counts: Credential Manager's cancellation exceptions o
 
 **Fix:** sign in again. The management screen offers "Sign in again".
 
+### "Sign in again with your passkey, then try again" (`RecentSignInRequired`)
+
+**Cause:** the server wants a recent passkey sign-in before adding or removing a passkey (bam.useraccounts#193), and refused even after the screen confirmed with a passkey and tried once more. Or the client can't confirm: an `IPasskeyClient` or `IPasskeyBackend` of your own that doesn't override `ConfirmRecentSignInAsync` or `BeginReauthenticationAsync`.
+
+**Fix:** try again, or sign in again. With your own backend, implement `BeginReauthenticationAsync` (see the backend contract, "A recent sign-in").
+
 ### "Too many attempts" (`RateLimited`)
 
 **Cause:** the server answered 429 or `RateLimited`.

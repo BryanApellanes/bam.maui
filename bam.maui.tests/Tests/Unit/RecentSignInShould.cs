@@ -209,6 +209,33 @@ public class RecentSignInShould : UnitTestMenuContainer
     }
 
     [UnitTest]
+    public void RefuseAsDisabledWhenWrittenBeforeConfirmingExisted()
+    {
+        After.Setup(reg => reg.Set(new PasskeyClientFixture()))
+        .When<PasskeyClientFixture>("asks a backend and a client written before these members to confirm a recent sign-in", (fixture, reg) =>
+        {
+            IPasskeyBackend olderBackend = new OlderPasskeyBackend();
+            PasskeyException? backendRefusal = Caught(() => olderBackend.BeginReauthenticationAsync());
+            PasskeyClient client = new PasskeyClient(olderBackend, fixture.Authenticator, fixture.Configuration, new PasskeyErrorNormalizer(fixture.Configuration.Messages));
+            PasskeyResult throughClient = client.ConfirmRecentSignInAsync().GetAwaiter().GetResult();
+            IPasskeyClient olderClient = new OlderPasskeyClient();
+            PasskeyResult clientDefault = olderClient.ConfirmRecentSignInAsync().GetAwaiter().GetResult();
+            return new DefaultsOutcome(backendRefusal?.Category, throughClient.Error?.Category, fixture.Log.Calls.Contains("authenticator.assert"), clientDefault.Error?.Category, clientDefault.Error?.Message ?? string.Empty);
+        })
+        .TheTest
+        .ShouldPass<DefaultsOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("the backend's default refuses as disabled: " + outcome.Backend, outcome.Backend == PasskeyErrorCategory.FeatureDisabled);
+            because.ItsTrue("which the client reports as disabled: " + outcome.ThroughClient, outcome.ThroughClient == PasskeyErrorCategory.FeatureDisabled);
+            because.ItsTrue("without a prompt", !outcome.Prompted);
+            because.ItsTrue("the client's default is disabled too, so the screens show the refusal: " + outcome.Client, outcome.Client == PasskeyErrorCategory.FeatureDisabled);
+            because.ItsTrue("with the disabled message", outcome.ClientMessage == new PasskeyMessages().FeatureDisabled);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
     public void SayWhatToDoForTheRefusal()
     {
         After.Setup(reg => reg.Set(new PasskeyConfiguration()))
@@ -268,6 +295,8 @@ public class RecentSignInShould : UnitTestMenuContainer
     private sealed record RefusedShot(bool Failed, string Message, bool TryAgain);
 
     private sealed record RetryOutcome(string Removed, PasskeyViewState AfterRemove, string ConfirmingLine, string Added, string Twice, RefusedShot Shown, string Dismissed, bool Quiet, string Within);
+
+    private sealed record DefaultsOutcome(PasskeyErrorCategory? Backend, PasskeyErrorCategory? ThroughClient, bool Prompted, PasskeyErrorCategory? Client, string ClientMessage);
 
     private sealed record WordingOutcome(string Message, string Unknown, string Prompt);
 }
