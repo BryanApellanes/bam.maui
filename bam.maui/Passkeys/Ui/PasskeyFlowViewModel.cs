@@ -321,7 +321,58 @@ public abstract class PasskeyFlowViewModel : INotifyPropertyChanged
     /// <see cref="Fail(PasskeyError, Func{Task}?, bool, PasskeyFlow?)"/>); its "try again" is this call.
     /// </param>
     /// <returns>A task that completes when the ceremony and its follow-up are done.</returns>
-    protected async Task RunAsync<TValue>(Func<CancellationToken, Task<PasskeyResult<TValue>>> ceremony, Func<TValue, Task> succeeded, bool typedInput = false, PasskeyFlow? flow = null, string? workingText = null, bool replacesForm = false)
+    protected Task RunAsync<TValue>(Func<CancellationToken, Task<PasskeyResult<TValue>>> ceremony, Func<TValue, Task> succeeded, bool typedInput = false, PasskeyFlow? flow = null, string? workingText = null, bool replacesForm = false)
+    {
+        return RunCoreAsync(null, ceremony, succeeded, typedInput, flow, workingText, replacesForm);
+    }
+
+    /// <summary>
+    /// Runs a call that removes a passkey, as <see cref="RunAsync{TValue}"/> does.  If the backend asks for a recent sign-in
+    /// first, the confirmation doesn't accept the passkey being removed (bam.maui#148), so removing it can't end a session
+    /// it has just renewed without the screen's warning.
+    /// </summary>
+    /// <typeparam name="TValue">The value a successful call produces.</typeparam>
+    /// <param name="removingCredentialId">The passkey the call removes.</param>
+    /// <param name="ceremony">The call, given the screen's cancellation token.</param>
+    /// <param name="succeeded">What to do with a verified result.</param>
+    /// <param name="typedInput">Whether the call uses what the user typed.</param>
+    /// <param name="flow">The flow a failure is reported for, or null for <see cref="Flow"/>.</param>
+    /// <param name="workingText">The progress line, or null for <see cref="PasskeyText.Working"/>.</param>
+    /// <returns>A task that completes when the call and its follow-up are done.</returns>
+    protected Task RunRemovalAsync<TValue>(string removingCredentialId, Func<CancellationToken, Task<PasskeyResult<TValue>>> ceremony, Func<TValue, Task> succeeded, bool typedInput = false, PasskeyFlow? flow = null, string? workingText = null)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(removingCredentialId);
+        return RunCoreAsync(removingCredentialId, ceremony, succeeded, typedInput, flow, workingText, false);
+    }
+
+    /// <summary>
+    /// Called once a recent sign-in has been confirmed, before the refused call is made again.  The confirmation renewed
+    /// the session, perhaps with another passkey, so a screen that shows which passkey the session uses refreshes it
+    /// here.  Return false to stop without making the call again.  The screen is then left ready, and the refused call
+    /// isn't kept as "try again" (the session is recent now, so it would go straight through), unless the override
+    /// showed a failure of its own with <see cref="Fail(PasskeyError, Func{Task}?, bool, PasskeyFlow?)"/>, which stays.
+    /// The default returns true.
+    /// </summary>
+    /// <param name="removingCredentialId">The passkey the refused call removes, or null.</param>
+    /// <param name="cancellationToken">The screen's cancellation token.</param>
+    /// <returns>Whether to make the refused call again.</returns>
+    protected virtual Task<bool> RecentSignInConfirmedAsync(string? removingCredentialId, CancellationToken cancellationToken)
+    {
+        return Task.FromResult(true);
+    }
+
+    /// <summary>
+    /// The failure to show when confirming a recent sign-in failed (other than a client that can't confirm).  A screen
+    /// rewords a backend's refusal here, such as removing the account's only passkey.  The default returns it as it is.
+    /// </summary>
+    /// <param name="error">The confirmation's failure.</param>
+    /// <returns>The failure to show.</returns>
+    protected virtual PasskeyError RecentSignInFailed(PasskeyError error)
+    {
+        return error;
+    }
+
+    private async Task RunCoreAsync<TValue>(string? removingCredentialId, Func<CancellationToken, Task<PasskeyResult<TValue>>> ceremony, Func<TValue, Task> succeeded, bool typedInput, PasskeyFlow? flow, string? workingText, bool replacesForm)
     {
         ArgumentNullException.ThrowIfNull(ceremony);
         ArgumentNullException.ThrowIfNull(succeeded);
@@ -329,7 +380,7 @@ public abstract class PasskeyFlowViewModel : INotifyPropertyChanged
         {
             return;
         }
-        Func<Task> attempt = () => RunAsync(ceremony, succeeded, typedInput, flow, workingText, replacesForm);
+        Func<Task> attempt = () => RunCoreAsync(removingCredentialId, ceremony, succeeded, typedInput, flow, workingText, replacesForm);
         _lastAttempt = attempt;
         _typedInput = typedInput;
         using CancellationTokenSource source = new CancellationTokenSource();
@@ -340,6 +391,7 @@ public abstract class PasskeyFlowViewModel : INotifyPropertyChanged
         State = PasskeyViewState.Working;
         RaiseCommands();
         PasskeyResult<TValue> result;
+        bool stopped = false;
         try
         {
             result = await ceremony(source.Token);
@@ -348,15 +400,24 @@ public abstract class PasskeyFlowViewModel : INotifyPropertyChanged
                 // The backend wants a recent sign-in first: confirm it with a passkey once, then make the same call
                 // again.  A second refusal is shown, not asked again.
                 WorkingText = Text.ConfirmingRecentSignIn;
-                PasskeyResult confirmation = await Client.ConfirmRecentSignInAsync(source.Token);
+                PasskeyResult confirmation = removingCredentialId is null
+                    ? await Client.ConfirmRecentSignInAsync(source.Token)
+                    : await Client.ConfirmRecentSignInAsync(removingCredentialId, source.Token);
                 if (confirmation.Succeeded)
                 {
                     WorkingText = workingText ?? Text.Working;
-                    result = await ceremony(source.Token);
+                    if (await RecentSignInConfirmedAsync(removingCredentialId, source.Token))
+                    {
+                        result = await ceremony(source.Token);
+                    }
+                    else
+                    {
+                        stopped = true;
+                    }
                 }
                 else if (confirmation.Error!.Category != PasskeyErrorCategory.FeatureDisabled)
                 {
-                    result = PasskeyResult<TValue>.Failure(confirmation.Error);
+                    result = PasskeyResult<TValue>.Failure(RecentSignInFailed(confirmation.Error));
                 }
             }
         }
@@ -370,6 +431,16 @@ public abstract class PasskeyFlowViewModel : INotifyPropertyChanged
             _ceremony = null;
         }
 
+        if (stopped)
+        {
+            if (State == PasskeyViewState.Working)
+            {
+                State = PasskeyViewState.Ready;
+                ForgetLastAttempt();
+            }
+            RaiseCommands();
+            return;
+        }
         if (result.Succeeded)
         {
             State = PasskeyViewState.Succeeded;

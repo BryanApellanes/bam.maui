@@ -80,16 +80,16 @@ public sealed class ApproveDeviceViewModel : PasskeyFlowViewModel
     /// </summary>
     public string PreviewName => ClaimOf(_preview);
 
-    /// <summary>True while a preview shows a device that gave a name.</summary>
+    /// <summary>True while a preview shows a device that gave a name, a platform or both.</summary>
     public bool HasPreviewName => ShowsPreview && PreviewName.Length > 0;
 
-    /// <summary>What the preview says in place of the name, when the device sent none; empty otherwise.</summary>
+    /// <summary>What the preview says in place of the claim, when the device sent neither a name nor a platform; empty otherwise.</summary>
     public string PreviewNoName => _preview is not null && PreviewName.Length == 0 ? Text.ApproveDeviceNoName : string.Empty;
 
-    /// <summary>True while a preview shows a device that gave no name.</summary>
+    /// <summary>True while a preview shows a device that gave neither a name nor a platform.</summary>
     public bool ShowsPreviewNoName => ShowsPreview && PreviewName.Length == 0;
 
-    /// <summary>The preview's platform and when it asked.</summary>
+    /// <summary>When the device asked, in local time; the platform is in <see cref="PreviewName"/>.</summary>
     public string PreviewDetail => _preview is null ? string.Empty : PasskeyText.WithName(Text.ApproveDeviceAskedAt, AskedAt(_preview));
 
     // Name and platform together, each isolated so a right-to-left one can't reorder the other; just one when the other

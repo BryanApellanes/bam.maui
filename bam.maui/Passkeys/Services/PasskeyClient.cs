@@ -102,11 +102,17 @@ public sealed class PasskeyClient : IPasskeyClient
     }
 
     /// <inheritdoc />
-    public async Task<PasskeyResult> ConfirmRecentSignInAsync(CancellationToken cancellationToken = default)
+    public Task<PasskeyResult> ConfirmRecentSignInAsync(CancellationToken cancellationToken = default)
+    {
+        return ConfirmRecentSignInAsync(null, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public async Task<PasskeyResult> ConfirmRecentSignInAsync(string? removingCredentialId, CancellationToken cancellationToken = default)
     {
         PasskeyResult<bool> result = await RunAsync<bool>("recent sign-in", _configuration.Features.EnableManagement, true, async token =>
         {
-            PasskeyAuthenticationChallenge challenge = await PasskeySendBoundary.FromBackendAsync(() => _backend.BeginReauthenticationAsync(token), token).ConfigureAwait(false);
+            PasskeyAuthenticationChallenge challenge = await PasskeySendBoundary.FromBackendAsync(() => _backend.BeginReauthenticationAsync(removingCredentialId, token), token).ConfigureAwait(false);
             if (challenge?.Options is null)
             {
                 throw new PasskeyException(PasskeyErrorCategory.InvalidServerResponse, "The backend returned no request options.");

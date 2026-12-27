@@ -160,6 +160,13 @@ The server must accept only a passkey of the session's own account at `assertion
 
 `passkey/reauthentication/begin` answers as `passkey/assertion/begin` does: `options` (request options, required) and `ceremonyId` (required, at most 1,024 characters).
 
+**Before a removal** (bam.maui#148), the body names the passkey being removed: `{"removingCredentialId":"<id>"}`. This covers removing, removing without moving the account key, handing the key over, and recovering it with a lost passkey named. The server leaves that passkey out of the passkeys the confirmation accepts, so the session can't be renewed with the passkey about to go. If it is the account's only active passkey, the server answers 409 `LastPasskey`, as the removal itself would, and the screen says so without a prompt. An id that isn't one of the session's own active passkeys is ignored. A server that doesn't know the member ignores it too, so the screens check afterwards:
+- after any confirmation, they fetch the list again, so "You signed in with this one" follows the passkey the session was renewed with;
+- if the passkey being removed has just become the session's, they don't make the removal again, and ask about it again with the warning that it signs the person out;
+- if the list can't be fetched, a removal isn't made again (the list's failure shows), and until a list loads, no removal is asked about or made from the old rows: tapping Remove loads the list first.
+
+bam.useraccounts takes the member from bam.useraccounts#205. `IPasskeyBackend.BeginReauthenticationAsync(string?, CancellationToken)` and `IPasskeyClient.ConfirmRecentSignInAsync(string?, CancellationToken)` carry it, and their defaults call the versions without it.
+
 ### `POST passkey/additional/begin`
 
 Request: `{}`. Response: `options` (creation options, required) and `ceremonyId` (optional, as for sign-up).
@@ -306,6 +313,8 @@ A server that keys registrations by ceremony id should override the three ceremo
 ### Members with defaults
 
 `BeginReauthenticationAsync` defaults to refusing with `FeatureDisabled`, for a server that never asks for a recent sign-in. A server that does should return the options it wants answered, with the ceremony id its `CompleteAuthenticationAsync` reads, and refuse the guarded calls with a `PasskeyException` whose category is `RecentSignInRequired`.
+
+`BeginReauthenticationAsync(removingCredentialId, …)` defaults to the version without the id. A server that can leave the passkey being removed out of the confirmation should implement it (see "Before a removal" above); one that doesn't is still safe, because the screens check the session afterwards.
 
 `GetPasskeyListAsync` defaults to `GetPasskeysAsync` with no key-set state, and `DeletePasskeyAsync(credentialId)` defaults to `DeletePasskeyAsync(credentialId, PasskeyKeySetRemoval.Default)`. The key-set handover and recovery members have no default; a server without key sets can refuse them with a `PasskeyException`.
 

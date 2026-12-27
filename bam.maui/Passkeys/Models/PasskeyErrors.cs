@@ -59,7 +59,7 @@ public enum PasskeyErrorCategory
 
     /// <summary>
     /// The backend needs a recent passkey sign-in before it changes the account's passkeys.  The session is kept:
-    /// confirming with a passkey (<see cref="IPasskeyClient.ConfirmRecentSignInAsync"/>) and making the same call
+    /// confirming with a passkey (<see cref="IPasskeyClient.ConfirmRecentSignInAsync(CancellationToken)"/>) and making the same call
     /// again works.
     /// </summary>
     RecentSignInRequired

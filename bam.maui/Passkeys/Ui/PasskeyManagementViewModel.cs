@@ -39,6 +39,10 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
     private PasskeyItem? _pendingHandover;
     private PasskeyItem? _selectedHeir;
     private bool _reloadOnBack;
+    // The session was renewed by a recent sign-in, but the list couldn't be fetched afterwards, so its "You signed in with
+    // this one" may be wrong (bam.maui#148).  Until a list loads, no removal is asked about or made from these rows.
+    private bool _listStale;
+    private string? _removeAfterLoad;
     private PasskeyPendingRecovery? _pendingRecovery;
     private bool _keySetRecoverable;
     private bool _keySetUnrecoverable;
@@ -374,13 +378,7 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
     private Task ShowAsync(PasskeyList list)
     {
         RestoreForm();
-        Passkeys.Clear();
-        IReadOnlyList<PasskeyCredential> credentials = list.Passkeys;
-        bool canRemove = credentials.Count > 1;
-        foreach (PasskeyCredential credential in credentials)
-        {
-            Passkeys.Add(new PasskeyItem(credential, Text, canRemove, BeginRename, BeginRemoval, BeginLost, () => IsReady, () => _pendingRecovery is null));
-        }
+        FillPasskeys(list.Passkeys);
         Editing = null;
         PendingRemoval = null;
         CloseHandover();
@@ -391,10 +389,105 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
         OnPropertyChanged(nameof(PendingRecovery));
         OnPropertyChanged(nameof(PendingRecoveryText));
         _reloadOnBack = false;
+        _listStale = false;
         IsLoaded = true;
         Reset();
         RaiseShows();
+        string? removeAfterLoad = _removeAfterLoad;
+        _removeAfterLoad = null;
+        if (removeAfterLoad is not null && Find(removeAfterLoad) is { CanRemove: true } removing)
+        {
+            OpenRemoval(removing);
+        }
         return Task.CompletedTask;
+    }
+
+    private void FillPasskeys(IReadOnlyList<PasskeyCredential> credentials)
+    {
+        Passkeys.Clear();
+        bool canRemove = credentials.Count > 1;
+        foreach (PasskeyCredential credential in credentials)
+        {
+            Passkeys.Add(new PasskeyItem(credential, Text, canRemove, BeginRename, BeginRemoval, BeginLost, () => IsReady, () => _pendingRecovery is null));
+        }
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// The confirmation renewed the session, perhaps with another passkey, so the list is fetched again and "You signed in
+    /// with this one" moves with it before the refused call is made again (bam.maui#148), along with any waiting recovery.
+    /// Open panels stay; they find passkeys by id.  A backend that doesn't take the removed passkey's id lets the person
+    /// confirm with it, so for a removal:
+    /// <list type="bullet">
+    /// <item>if that passkey has just become this session's, the call isn't made again: the removal is asked again, with
+    /// the warning that it signs the person out;</item>
+    /// <item>if the list can't be fetched, there's no telling, so the call isn't made again either: the list's failure
+    /// shows, and its "try again" loads the list.</item>
+    /// </list>
+    /// </remarks>
+    protected override async Task<bool> RecentSignInConfirmedAsync(string? removingCredentialId, CancellationToken cancellationToken)
+    {
+        bool wasCurrent = removingCredentialId is not null && Find(removingCredentialId) is { IsCurrent: true };
+        // Marked before the fetch, so a fetch that fails, is cancelled or throws leaves it set; only a loaded list clears it.
+        _listStale = true;
+        PasskeyResult<PasskeyList> list = await Client.GetPasskeyListAsync(cancellationToken);
+        if (!list.Succeeded || list.Value is null)
+        {
+            Logger?.Warning("Passkey {0} screen: the list couldn't be fetched after a recent sign-in ({1}).", Flow.ToString(), list.Error?.Category.ToString() ?? "no list");
+            if (removingCredentialId is null)
+            {
+                return true;
+            }
+            CloseHandover();
+            CloseRecovery();
+            PasskeyError error = list.Error ?? new PasskeyError(PasskeyErrorCategory.InvalidServerResponse, Configuration.Messages.For(PasskeyErrorCategory.InvalidServerResponse));
+            if (!error.IsCancellation)
+            {
+                // A cancellation isn't kept as the failure that replaced the form; the screen is left ready instead.
+                Fail(error, LoadAsync, true);
+            }
+            return false;
+        }
+        _listStale = false;
+        string? asking = _pendingRemoval?.CredentialId;
+        FillPasskeys(list.Value.Passkeys);
+        if (asking is not null)
+        {
+            // An open removal question follows its row, so its warning matches the refreshed session.
+            PendingRemoval = Find(asking);
+        }
+        _pendingRecovery = list.Value.PendingRecovery;
+        _keySetRecoverable = list.Value.KeySetRecoverable;
+        _keySetUnrecoverable = list.Value.KeySetUnrecoverable;
+        OnPropertyChanged(nameof(PendingRecovery));
+        OnPropertyChanged(nameof(PendingRecoveryText));
+        RaiseShows();
+        if (removingCredentialId is not null && !wasCurrent && Find(removingCredentialId) is { IsCurrent: true } removing)
+        {
+            OpenRemoval(removing);
+            return false;
+        }
+        return true;
+    }
+
+    private PasskeyItem? Find(string credentialId)
+    {
+        return Passkeys.FirstOrDefault(passkey => string.Equals(passkey.CredentialId, credentialId, StringComparison.Ordinal));
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// A backend refuses the confirmation with <c>LastPasskey</c> when the passkey being removed is the account's only one.
+    /// The list is out of date then, as for the removal's own <c>LastPasskey</c>, so Back goes to a fresh list.
+    /// </remarks>
+    protected override PasskeyError RecentSignInFailed(PasskeyError error)
+    {
+        if (error.BackendCode != HttpPasskeyBackend.BackendCodes.LastPasskey)
+        {
+            return error;
+        }
+        _reloadOnBack = true;
+        return new PasskeyError(error.Category, Text.LastPasskeyMessage, error.BackendCode);
     }
 
     private Task AddAsync()
@@ -421,13 +514,17 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
 
     private Task ConfirmRemoveAsync()
     {
+        if (_listStale)
+        {
+            return ReloadStaleAsync();
+        }
         PasskeyItem? item = _pendingRemoval;
         if (item is null)
         {
             return Task.CompletedTask;
         }
         PendingRemoval = null;
-        return RunAsync(async token => Removal(await Client.DeletePasskeyAsync(item.CredentialId, PasskeyKeySetRemoval.Default, token)), removal =>
+        return RunRemovalAsync(item.CredentialId, async token => Removal(await Client.DeletePasskeyAsync(item.CredentialId, PasskeyKeySetRemoval.Default, token)), removal =>
         {
             return removal.SignOut is null ? OpenHandoverAsync(item) : RemovedAsync(removal.SignOut);
         }, typedInput: true, workingText: Text.Updating);
@@ -516,24 +613,34 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
     // stays open until the recovery starts, so a heir that is too new can be swapped after Back.
     private Task StartRecoveryAsync()
     {
+        if (_listStale)
+        {
+            return ReloadStaleAsync();
+        }
         PasskeyItem? heir = _selectedHeir;
         if (!_recoveryOpen || heir is null)
         {
             return Task.CompletedTask;
         }
         string? removes = _recoveryRemoves?.CredentialId;
-        return RunAsync(async token => WithRecoveryWording(await Client.RecoverKeySetAsync(heir.CredentialId, removes, token), removes is null),
-            started => started.SignOut.SignedOut ? SignedOutAsync(started.SignOut) : LoadAsync(), typedInput: true);
+        Func<CancellationToken, Task<PasskeyResult<PasskeyRecoveryStarted>>> recover = async token => WithRecoveryWording(await Client.RecoverKeySetAsync(heir.CredentialId, removes, token), removes is null);
+        Func<PasskeyRecoveryStarted, Task> started = recovery => recovery.SignOut.SignedOut ? SignedOutAsync(recovery.SignOut) : LoadAsync();
+        // The lost passkey stops signing in, so the confirmation doesn't accept it either.
+        return removes is null ? RunAsync(recover, started, typedInput: true) : RunRemovalAsync(removes, recover, started, typedInput: true);
     }
 
     private Task RemoveLostWithoutMovingAsync()
     {
+        if (_listStale)
+        {
+            return ReloadStaleAsync();
+        }
         PasskeyItem? item = _recoveryRemoves;
         if (!_recoveryOpen || item is null)
         {
             return Task.CompletedTask;
         }
-        return RunAsync(async token => WithKeepWording(await Client.DeletePasskeyAsync(item.CredentialId, PasskeyKeySetRemoval.KeepKeySet, token)), RemovedAsync, typedInput: true, workingText: Text.Updating);
+        return RunRemovalAsync(item.CredentialId, async token => WithKeepWording(await Client.DeletePasskeyAsync(item.CredentialId, PasskeyKeySetRemoval.KeepKeySet, token)), RemovedAsync, typedInput: true, workingText: Text.Updating);
     }
 
     private Task CloseRecoveryAsync()
@@ -631,23 +738,31 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
     // removed when this session signed in with it.  The panel stays open until the move works, so Back returns to it.
     private Task MoveAccountKeyAsync()
     {
+        if (_listStale)
+        {
+            return ReloadStaleAsync();
+        }
         PasskeyItem? item = _pendingHandover;
         PasskeyItem? heir = _selectedHeir;
         if (item is null || heir is null)
         {
             return Task.CompletedTask;
         }
-        return RunAsync(async token => WithHandoverWording(await Client.HandOverKeySetAsync(item.CredentialId, heir.CredentialId, token)), RemovedAsync, typedInput: true);
+        return RunRemovalAsync(item.CredentialId, async token => WithHandoverWording(await Client.HandOverKeySetAsync(item.CredentialId, heir.CredentialId, token)), RemovedAsync, typedInput: true);
     }
 
     private Task RemoveWithoutMovingAsync()
     {
+        if (_listStale)
+        {
+            return ReloadStaleAsync();
+        }
         PasskeyItem? item = _pendingHandover;
         if (item is null)
         {
             return Task.CompletedTask;
         }
-        return RunAsync(async token => WithKeepWording(await Client.DeletePasskeyAsync(item.CredentialId, PasskeyKeySetRemoval.KeepKeySet, token)), RemovedAsync, typedInput: true, workingText: Text.Updating);
+        return RunRemovalAsync(item.CredentialId, async token => WithKeepWording(await Client.DeletePasskeyAsync(item.CredentialId, PasskeyKeySetRemoval.KeepKeySet, token)), RemovedAsync, typedInput: true, workingText: Text.Updating);
     }
 
     // The panel opened because this passkey could be removed once the key moved, so a refusal now means the list changed
@@ -677,6 +792,7 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
     /// <inheritdoc />
     protected override Task AfterBackAsync()
     {
+        _removeAfterLoad = null;
         if (!_reloadOnBack)
         {
             return Task.CompletedTask;
@@ -764,6 +880,7 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
 
     private void ClearAccount()
     {
+        _removeAfterLoad = null;
         Passkeys.Clear();
         NewPasskeyName = string.Empty;
         EditName = string.Empty;
@@ -792,7 +909,30 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
         Editing = item;
     }
 
-    private void BeginRemoval(PasskeyItem item)
+    // From rows that may be out of date, the list loads first, and the removal is asked about from the fresh rows.  The
+    // held removal belongs to that one load and is dropped when it ends, however it ends, so a later load (a try again, a
+    // refresh, an add) never asks about it; after a failed load the person taps Remove again.
+    private async Task BeginRemoval(PasskeyItem item)
+    {
+        if (!_listStale)
+        {
+            OpenRemoval(item);
+            return;
+        }
+        _removeAfterLoad = item.CredentialId;
+        await ReloadStaleAsync();
+        _removeAfterLoad = null;
+    }
+
+    private Task ReloadStaleAsync()
+    {
+        PendingRemoval = null;
+        CloseHandover();
+        CloseRecovery();
+        return LoadAsync();
+    }
+
+    private void OpenRemoval(PasskeyItem item)
     {
         Editing = null;
         CloseHandover();
@@ -850,7 +990,7 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
 /// <summary>One row of the management list: what the backend reported about a passkey, as the screen shows it.</summary>
 public sealed class PasskeyItem
 {
-    internal PasskeyItem(PasskeyCredential credential, PasskeyText text, bool canRemove, Action<PasskeyItem> rename, Action<PasskeyItem> remove, Action<PasskeyItem> lost, Func<bool> ready, Func<bool> canRecover)
+    internal PasskeyItem(PasskeyCredential credential, PasskeyText text, bool canRemove, Action<PasskeyItem> rename, Func<PasskeyItem, Task> remove, Action<PasskeyItem> lost, Func<bool> ready, Func<bool> canRecover)
     {
         ArgumentNullException.ThrowIfNull(credential);
         ArgumentNullException.ThrowIfNull(text);
@@ -874,11 +1014,7 @@ public sealed class PasskeyItem
             rename(this);
             return Task.CompletedTask;
         }, ready);
-        RemoveCommand = new PasskeyCommand(() =>
-        {
-            remove(this);
-            return Task.CompletedTask;
-        }, () => CanRemove && ready());
+        RemoveCommand = new PasskeyCommand(() => remove(this), () => CanRemove && ready());
         LostCommand = new PasskeyCommand(() =>
         {
             lost(this);

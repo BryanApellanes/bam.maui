@@ -125,6 +125,20 @@ public interface IPasskeyBackend
         throw new PasskeyException(PasskeyErrorCategory.FeatureDisabled, "This backend can't confirm a recent sign-in.");
     }
 
+    /// <summary>
+    /// Recent sign-in before removing a passkey: as <see cref="BeginReauthenticationAsync(CancellationToken)"/>, but the
+    /// server leaves <paramref name="removingCredentialId"/> out of the passkeys the confirmation accepts, so the session
+    /// can't be renewed with the passkey about to go.  A server refuses with <c>LastPasskey</c> when it is the account's
+    /// only one.  The default ignores the id, for a backend that doesn't take it; the screens still check the result.
+    /// </summary>
+    /// <param name="removingCredentialId">The passkey being removed, or null.</param>
+    /// <param name="cancellationToken">Cancels the call.</param>
+    /// <returns>The challenge to hand to the authenticator, with the server's options as sent.</returns>
+    Task<PasskeyAuthenticationChallenge> BeginReauthenticationAsync(string? removingCredentialId, CancellationToken cancellationToken = default)
+    {
+        return BeginReauthenticationAsync(cancellationToken);
+    }
+
     /// <summary>Lists the signed-in account's passkeys.</summary>
     /// <param name="cancellationToken">Cancels the call.</param>
     /// <returns>The registered passkeys, with only the metadata the server actually has.</returns>

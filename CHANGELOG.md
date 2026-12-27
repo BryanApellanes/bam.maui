@@ -2,11 +2,20 @@
 
 ## Unreleased
 
+### A recent sign-in before removing a passkey can't use that passkey (bam.maui#148)
+
+- When a server asks for a recent sign-in before a removal, the confirmation names the passkey being removed (`{"removingCredentialId":"<id>"}` on `passkey/reauthentication/begin`), and the server leaves it out of the prompt (bam.useraccounts#205). Before, the person could confirm with the very passkey they were removing, and the retried removal then signed them out with no warning.
+- This covers removing, removing without moving the account key, handing it over, and recovering it with a lost passkey named. If the passkey is the account's only one, the server says so (`LastPasskey`) before any prompt, and the screen shows "the last passkey" message.
+- After any confirmation the list is fetched again, so "You signed in with this one" follows the passkey the session was renewed with, even when the retried call is then cancelled.
+- Against a server without bam.useraccounts#205: if the passkey being removed has just become the session's, the removal isn't made again; the screen asks again, with the warning that removing it signs the person out.
+- If the list can't be fetched after a confirmation, a removal isn't made again, and until a list loads no removal is asked about or made from the old rows: Remove loads the list first.
+- New, with defaults for existing implementations: `IPasskeyBackend.BeginReauthenticationAsync(string?, CancellationToken)`, `IPasskeyClient.ConfirmRecentSignInAsync(string?, CancellationToken)`, and, for custom screens, `PasskeyFlowViewModel.RunRemovalAsync`, `RecentSignInConfirmedAsync` and `RecentSignInFailed`.
+
 ### Device linking names the account before the new device makes its passkey (bam.maui#145)
 
 - Once approved, the new device's screen says which account it will join, from the creation options' `user.name` ("This device will join the account {0}. Go on only if that's your account.", `PasskeyText.LinkJoiningAccount`), as the web page does. "That's not my account" (`LinkNotMyAccount`, `LinkThisDeviceViewModel.NotMyAccountCommand`) stops without making a passkey and goes back to the name field. Options that name no readable account (missing, text that isn't valid, or two `name` members) fail as `InvalidServerResponse`; Try again claims the same link again, as for an approval with no options.
 - The approving screen no longer puts the device's name inside its question. It asks "Let this device sign in to your account?" (`ApproveDeviceHeading`), then shows "It calls itself" (`ApproveDeviceCallsItself`) with the device's name and platform in a box of its own (`ApproveDeviceViewModel.PreviewName`, "Pixel 9 (Android)" as on the web page), or "It didn't say what it is." (`ApproveDeviceNoName`) when it sent neither. The line below says only when it asked (`ApproveDeviceAskedAt`). A name or platform that holds a sentence can't read as the app's words. The warning stays below.
-- **Upgrading with your own text:** `ApproveDeviceQuestion` and `ApproveDeviceDetail` are obsolete and no longer shown. An app that customised or translated them should set `ApproveDeviceHeading`, `ApproveDeviceCallsItself` and `ApproveDeviceNoName`, and also the new `LinkJoiningAccount` (keep its `{0}`) and `LinkNotMyAccount`; until then those show in English.
+- **Upgrading with your own text:** `ApproveDeviceQuestion` and `ApproveDeviceDetail` are obsolete and no longer shown. An app that customised or translated them should set `ApproveDeviceHeading`, `ApproveDeviceCallsItself`, `ApproveDeviceNoName` and `ApproveDeviceAskedAt` (it now shows for every device, not only one with no platform), and also the new `LinkJoiningAccount` (keep its `{0}`) and `LinkNotMyAccount`; until then those show in English.
 - Nothing on the wire changes.
 
 ### Adding or removing a passkey asks for a recent sign-in when the server wants one (bam.maui#144)
