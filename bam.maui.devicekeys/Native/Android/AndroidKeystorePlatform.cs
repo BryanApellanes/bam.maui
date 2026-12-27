@@ -303,7 +303,7 @@ internal sealed class AndroidKeystorePlatform : INativeKeyPlatform
         return LegacyKeyLookup.Read(
             () => store.GetKey(name, null)?.JavaCast<IPrivateKey>(),
             OperatingSystem.IsAndroidVersionAtLeast(31),
-            ex => ex is UnrecoverableKeyException && ex.Cause is not KeyPermanentlyInvalidatedException);
+            ex => ex is UnrecoverableKeyException unloadable && unloadable.Cause is not KeyPermanentlyInvalidatedException);
     }
 
     private static List<string> Aliases(KeyStore store)
