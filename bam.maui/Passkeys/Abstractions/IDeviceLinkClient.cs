@@ -3,7 +3,8 @@ namespace Bam.Maui.Passkeys;
 /// <summary>
 /// Device linking for the app (bam.maui#40), both sides.  On a new device: <see cref="RequestLinkAsync"/>, show the code,
 /// <see cref="WaitForApprovalAsync"/>, then <see cref="FinishLinkAsync"/> makes this device's own passkey and signs in.
-/// On a signed-in device: <see cref="PreviewAsync"/> shows who is asking, then <see cref="ApproveAsync"/> (with a passkey)
+/// On a signed-in device: <see cref="PreviewAsync"/> shows who is asking, then
+/// <see cref="ApproveAsync(string, DeviceLinkPreview, bool, CancellationToken)"/> (with a passkey)
 /// or <see cref="DenyAsync"/>.
 /// <para>
 /// Every call returns a <see cref="PasskeyResult"/> and never throws.  A refusal carries its code in
@@ -22,7 +23,12 @@ public interface IDeviceLinkClient
     /// </summary>
     bool IsAvailable => true;
 
-    /// <summary>New device: asks to be linked.</summary>
+    /// <summary>
+    /// New device: asks to be linked.  An implementation must refuse a ticket whose <see cref="DeviceLinkTicket.Purpose"/>
+    /// differs from <paramref name="request"/>'s, as <see cref="DeviceLinkClient"/> does (<c>PairingDisabled</c> for a
+    /// pairing answered without the <c>Pair</c> echo): a server that can't pair must never hand back an ordinary link for
+    /// a pairing.  A caller using a custom client written before pairing should check <c>ticket.Purpose</c> itself.
+    /// </summary>
     /// <param name="request">What this device says about itself.</param>
     /// <param name="cancellationToken">Cancels the call.</param>
     /// <returns>The ticket holding the code to show.</returns>
@@ -63,6 +69,31 @@ public interface IDeviceLinkClient
     /// <param name="cancellationToken">Cancels until the approval is sent.</param>
     /// <returns>Success once the request is approved.</returns>
     Task<PasskeyResult> ApproveAsync(string code, string linkId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Signed-in device: approves the request the person previewed, saying whether it is a pairing (bam.maui#155).  It
+    /// fails closed, before the passkey prompt, with <c>DeviceLinkPurposeMismatch</c> unless
+    /// <paramref name="pairing"/> matches the preview's <see cref="DeviceLinkPreview.Purpose"/>: a pairing screen never
+    /// approves an ordinary link, and an ordinary approval never approves a pairing.  Otherwise it behaves as
+    /// <see cref="ApproveAsync(string, string, CancellationToken)"/> for <see cref="DeviceLinkPreview.LinkId"/>.  The
+    /// default refuses a pairing with <c>PairingDisabled</c>, so a client written before pairing never sends one.
+    /// </summary>
+    /// <param name="code">The code the person typed.</param>
+    /// <param name="preview">What the person saw (<see cref="PreviewAsync"/>).</param>
+    /// <param name="pairing">True to approve a pairing link.</param>
+    /// <param name="cancellationToken">Cancels until the approval is sent.</param>
+    /// <returns>Success once the request is approved.</returns>
+    async Task<PasskeyResult> ApproveAsync(string code, DeviceLinkPreview preview, bool pairing, CancellationToken cancellationToken = default)
+    {
+        PasskeyException? refusal = DeviceLinkPurposeCheck.Refusal(preview, pairing)
+            ?? (pairing ? new PasskeyException(PasskeyErrorCategory.FeatureDisabled, "This link client can't approve pairings.", null, HttpPasskeyBackend.BackendCodes.PairingDisabled) : null);
+        if (refusal is not null)
+        {
+            // The message comes from the default PasskeyMessages, as every PasskeyError's does.
+            return PasskeyResult.Failure(DeviceLinkPurposeCheck.ToError(refusal));
+        }
+        return await ApproveAsync(code, preview.LinkId, cancellationToken).ConfigureAwait(false);
+    }
 
     /// <summary>Signed-in device: refuses the request.</summary>
     /// <param name="linkId">The request's id, from <see cref="PreviewAsync"/>.</param>

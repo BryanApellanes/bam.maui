@@ -19,6 +19,12 @@ public sealed class FakeDeviceLinkBackend : IDeviceLinkBackend
     public string? FinishedName { get; private set; }
     public string? DeniedLinkId { get; private set; }
     public PasskeySignIn SignIn { get; set; } = new PasskeySignIn { Handle = "ada" };
+    public DeviceLinkPurpose? RequestedPurpose { get; private set; }
+    public List<bool> BeganPairing { get; } = new List<bool>();
+    public bool? CompletedPairing { get; private set; }
+
+    /// <summary>When set, the approval begin answers with this flag whatever it was asked; null echoes the request.</summary>
+    public bool? AnswerPairing { get; set; }
 
     public DeviceLinkPreview Preview { get; set; } = new DeviceLinkPreview { LinkId = "link-1", DeviceName = "Pixel 9", Platform = "Android phone", RequestedUtc = new DateTime(2026, 12, 21, 12, 0, 0, DateTimeKind.Utc) };
 
@@ -34,6 +40,7 @@ public sealed class FakeDeviceLinkBackend : IDeviceLinkBackend
     public Task<DeviceLinkTicket> RequestAsync(DeviceLinkRequest request, CancellationToken cancellationToken = default)
     {
         Enter("link.request", cancellationToken);
+        RequestedPurpose = request.Purpose;
         return Task.FromResult(Ticket);
     }
 
@@ -59,13 +66,20 @@ public sealed class FakeDeviceLinkBackend : IDeviceLinkBackend
 
     public Task<DeviceLinkApproval> BeginApprovalAsync(string code, CancellationToken cancellationToken = default)
     {
+        return BeginApprovalAsync(code, false, cancellationToken);
+    }
+
+    public Task<DeviceLinkApproval> BeginApprovalAsync(string code, bool pairing, CancellationToken cancellationToken = default)
+    {
         Enter("link.approveBegin", cancellationToken);
-        return Task.FromResult(new DeviceLinkApproval { LinkId = "link-1", Options = new WebAuthnRequestOptions("{\"challenge\":\"approve\"}") });
+        BeganPairing.Add(pairing);
+        return Task.FromResult(new DeviceLinkApproval { LinkId = "link-1", Options = new WebAuthnRequestOptions("{\"challenge\":\"approve\"}"), Pairing = AnswerPairing ?? pairing });
     }
 
     public Task CompleteApprovalAsync(DeviceLinkApproval approval, WebAuthnAssertionResponse response, CancellationToken cancellationToken = default)
     {
         Enter("link.approveComplete", cancellationToken);
+        CompletedPairing = approval.Pairing;
         return Task.CompletedTask;
     }
 

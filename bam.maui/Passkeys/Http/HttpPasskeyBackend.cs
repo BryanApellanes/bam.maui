@@ -607,6 +607,7 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
             case BackendCodes.DeviceLinkApprovalRefused:
                 return PasskeyErrorCategory.ServerVerificationFailed;
             case BackendCodes.DeviceLinkDisabled:
+            case BackendCodes.PairingDisabled:
                 return PasskeyErrorCategory.FeatureDisabled;
             case BackendCodes.ProfileNotSaved:
                 // The server couldn't store it: nothing the person sent was wrong, and nothing failed verification.
@@ -1110,7 +1111,16 @@ public sealed class HttpPasskeyBackend : IPasskeyBackend, IDisposable
         internal const string DeviceLinkPending = "DeviceLinkPending";
         internal const string DeviceLinkApprovalRefused = "DeviceLinkApprovalRefused";
 
+        /// <summary>
+        /// The server doesn't pair devices (its pairing mailbox is off, bam.useraccounts#213), or the client found it can't:
+        /// the open response didn't echo <c>Pair</c>, or the backend predates pairing.  Device linking itself may still work.
+        /// </summary>
+        internal const string PairingDisabled = "PairingDisabled";
+
         /// <summary>Not on the wire: the client's code for a link route the server doesn't map (linking is off there).</summary>
         internal const string DeviceLinkDisabled = "DeviceLinkDisabled";
+
+        /// <summary>Not on the wire: the client refused an approval whose pairing flag doesn't match the previewed purpose.</summary>
+        internal const string DeviceLinkPurposeMismatch = "DeviceLinkPurposeMismatch";
     }
 }

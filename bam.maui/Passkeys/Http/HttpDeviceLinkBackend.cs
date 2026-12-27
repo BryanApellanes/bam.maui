@@ -50,6 +50,11 @@ public sealed class HttpDeviceLinkBackend : IDeviceLinkBackend
         {
             writer.WriteString("deviceName", Clip(request.DeviceName));
             writer.WriteString("platform", Clip(request.Platform));
+            if (request.Purpose == DeviceLinkPurpose.Pair)
+            {
+                // Only a pairing names its purpose, so today's requests go out exactly as before.
+                writer.WriteString("purpose", PairWire);
+            }
         });
         JsonElement root = await SendAsync(Routes.Request, body, cancellationToken).ConfigureAwait(false);
         string userCode = HttpPasskeyBackend.RequiredString(root, "userCode", Routes.Request, MaxUserCodeLength);
@@ -65,7 +70,8 @@ public sealed class HttpDeviceLinkBackend : IDeviceLinkBackend
             UserCode = userCode,
             VerificationUri = SameSiteHttpsOrNull(HttpPasskeyBackend.OptionalString(root, "verificationUri", Routes.Request)),
             ExpiresUtc = _time.GetUtcNow().AddSeconds(RequiredSeconds(root, "expiresIn", Routes.Request, MaxExpiresInSeconds)),
-            Interval = TimeSpan.FromSeconds(RequiredSeconds(root, "interval", Routes.Request, MaxIntervalSeconds))
+            Interval = TimeSpan.FromSeconds(RequiredSeconds(root, "interval", Routes.Request, MaxIntervalSeconds)),
+            Purpose = ReadPurpose(root)
         };
     }
 
@@ -119,18 +125,32 @@ public sealed class HttpDeviceLinkBackend : IDeviceLinkBackend
             DeviceName = DisplayText.Clean(HttpPasskeyBackend.OptionalString(root, "deviceName", Routes.Preview, MaxDeviceTextLength)) ?? string.Empty,
             Platform = DisplayText.Clean(HttpPasskeyBackend.OptionalString(root, "platform", Routes.Preview, MaxDeviceTextLength)) ?? string.Empty,
             RequestedUtc = HttpPasskeyBackend.RequiredDate(root, "requestedUtc", Routes.Preview),
-            Warning = DisplayText.Clean(HttpPasskeyBackend.OptionalString(root, "warning", Routes.Preview, MaxWarningLength))
+            Warning = DisplayText.Clean(HttpPasskeyBackend.OptionalString(root, "warning", Routes.Preview, MaxWarningLength)),
+            Purpose = ReadPurpose(root)
         };
     }
 
     /// <inheritdoc />
-    public async Task<DeviceLinkApproval> BeginApprovalAsync(string code, CancellationToken cancellationToken = default)
+    public Task<DeviceLinkApproval> BeginApprovalAsync(string code, CancellationToken cancellationToken = default)
     {
-        JsonElement root = await SendAsync(Routes.ApproveBegin, CodeBody(code), cancellationToken).ConfigureAwait(false);
+        return BeginApprovalAsync(code, false, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public async Task<DeviceLinkApproval> BeginApprovalAsync(string code, bool pairing, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(code);
+        byte[] body = HttpPasskeyBackend.Body(writer =>
+        {
+            writer.WriteString("code", code.Trim());
+            writer.WriteBoolean("pairing", pairing);
+        });
+        JsonElement root = await SendAsync(Routes.ApproveBegin, body, cancellationToken).ConfigureAwait(false);
         return new DeviceLinkApproval
         {
             LinkId = HttpPasskeyBackend.RequiredString(root, "linkId", Routes.ApproveBegin, MaxLinkIdLength),
-            Options = new WebAuthnRequestOptions(HttpPasskeyBackend.RequiredObject(root, "options", Routes.ApproveBegin))
+            Options = new WebAuthnRequestOptions(HttpPasskeyBackend.RequiredObject(root, "options", Routes.ApproveBegin)),
+            Pairing = pairing
         };
     }
 
@@ -142,6 +162,7 @@ public sealed class HttpDeviceLinkBackend : IDeviceLinkBackend
         byte[] body = HttpPasskeyBackend.Body(writer =>
         {
             writer.WriteString("linkId", approval.LinkId);
+            writer.WriteBoolean("pairing", approval.Pairing);
             HttpPasskeyBackend.WriteCredential(writer, response.Json);
         });
         await SendAsync(Routes.ApproveComplete, body, cancellationToken).ConfigureAwait(false);
@@ -164,6 +185,23 @@ public sealed class HttpDeviceLinkBackend : IDeviceLinkBackend
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(code);
         return HttpPasskeyBackend.Body(writer => writer.WriteString("code", code.Trim()));
+    }
+
+    /// <summary>The wire value of <see cref="DeviceLinkPurpose.Pair"/>; <c>Passkey</c> is the other.</summary>
+    internal const string PairWire = "Pair";
+
+    /// <summary>
+    /// A link's purpose from a response: <see cref="DeviceLinkPurpose.Pair"/> only for the string <c>Pair</c> (case
+    /// ignored); a missing field, <c>Passkey</c>, a number, null or anything else reads as
+    /// <see cref="DeviceLinkPurpose.Passkey"/>.  A server that doesn't know the field therefore never yields a pairing.
+    /// </summary>
+    internal static DeviceLinkPurpose ReadPurpose(JsonElement root)
+    {
+        return root.TryGetProperty("purpose", out JsonElement value)
+            && value.ValueKind == JsonValueKind.String
+            && string.Equals(value.GetString(), PairWire, StringComparison.OrdinalIgnoreCase)
+            ? DeviceLinkPurpose.Pair
+            : DeviceLinkPurpose.Passkey;
     }
 
     private static string Clip(string value)

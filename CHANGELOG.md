@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Device links have a purpose, and approvals say whether they are a pairing (bam.maui#155)
+- New `DeviceLinkPurpose` (`Passkey`, the default, and `Pair`) on `DeviceLinkRequest`, `DeviceLinkTicket` (as the server echoed it) and `DeviceLinkPreview`. A missing or unknown value reads as `Passkey`, so a server that doesn't know the field never yields a pairing.
+- `RequestLinkAsync` stops with `PairingDisabled` when a pairing request isn't answered with the `Pair` echo, and refuses a pairing opened for an ordinary request.
+- New `IDeviceLinkClient.ApproveAsync(string code, DeviceLinkPreview preview, bool pairing, CancellationToken)`. It refuses, before the passkey prompt, with `DeviceLinkPurposeMismatch` when `pairing` doesn't match the preview's purpose. The existing `ApproveAsync(code, linkId)` sends `pairing: false`.
+- New `IDeviceLinkBackend.BeginApprovalAsync(string code, bool pairing, CancellationToken)` and `DeviceLinkApproval.Pairing`; `CompleteApprovalAsync` sends the flag again. `HttpDeviceLinkBackend` sends `purpose` (pairings only) and `pairing` (both approval calls) and reads `purpose` back; see docs/backend-contract.md.
+- Both new interface members have defaults for existing implementations, which refuse a pairing with `PairingDisabled` and approve ordinary links as before.
+- The approve screen (`ApproveDeviceViewModel`) approves ordinary links only and says a pairing code "is for a different kind of request". New `PasskeyText` entries: `PairingUnavailableTitle`, `PairingUnavailableMessage`, `LinkPurposeMismatchMessage`.
+- The approve screen refuses a pairing code as soon as it is checked, so it never asks "Let this device sign in?" for one, and Back returns to the code field. Every refusal from the new members takes its message from `PasskeyMessages`, so an app that rewords or localizes them sees its own words. `PairingDisabled` is in the contract's error table and the README.
+
 ### The move panel warns when its passkey is this session's; a removal of a passkey already gone isn't made again (bam.maui#153)
 - When the passkey the move panel would remove is the one this session signed in with, the panel says removing it signs you out here. New on `PasskeyManagementViewModel`: `HandoverWarning` and `HasHandoverWarning`, with the text `PasskeyText.RemoveCurrentMessage`.
 - After a recent sign-in, an open move panel follows its refreshed row, and the move panel and recovery panel open on the row as the list has it now.
