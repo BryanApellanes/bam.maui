@@ -7,6 +7,7 @@
 - The sample's probe steps can name a fingerprint key: `create:biometry` (any enrolled fingerprint) or `create:currentset` (the fingerprints enrolled when it was made), and likewise for `status`, `sign` and `delete`.
 - `build/fingerprint-probe.sh` enrols a fingerprint, signs with both keys by a touch, enrols a second fingerprint, and checks that the `Biometry` key still signs while the `BiometryCurrentSet` key reports `KeyInvalidated`. The emulator job runs it, and `build/fingerprint-probe.test.sh` checks its verdicts against a stub adb.
 - The probe scripts' shared helpers moved to `build/probe-lib.sh`.
+- **Fix, Android:** a `Biometry` key read back as `BiometryCurrentSet`. `KeyInfo.isInvalidatedByBiometricEnrollment` answers true for a key made with `setInvalidatedByBiometricEnrollment(false)`, though the key survives a new enrolment (the emulator run showed both). The store now notes such a key when it makes it and reads its access from the note. A `Biometry` key made before this version still reads back as `BiometryCurrentSet`, but behaves as `Biometry`.
 
 ### The attestation status fetch is bounded and checked (bam.maui#140)
 
