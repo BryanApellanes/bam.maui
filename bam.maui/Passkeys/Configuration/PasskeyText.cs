@@ -374,7 +374,7 @@ public sealed class PasskeyText
 
     /// <summary>
     /// Once approved, before the passkey is made: which account this device joins.  <c>{0}</c> is the account's name from
-    /// the server's options.
+    /// the server's options; a replacement must keep it, or the screen names no account.
     /// </summary>
     public string LinkJoiningAccount { get; set; } = "This device will join the account {0}. Go on only if that's your account.";
 
@@ -399,14 +399,21 @@ public sealed class PasskeyText
     /// <summary>The button that looks up the code.</summary>
     public string CheckLinkCode { get; set; } = "Check the code";
 
-    /// <summary>
-    /// The heading of the preview.  <c>{0}</c> is the name the device gave itself, which no one has checked, so the
-    /// wording presents it as the device's own claim.
-    /// </summary>
-    public string ApproveDeviceQuestion { get; set; } = "Let a device that calls itself {0} sign in to your account?";
+    /// <summary>Not shown since bam.maui#145: the preview's heading no longer carries the device's name (see <see cref="ApproveDeviceHeading"/>).</summary>
+    [Obsolete("The preview no longer puts the device's name in its question. Set ApproveDeviceHeading, ApproveDeviceCallsItself and ApproveDeviceNoName instead.")]
+    public string ApproveDeviceQuestion { get; set; } = "Let {0} sign in to your account?";
 
-    /// <summary>The heading of the preview when the new device sent no name.</summary>
-    public string ApproveUnnamedDeviceQuestion { get; set; } = "Let a device that gave no name sign in to your account?";
+    /// <summary>
+    /// The heading of the preview.  It carries no name: the name the device gave itself, which no one has checked, shows
+    /// apart from the app's words, after <see cref="ApproveDeviceCallsItself"/>.
+    /// </summary>
+    public string ApproveDeviceHeading { get; set; } = "Let this device sign in to your account?";
+
+    /// <summary>Beside the device's name in the preview, presenting it as the device's own claim.</summary>
+    public string ApproveDeviceCallsItself { get; set; } = "It calls itself";
+
+    /// <summary>In the preview in place of the name, when the new device sent none.</summary>
+    public string ApproveDeviceNoName { get; set; } = "It didn't give a name.";
 
     /// <summary>Under the preview's heading.  <c>{0}</c> is the platform, <c>{1}</c> when it asked, in local time.</summary>
     public string ApproveDeviceDetail { get; set; } = "{0}, asked at {1}";

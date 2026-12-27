@@ -66,12 +66,26 @@ public sealed class ApproveDeviceViewModel : PasskeyFlowViewModel
     /// <summary>True while the code field is on screen.</summary>
     public bool ShowsForm => IsReady && !HasOutcome;
 
-    /// <summary>The preview's heading, giving the name the device calls itself as its own claim.</summary>
-    public string PreviewTitle => _preview is null
-        ? string.Empty
-        : DisplayText.Clean(_preview.DeviceName) is string name
-            ? PasskeyText.WithIsolatedName(Text.ApproveDeviceQuestion, name)
-            : Text.ApproveUnnamedDeviceQuestion;
+    /// <summary>
+    /// The preview's heading.  It carries no name, so a device's name can't read as part of the app's question
+    /// (bam.maui#145): the name shows on its own, in <see cref="PreviewName"/>.
+    /// </summary>
+    public string PreviewTitle => _preview is null ? string.Empty : Text.ApproveDeviceHeading;
+
+    /// <summary>
+    /// The name the device gave itself, cleaned, for the screen to show apart from its own words, after
+    /// <see cref="PasskeyText.ApproveDeviceCallsItself"/>.  Empty when it sent none (see <see cref="PreviewNoName"/>).
+    /// </summary>
+    public string PreviewName => DisplayText.Clean(_preview?.DeviceName) ?? string.Empty;
+
+    /// <summary>True while a preview shows a device that gave a name.</summary>
+    public bool HasPreviewName => ShowsPreview && PreviewName.Length > 0;
+
+    /// <summary>What the preview says in place of the name, when the device sent none; empty otherwise.</summary>
+    public string PreviewNoName => _preview is not null && PreviewName.Length == 0 ? Text.ApproveDeviceNoName : string.Empty;
+
+    /// <summary>True while a preview shows a device that gave no name.</summary>
+    public bool ShowsPreviewNoName => ShowsPreview && PreviewName.Length == 0;
 
     /// <summary>The preview's platform and when it asked.</summary>
     public string PreviewDetail => _preview is null
@@ -208,6 +222,10 @@ public sealed class ApproveDeviceViewModel : PasskeyFlowViewModel
         OnPropertyChanged(nameof(ShowsPreview));
         OnPropertyChanged(nameof(ShowsForm));
         OnPropertyChanged(nameof(PreviewTitle));
+        OnPropertyChanged(nameof(PreviewName));
+        OnPropertyChanged(nameof(HasPreviewName));
+        OnPropertyChanged(nameof(PreviewNoName));
+        OnPropertyChanged(nameof(ShowsPreviewNoName));
         OnPropertyChanged(nameof(PreviewDetail));
         OnPropertyChanged(nameof(PreviewWarning));
         OnPropertyChanged(nameof(HasOutcome));

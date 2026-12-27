@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text.Json;
 using Bam.Logging;
 
 namespace Bam.Maui.Passkeys;
@@ -202,8 +201,8 @@ public sealed class LinkThisDeviceViewModel : PasskeyFlowViewModel
         }, workingText: Text.LinkWaiting);
     }
 
-    // The account goes on screen before the passkey is made, so options that don't name it end the request like a bad
-    // answer: the passkey couldn't be made from them anyway.
+    // The account goes on screen before the passkey is made, so options that don't name it fail like a bad answer (Try
+    // again claims the same link again, as for an approval with no options): the passkey couldn't be made from them.
     private async Task<PasskeyResult<Approval>> NamedAccountAsync(DeviceLinkTicket ticket, CancellationToken token)
     {
         PasskeyResult<WebAuthnCreationOptions> result = await _links.WaitForApprovalAsync(ticket, token);
@@ -220,7 +219,9 @@ public sealed class LinkThisDeviceViewModel : PasskeyFlowViewModel
         return PasskeyResult<Approval>.Failure(new PasskeyError(category, Configuration.Messages.For(category)));
     }
 
-    // user.name from the creation options, cleaned for display, or null when the options don't carry one.
+    // user.name from the creation options, cleaned for display, or null when the options don't carry a readable one.
+    // They are read as the passkey step reads them (WebAuthnOptionsJson): duplicate members and text that isn't valid
+    // count as no account, so the screen never names an account the passkey step would then refuse.
     internal static string? AccountOf(WebAuthnCreationOptions? options)
     {
         if (options is null)
@@ -229,20 +230,14 @@ public sealed class LinkThisDeviceViewModel : PasskeyFlowViewModel
         }
         try
         {
-            using JsonDocument document = JsonDocument.Parse(options.Json);
-            if (document.RootElement.ValueKind == JsonValueKind.Object
-                && document.RootElement.TryGetProperty("user", out JsonElement user)
-                && user.ValueKind == JsonValueKind.Object
-                && user.TryGetProperty("name", out JsonElement name)
-                && name.ValueKind == JsonValueKind.String)
-            {
-                return DisplayText.Clean(name.GetString());
-            }
+            using System.Text.Json.JsonDocument document = WebAuthnOptionsJson.Open(options.Json, "The approved options");
+            System.Text.Json.JsonElement user = WebAuthnOptionsJson.RequiredObject(document.RootElement, "user");
+            return DisplayText.Clean(WebAuthnOptionsJson.OptionalString(user, "name", "user.name"));
         }
-        catch (JsonException)
+        catch (PasskeyException)
         {
+            return null;
         }
-        return null;
     }
 
     private Task NotMyAccountAsync()
