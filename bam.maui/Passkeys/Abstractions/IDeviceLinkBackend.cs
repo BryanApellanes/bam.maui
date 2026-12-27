@@ -51,6 +51,25 @@ public interface IDeviceLinkBackend
     /// <returns>The approval challenge.</returns>
     Task<DeviceLinkApproval> BeginApprovalAsync(string code, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// On a signed-in device: starts approving, saying whether the link is a pairing (bam.maui#155).  The returned
+    /// <see cref="DeviceLinkApproval.Pairing"/> carries the flag to <see cref="CompleteApprovalAsync"/>.  The default
+    /// sends today's approval when <paramref name="pairing"/> is false and refuses with <c>PairingDisabled</c> when it is
+    /// true, so a backend written before pairing never approves a pairing as an ordinary link.
+    /// </summary>
+    /// <param name="code">The code the person typed.</param>
+    /// <param name="pairing">True to approve a pairing link.</param>
+    /// <param name="cancellationToken">Cancels the call.</param>
+    /// <returns>The approval challenge.</returns>
+    Task<DeviceLinkApproval> BeginApprovalAsync(string code, bool pairing, CancellationToken cancellationToken = default)
+    {
+        if (pairing)
+        {
+            throw new PasskeyException(PasskeyErrorCategory.FeatureDisabled, "This link backend can't approve pairings.", null, HttpPasskeyBackend.BackendCodes.PairingDisabled);
+        }
+        return BeginApprovalAsync(code, cancellationToken);
+    }
+
     /// <summary>On a signed-in device: approves with the assertion.</summary>
     /// <param name="approval">The challenge from <see cref="BeginApprovalAsync"/>.</param>
     /// <param name="response">The authenticator's assertion.</param>

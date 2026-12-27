@@ -64,6 +64,33 @@ public interface IDeviceLinkClient
     /// <returns>Success once the request is approved.</returns>
     Task<PasskeyResult> ApproveAsync(string code, string linkId, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Signed-in device: approves the request the person previewed, saying whether it is a pairing (bam.maui#155).  It
+    /// fails closed, before the passkey prompt, with <c>DeviceLinkPurposeMismatch</c> unless
+    /// <paramref name="pairing"/> matches the preview's <see cref="DeviceLinkPreview.Purpose"/>: a pairing screen never
+    /// approves an ordinary link, and an ordinary approval never approves a pairing.  Otherwise it behaves as
+    /// <see cref="ApproveAsync(string, string, CancellationToken)"/> for <see cref="DeviceLinkPreview.LinkId"/>.  The
+    /// default refuses a pairing with <c>PairingDisabled</c>, so a client written before pairing never sends one.
+    /// </summary>
+    /// <param name="code">The code the person typed.</param>
+    /// <param name="preview">What the person saw (<see cref="PreviewAsync"/>).</param>
+    /// <param name="pairing">True to approve a pairing link.</param>
+    /// <param name="cancellationToken">Cancels until the approval is sent.</param>
+    /// <returns>Success once the request is approved.</returns>
+    async Task<PasskeyResult> ApproveAsync(string code, DeviceLinkPreview preview, bool pairing, CancellationToken cancellationToken = default)
+    {
+        PasskeyError? refusal = DeviceLinkPurposeCheck.Refusal(preview, pairing);
+        if (refusal is not null)
+        {
+            return PasskeyResult.Failure(refusal);
+        }
+        if (pairing)
+        {
+            return PasskeyResult.Failure(new PasskeyError(PasskeyErrorCategory.FeatureDisabled, "This link client can't approve pairings.", HttpPasskeyBackend.BackendCodes.PairingDisabled));
+        }
+        return await ApproveAsync(code, preview.LinkId, cancellationToken).ConfigureAwait(false);
+    }
+
     /// <summary>Signed-in device: refuses the request.</summary>
     /// <param name="linkId">The request's id, from <see cref="PreviewAsync"/>.</param>
     /// <param name="cancellationToken">Cancels until the refusal is sent.</param>

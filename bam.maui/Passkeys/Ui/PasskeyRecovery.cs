@@ -222,6 +222,8 @@ public static class PasskeyRecovery
             HttpPasskeyBackend.BackendCodes.DeviceLinkUsed => new LinkRefusal(null, text.LinkUsedMessage, ends),
             HttpPasskeyBackend.BackendCodes.DeviceLinkApprovalRefused => new LinkRefusal(null, text.LinkApprovalRefusedMessage, ends),
             HttpPasskeyBackend.BackendCodes.DeviceLinkDisabled => new LinkRefusal(text.LinkUnavailableTitle, text.LinkUnavailableMessage, ends),
+            HttpPasskeyBackend.BackendCodes.PairingDisabled => new LinkRefusal(text.PairingUnavailableTitle, text.PairingUnavailableMessage, ends),
+            HttpPasskeyBackend.BackendCodes.DeviceLinkPurposeMismatch => new LinkRefusal(null, text.LinkPurposeMismatchMessage, ends),
             _ => null
         };
     }
@@ -242,7 +244,8 @@ public static class PasskeyRecovery
                 or HttpPasskeyBackend.BackendCodes.DeviceLinkDenied
                 or HttpPasskeyBackend.BackendCodes.DeviceLinkLocked
                 or HttpPasskeyBackend.BackendCodes.DeviceLinkUsed
-                or HttpPasskeyBackend.BackendCodes.DeviceLinkDisabled => true,
+                or HttpPasskeyBackend.BackendCodes.DeviceLinkDisabled
+                or HttpPasskeyBackend.BackendCodes.PairingDisabled => true,
             _ => false
         };
     }

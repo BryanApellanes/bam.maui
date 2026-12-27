@@ -74,8 +74,17 @@ public sealed class DeviceLinkClient : IDeviceLinkClient
                 throw new PasskeyException(PasskeyErrorCategory.InvalidOptions, "A link request names this device.");
             }
             // An abandoned request just expires on the server, so asking keeps the caller's token throughout.
-            DeviceLinkTicket ticket = await PasskeySendBoundary.FromBackendAsync(() => backend.RequestAsync(request, token), token).ConfigureAwait(false);
-            return ticket ?? throw new PasskeyException(PasskeyErrorCategory.InvalidServerResponse, "The backend returned no link ticket.");
+            DeviceLinkTicket ticket = await PasskeySendBoundary.FromBackendAsync(() => backend.RequestAsync(request, token), token).ConfigureAwait(false)
+                ?? throw new PasskeyException(PasskeyErrorCategory.InvalidServerResponse, "The backend returned no link ticket.");
+            if (ticket.Purpose != request.Purpose)
+            {
+                // The server didn't open the link this device asked for.  A pairing request answered without the Pair
+                // echo comes from a server that can't pair: stop, never go on as an ordinary link (bam.maui#155).
+                throw request.Purpose == DeviceLinkPurpose.Pair
+                    ? new PasskeyException(PasskeyErrorCategory.FeatureDisabled, "This account server can't pair devices.", null, HttpPasskeyBackend.BackendCodes.PairingDisabled)
+                    : new PasskeyException(PasskeyErrorCategory.InvalidServerResponse, "The backend opened a pairing link for an ordinary request.");
+            }
+            return ticket;
         }, cancellationToken);
     }
 
@@ -147,19 +156,41 @@ public sealed class DeviceLinkClient : IDeviceLinkClient
     }
 
     /// <inheritdoc />
-    public async Task<PasskeyResult> ApproveAsync(string code, string linkId, CancellationToken cancellationToken = default)
+    public Task<PasskeyResult> ApproveAsync(string code, string linkId, CancellationToken cancellationToken = default)
     {
-        PasskeyResult<bool> result = await RunWithAuthenticatorAsync<bool>("device link approval", _configuration.Features.EnableManagement, async (backend, token) =>
+        return ApproveCoreAsync(code, linkId, false, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public Task<PasskeyResult> ApproveAsync(string code, DeviceLinkPreview preview, bool pairing, CancellationToken cancellationToken = default)
+    {
+        PasskeyError? refusal = DeviceLinkPurposeCheck.Refusal(preview, pairing);
+        if (refusal is not null)
+        {
+            // Refused before anything is sent and before the passkey prompt.
+            return Task.FromResult(PasskeyResult.Failure(refusal));
+        }
+        return ApproveCoreAsync(code, preview.LinkId, pairing, cancellationToken);
+    }
+
+    private async Task<PasskeyResult> ApproveCoreAsync(string code, string linkId, bool pairing, CancellationToken cancellationToken)
+    {
+        PasskeyResult<bool> result = await RunWithAuthenticatorAsync<bool>(pairing ? "device pairing approval" : "device link approval", _configuration.Features.EnableManagement, async (backend, token) =>
         {
             string typed = RequireCode(code);
             if (string.IsNullOrWhiteSpace(linkId))
             {
                 throw new PasskeyException(PasskeyErrorCategory.InvalidOptions, "Approving needs the previewed request's id.");
             }
-            DeviceLinkApproval approval = await PasskeySendBoundary.FromBackendAsync(() => backend.BeginApprovalAsync(typed, token), token).ConfigureAwait(false);
+            DeviceLinkApproval approval = await PasskeySendBoundary.FromBackendAsync(() => backend.BeginApprovalAsync(typed, pairing, token), token).ConfigureAwait(false);
             if (approval?.Options is null)
             {
                 throw new PasskeyException(PasskeyErrorCategory.InvalidServerResponse, "The backend returned no request options.");
+            }
+            if (approval.Pairing != pairing)
+            {
+                // The flag goes back with the assertion; one the backend changed would approve something else.
+                throw new PasskeyException(PasskeyErrorCategory.InvalidServerResponse, "The backend's approval doesn't carry the pairing flag it was asked for.");
             }
             if (!string.Equals(approval.LinkId, linkId, StringComparison.Ordinal))
             {

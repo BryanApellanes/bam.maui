@@ -166,7 +166,8 @@ public sealed class ApproveDeviceViewModel : PasskeyFlowViewModel
         }
         return RunAsync(async token =>
         {
-            PasskeyResult approved = await _links.ApproveAsync(code, preview.LinkId, token);
+            // This screen approves ordinary links only: a pairing code is refused before the passkey prompt (bam.maui#155).
+            PasskeyResult approved = await _links.ApproveAsync(code, preview, false, token);
             return approved.Succeeded ? PasskeyResult<bool>.Success(true) : PasskeyResult<bool>.Failure(approved.Error!);
         }, _ => Decided(PasskeyText.WithIsolatedName(Text.DeviceApprovedTitle, DeviceNameOf(preview))), typedInput: true);
         // typedInput: an approval refused for its code (a request the code no longer names) fails the same way again,

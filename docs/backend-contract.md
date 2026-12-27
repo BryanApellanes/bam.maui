@@ -260,15 +260,24 @@ Returned by `signout`, `DELETE passkeys/{id}`, `handover/complete` and `keyset/r
 
 | Route | Request | Response |
 |---|---|---|
-| `devices/link/request` | `deviceName`, `platform` (each trimmed and cut to 128 characters) | `linkId` (≤ 128), `linkSecret` (≤ 256), `userCode` (ASCII letters, digits and `-`, 1 to 32 characters; any other code is refused as `InvalidServerResponse`), `expiresIn` (whole seconds, 1 to 3,600), `interval` (whole seconds, 1 to 60), all required; `verificationUri` optional |
+| `devices/link/request` | `deviceName`, `platform` (each trimmed and cut to 128 characters); `purpose: "Pair"` only for a pairing, never sent otherwise | `linkId` (≤ 128), `linkSecret` (≤ 256), `userCode` (ASCII letters, digits and `-`, 1 to 32 characters; any other code is refused as `InvalidServerResponse`), `expiresIn` (whole seconds, 1 to 3,600), `interval` (whole seconds, 1 to 60), all required; `verificationUri` and `purpose` optional |
 | `devices/link/claim` | `linkId`, `linkSecret` | `options` (creation options) once approved. A refusal with `DeviceLinkPending` means "not yet" and isn't an error. |
 | `devices/link/finish` | `linkId`, `linkSecret`, `credential`, `name` (when not blank) | A [sign-in](#the-sign-in-object) |
-| `devices/link/preview` | `code` (trimmed) | `linkId` (≤ 128) and `requestedUtc`, required; `deviceName`, `platform` (≤ 128 each) and `warning` (≤ 1,024) optional |
-| `devices/link/approve/begin` | `code` (trimmed) | `linkId` (≤ 128) and `options` (request options), both required |
-| `devices/link/approve/complete` | `linkId`, `credential` | Not read |
+| `devices/link/preview` | `code` (trimmed) | `linkId` (≤ 128) and `requestedUtc`, required; `deviceName`, `platform` (≤ 128 each), `warning` (≤ 1,024) and `purpose` optional |
+| `devices/link/approve/begin` | `code` (trimmed), `pairing` (boolean, always sent) | `linkId` (≤ 128) and `options` (request options), both required |
+| `devices/link/approve/complete` | `linkId`, `pairing` (boolean, the same as at begin), `credential` | Not read |
 | `devices/link/deny` | `linkId` | Not read |
 
 `verificationUri` is kept only when it is `https`, on the same host and port as the account endpoint, has no user info, and is at most 2,048 characters. Otherwise it's dropped.
+
+### A link's purpose and the pairing flag (bam.maui#155)
+
+A link is for a passkey (today's links) or for a device pairing (relay device pairing, bam.maui#117; the server half is bam.useraccounts#213).
+
+- **`purpose`** is a JSON string, `"Passkey"` or `"Pair"`. The client reads a link as a pairing only when `purpose` is the string `Pair` (case ignored). A missing field, `"Passkey"`, a number, `null` or any other value reads as `Passkey`, so a server that doesn't know the field never yields a pairing.
+- **The open response echoes the purpose.** A pairing request answered without the `Pair` echo stops on the device with `PairingDisabled` (`FeatureDisabled`); device linking itself stays offered. An ordinary request answered with `Pair` is `InvalidServerResponse`.
+- **`pairing`** is sent on both approval calls and must match the link's purpose both ways: the server refuses a `Pair` link approved without it and a `Passkey` link approved with it. The app checks the same against the preview before the passkey prompt and refuses a mismatch with `DeviceLinkPurposeMismatch` (`InvalidOptions`, not on the wire).
+- **`PairingDisabled`** on the wire means the server doesn't pair devices (its pairing mailbox is off). It isn't `DeviceLinkDisabled`: ordinary links keep working.
 
 ## Cookies and the session
 

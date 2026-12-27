@@ -452,6 +452,15 @@ public sealed class PasskeyText
     /// <summary>Shown when the server doesn't link devices.</summary>
     public string LinkUnavailableMessage { get; set; } = "This service doesn't link devices yet.";
 
+    /// <summary>The heading when the account server can't pair devices (bam.maui#155).</summary>
+    public string PairingUnavailableTitle { get; set; } = "Pairing isn't available";
+
+    /// <summary>Shown when the account server can't pair devices; ordinary device links may still work.</summary>
+    public string PairingUnavailableMessage { get; set; } = "This account server can't pair devices yet.";
+
+    /// <summary>Approving side: the code is for another kind of request than this screen approves (bam.maui#155).</summary>
+    public string LinkPurposeMismatchMessage { get; set; } = "This code is for a different kind of request. Use it on the screen that asked for it.";
+
     /// <summary>Approving side: the code matches no waiting request.</summary>
     public string LinkCodeWrongMessage { get; set; } = "That code isn't right, or it expired. Check the code on the other device.";
 

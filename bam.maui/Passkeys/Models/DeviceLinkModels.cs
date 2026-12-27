@@ -1,5 +1,19 @@
 namespace Bam.Maui.Passkeys;
 
+/// <summary>
+/// What a device link is for (bam.maui#155, relay device pairing bam.maui#117).  Fixed when the link opens.  Anything a
+/// server sends that isn't <c>Pair</c>, including no value at all, reads as <see cref="Passkey"/>, so a server that
+/// doesn't know the field never turns an ordinary link into a pairing.
+/// </summary>
+public enum DeviceLinkPurpose
+{
+    /// <summary>Today's links: the new device makes its own passkey for the account.</summary>
+    Passkey = 0,
+
+    /// <summary>The link carries a device pairing first; a passkey may follow only once the pairing succeeds.</summary>
+    Pair = 1
+}
+
 /// <summary>What a new device says about itself when it asks to be linked; shown to the person approving.</summary>
 public sealed record DeviceLinkRequest
 {
@@ -8,6 +22,9 @@ public sealed record DeviceLinkRequest
 
     /// <summary>A coarse platform label, such as "Android phone".</summary>
     public required string Platform { get; init; }
+
+    /// <summary>What the link is for; <see cref="DeviceLinkPurpose.Passkey"/> unless the device asks to pair.</summary>
+    public DeviceLinkPurpose Purpose { get; init; } = DeviceLinkPurpose.Passkey;
 
     /// <summary>
     /// Names the type only: the device name is often the device's own, such as "Ada's Pixel", and must not reach a log through
@@ -49,6 +66,12 @@ public sealed record DeviceLinkTicket
     /// <summary>How long to wait between claims.</summary>
     public required TimeSpan Interval { get; init; }
 
+    /// <summary>
+    /// The purpose the server echoed when it opened the link.  <see cref="IDeviceLinkClient.RequestLinkAsync"/> stops
+    /// when it differs from the request's, so a server that can't pair never hands back an ordinary link.
+    /// </summary>
+    public DeviceLinkPurpose Purpose { get; init; } = DeviceLinkPurpose.Passkey;
+
     /// <summary>Names the type only, so the secret and the code never land in a log through string formatting.</summary>
     /// <returns>The type name.</returns>
     public override string ToString() => nameof(DeviceLinkTicket);
@@ -82,6 +105,9 @@ public sealed record DeviceLinkPreview
     /// <summary>The site's warning to show before approving (only approve a device you are holding), or null.</summary>
     public string? Warning { get; init; }
 
+    /// <summary>What the link is for, as the server says; a missing value means <see cref="DeviceLinkPurpose.Passkey"/>.</summary>
+    public DeviceLinkPurpose Purpose { get; init; } = DeviceLinkPurpose.Passkey;
+
     /// <summary>
     /// Names the type only: the device name is often the person's own device name, and the link id can end a pending
     /// request, so neither should reach a log through string formatting.
@@ -98,6 +124,12 @@ public sealed record DeviceLinkApproval
 
     /// <summary>The request options to hand to the authenticator; user verification is required.</summary>
     public required WebAuthnRequestOptions Options { get; init; }
+
+    /// <summary>
+    /// True when this approval is for a pairing link.  It is sent again when the approval completes, and the server
+    /// refuses it unless it matches the link's purpose both ways.
+    /// </summary>
+    public bool Pairing { get; init; }
 
     /// <summary>Names the type only.</summary>
     /// <returns>The type name.</returns>
