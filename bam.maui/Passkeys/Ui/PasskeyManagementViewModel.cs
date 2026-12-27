@@ -404,23 +404,40 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
     /// <inheritdoc />
     /// <remarks>
     /// The confirmation renewed the session, perhaps with another passkey, so the list is fetched again and "You signed in
-    /// with this one" moves with it before the refused call is made again (bam.maui#148).  Open panels stay; they find
-    /// passkeys by id.  If the passkey being removed is now this session's, which a backend that doesn't take its id
-    /// allows, the call isn't made again: the removal is asked again, with the warning that it signs the person out.
+    /// with this one" moves with it before the refused call is made again (bam.maui#148), along with any waiting recovery.
+    /// Open panels stay; they find passkeys by id.  A backend that doesn't take the removed passkey's id lets the person
+    /// confirm with it, so for a removal:
+    /// <list type="bullet">
+    /// <item>if that passkey has just become this session's, the call isn't made again: the removal is asked again, with
+    /// the warning that it signs the person out;</item>
+    /// <item>if the list can't be fetched, there's no telling, so the call isn't made again either: the list's failure
+    /// shows, and its "try again" loads the list.</item>
+    /// </list>
     /// </remarks>
     protected override async Task<bool> RecentSignInConfirmedAsync(string? removingCredentialId, CancellationToken cancellationToken)
     {
+        bool wasCurrent = removingCredentialId is not null && Find(removingCredentialId) is { IsCurrent: true };
         PasskeyResult<PasskeyList> list = await Client.GetPasskeyListAsync(cancellationToken);
         if (!list.Succeeded || list.Value is null)
         {
             Logger?.Warning("Passkey {0} screen: the list couldn't be fetched after a recent sign-in ({1}).", Flow.ToString(), list.Error?.Category.ToString() ?? "no list");
-            return true;
+            if (removingCredentialId is null)
+            {
+                return true;
+            }
+            CloseHandover();
+            CloseRecovery();
+            Fail(list.Error ?? new PasskeyError(PasskeyErrorCategory.InvalidServerResponse, Configuration.Messages.For(PasskeyErrorCategory.InvalidServerResponse)), LoadAsync, true);
+            return false;
         }
         FillPasskeys(list.Value.Passkeys);
-        PasskeyItem? removing = removingCredentialId is null
-            ? null
-            : Passkeys.FirstOrDefault(passkey => string.Equals(passkey.CredentialId, removingCredentialId, StringComparison.Ordinal));
-        if (removing is { IsCurrent: true })
+        _pendingRecovery = list.Value.PendingRecovery;
+        _keySetRecoverable = list.Value.KeySetRecoverable;
+        _keySetUnrecoverable = list.Value.KeySetUnrecoverable;
+        OnPropertyChanged(nameof(PendingRecovery));
+        OnPropertyChanged(nameof(PendingRecoveryText));
+        RaiseShows();
+        if (removingCredentialId is not null && !wasCurrent && Find(removingCredentialId) is { IsCurrent: true } removing)
         {
             BeginRemoval(removing);
             return false;
@@ -428,11 +445,24 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
         return true;
     }
 
+    private PasskeyItem? Find(string credentialId)
+    {
+        return Passkeys.FirstOrDefault(passkey => string.Equals(passkey.CredentialId, credentialId, StringComparison.Ordinal));
+    }
+
     /// <inheritdoc />
-    /// <remarks>A backend refuses the confirmation with <c>LastPasskey</c> when the passkey being removed is the account's only one.</remarks>
+    /// <remarks>
+    /// A backend refuses the confirmation with <c>LastPasskey</c> when the passkey being removed is the account's only one.
+    /// The list is out of date then, as for the removal's own <c>LastPasskey</c>, so Back goes to a fresh list.
+    /// </remarks>
     protected override PasskeyError RecentSignInFailed(PasskeyError error)
     {
-        return error.BackendCode == HttpPasskeyBackend.BackendCodes.LastPasskey ? new PasskeyError(error.Category, Text.LastPasskeyMessage, error.BackendCode) : error;
+        if (error.BackendCode != HttpPasskeyBackend.BackendCodes.LastPasskey)
+        {
+            return error;
+        }
+        _reloadOnBack = true;
+        return new PasskeyError(error.Category, Text.LastPasskeyMessage, error.BackendCode);
     }
 
     private Task AddAsync()

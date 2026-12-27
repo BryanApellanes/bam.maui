@@ -313,6 +313,8 @@ A server that keys registrations by ceremony id should override the three ceremo
 
 `BeginReauthenticationAsync` defaults to refusing with `FeatureDisabled`, for a server that never asks for a recent sign-in. A server that does should return the options it wants answered, with the ceremony id its `CompleteAuthenticationAsync` reads, and refuse the guarded calls with a `PasskeyException` whose category is `RecentSignInRequired`.
 
+`BeginReauthenticationAsync(removingCredentialId, …)` defaults to the version without the id. A server that can leave the passkey being removed out of the confirmation should implement it (see "Before a removal" above); one that doesn't is still safe, because the screens check the session afterwards.
+
 `GetPasskeyListAsync` defaults to `GetPasskeysAsync` with no key-set state, and `DeletePasskeyAsync(credentialId)` defaults to `DeletePasskeyAsync(credentialId, PasskeyKeySetRemoval.Default)`. The key-set handover and recovery members have no default; a server without key sets can refuse them with a `PasskeyException`.
 
 ### Device linking on another server

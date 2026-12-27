@@ -348,7 +348,10 @@ public abstract class PasskeyFlowViewModel : INotifyPropertyChanged
     /// <summary>
     /// Called once a recent sign-in has been confirmed, before the refused call is made again.  The confirmation renewed
     /// the session, perhaps with another passkey, so a screen that shows which passkey the session uses refreshes it
-    /// here.  Return false to stop without making the call again; the screen is then left ready.  The default returns true.
+    /// here.  Return false to stop without making the call again.  The screen is then left ready, and the refused call
+    /// isn't kept as "try again" (the session is recent now, so it would go straight through), unless the override
+    /// showed a failure of its own with <see cref="Fail(PasskeyError, Func{Task}?, bool, PasskeyFlow?)"/>, which stays.
+    /// The default returns true.
     /// </summary>
     /// <param name="removingCredentialId">The passkey the refused call removes, or null.</param>
     /// <param name="cancellationToken">The screen's cancellation token.</param>
@@ -402,9 +405,9 @@ public abstract class PasskeyFlowViewModel : INotifyPropertyChanged
                     : await Client.ConfirmRecentSignInAsync(removingCredentialId, source.Token);
                 if (confirmation.Succeeded)
                 {
+                    WorkingText = workingText ?? Text.Working;
                     if (await RecentSignInConfirmedAsync(removingCredentialId, source.Token))
                     {
-                        WorkingText = workingText ?? Text.Working;
                         result = await ceremony(source.Token);
                     }
                     else
@@ -430,7 +433,11 @@ public abstract class PasskeyFlowViewModel : INotifyPropertyChanged
 
         if (stopped)
         {
-            State = PasskeyViewState.Ready;
+            if (State == PasskeyViewState.Working)
+            {
+                State = PasskeyViewState.Ready;
+                ForgetLastAttempt();
+            }
             RaiseCommands();
             return;
         }

@@ -372,6 +372,15 @@ public sealed class PasskeyText
     /// <summary>Under <see cref="LinkApprovedTitle"/>.</summary>
     public string LinkApprovedMessage { get; set; } = "Now make a passkey for this device.";
 
+    /// <summary>
+    /// Once approved, before the passkey is made: which account this device joins.  <c>{0}</c> is the account's name from
+    /// the server's options; a replacement must keep it, or the screen names no account.
+    /// </summary>
+    public string LinkJoiningAccount { get; set; } = "This device will join the account {0}. Go on only if that's your account.";
+
+    /// <summary>The button that stops before the passkey is made, when the account isn't the person's own.</summary>
+    public string LinkNotMyAccount { get; set; } = "That's not my account";
+
     /// <summary>The heading of an error screen on the new-device side.</summary>
     public string LinkDeviceFailedTitle { get; set; } = "Couldn't link this device";
 
@@ -390,13 +399,27 @@ public sealed class PasskeyText
     /// <summary>The button that looks up the code.</summary>
     public string CheckLinkCode { get; set; } = "Check the code";
 
-    /// <summary>The heading of the preview.  <c>{0}</c> is the device's name.</summary>
+    /// <summary>Not shown since bam.maui#145: the preview's heading no longer carries the device's name (see <see cref="ApproveDeviceHeading"/>).</summary>
+    [Obsolete("The preview no longer puts the device's name in its question. Set ApproveDeviceHeading, ApproveDeviceCallsItself and ApproveDeviceNoName instead.")]
     public string ApproveDeviceQuestion { get; set; } = "Let {0} sign in to your account?";
 
-    /// <summary>Under the preview's heading.  <c>{0}</c> is the platform, <c>{1}</c> when it asked, in local time.</summary>
+    /// <summary>
+    /// The heading of the preview.  It carries no name: the name the device gave itself, which no one has checked, shows
+    /// apart from the app's words, after <see cref="ApproveDeviceCallsItself"/>.
+    /// </summary>
+    public string ApproveDeviceHeading { get; set; } = "Let this device sign in to your account?";
+
+    /// <summary>Beside the device's name in the preview, presenting it as the device's own claim.</summary>
+    public string ApproveDeviceCallsItself { get; set; } = "It calls itself";
+
+    /// <summary>In the preview in place of the claim, when the new device sent neither a name nor a platform.</summary>
+    public string ApproveDeviceNoName { get; set; } = "It didn't say what it is.";
+
+    /// <summary>Not shown since bam.maui#145: the platform is the device's own claim, so it shows with the name (see <see cref="ApproveDeviceCallsItself"/>).</summary>
+    [Obsolete("The platform now shows with the device's name, apart from the app's words. Set ApproveDeviceAskedAt instead.")]
     public string ApproveDeviceDetail { get; set; } = "{0}, asked at {1}";
 
-    /// <summary>Under the preview's heading when the new device sent no platform.  <c>{0}</c> is when it asked, in local time.</summary>
+    /// <summary>Under the preview's claim.  <c>{0}</c> is when the device asked, in local time.</summary>
     public string ApproveDeviceAskedAt { get; set; } = "Asked at {0}";
 
     /// <summary>What the preview calls a device that sent no name.</summary>

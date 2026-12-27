@@ -264,14 +264,18 @@ public class RecentSignInShould : UnitTestMenuContainer
             client.Calls.Clear();
             client.DeleteResults.Enqueue(Refused<PasskeySignOut>());
             Remove(screen, 1);
-            AskedAgain asked = new AskedAgain(string.Join(",", client.Calls), screen.State, screen.HasFailed, screen.PendingRemoval?.CredentialId, screen.RemovalWarning);
+            AskedAgain asked = new AskedAgain(string.Join(",", client.Calls), screen.State, screen.HasFailed, screen.PendingRemoval?.CredentialId, screen.RemovalWarning, screen.TryAgainCommand.CanExecute(null));
 
             Wait(screen.KeepCommand.ExecuteAsync());
             client.Calls.Clear();
             client.ConfirmResult = PasskeyResult.Failure(ScriptedPasskeyClient.Error(PasskeyErrorCategory.InvalidOptions, "LastPasskey"));
             client.DeleteResults.Enqueue(Refused<PasskeySignOut>());
             Remove(screen, 0);
-            return new WarnedOutcome(asked, string.Join(",", client.Calls), screen.ErrorMessage);
+            string lastCalls = string.Join(",", client.Calls);
+            string lastMessage = screen.ErrorMessage;
+            client.Calls.Clear();
+            Wait(screen.BackCommand.ExecuteAsync());
+            return new WarnedOutcome(asked, lastCalls, lastMessage, string.Join(",", client.Calls));
         })
         .TheTest
         .ShouldPass<WarnedOutcome>((because, outcome) =>
@@ -282,6 +286,92 @@ public class RecentSignInShould : UnitTestMenuContainer
             because.ItsTrue("with the warning that it signs out: " + outcome.Asked.Warning, outcome.Asked.Warning == new PasskeyText().RemoveCurrentMessage);
             because.ItsTrue("the last passkey's refusal asks nothing more: " + outcome.LastCalls, outcome.LastCalls == "delete,confirm");
             because.ItsTrue("and says why in the app's words: " + outcome.LastMessage, outcome.LastMessage == new PasskeyText().LastPasskeyMessage);
+            because.ItsTrue("the stopped removal isn't kept as try again", !outcome.Asked.TryAgain);
+            because.ItsTrue("Back after the last-passkey refusal loads a fresh list: " + outcome.AfterBack, outcome.AfterBack == "list");
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void NameThePasskeyOnEveryRemoval()
+    {
+        After.Setup(reg => reg.Set(new ScriptedPasskeyClient()))
+        .When<ScriptedPasskeyClient>("hands the key over, removes without moving, recovers, removes the lost passkey and recovers with none named, each past the limit", (client, reg) =>
+        {
+            PasskeyCredential tablet = new PasskeyCredential { CredentialId = "tablet", CreatedUtc = new DateTime(2026, 11, 3, 12, 0, 0, DateTimeKind.Utc), IsCurrent = false, IsRegisteredKeySet = false };
+            client.ListResults.Enqueue(ScriptedPasskeyClient.Listed(ScriptedPasskeyClient.Phone, ScriptedPasskeyClient.Laptop, tablet));
+            PasskeyManagementViewModel screen = new PasskeyManagementViewModel(client, PasskeyClientFixture.ValidConfiguration(), new FakePasskeyNavigator());
+            Wait(screen.LoadAsync());
+            client.Calls.Clear();
+
+            // The phone holds the account key and is this session's: removing it opens the move panel.
+            OpenMovePanel(client, screen);
+            screen.SelectedHeir = screen.HeirChoices[0];
+            client.HandoverResults.Enqueue(Refused<PasskeySignOut>());
+            Wait(screen.MoveAccountKeyCommand.ExecuteAsync());
+
+            // It was already this session's passkey, so confirming with it isn't a change: the removal goes again.
+            OpenMovePanel(client, screen);
+            client.DeleteResults.Enqueue(Refused<PasskeySignOut>());
+            Wait(screen.RemoveWithoutMovingCommand.ExecuteAsync());
+
+            Wait(screen.Passkeys[0].LostCommand.ExecuteAsync());
+            screen.SelectedHeir = screen.HeirChoices[0];
+            client.RecoveryResults.Enqueue(Refused<PasskeyRecoveryStarted>());
+            Wait(screen.StartRecoveryCommand.ExecuteAsync());
+
+            Wait(screen.Passkeys[0].LostCommand.ExecuteAsync());
+            client.DeleteResults.Enqueue(Refused<PasskeySignOut>());
+            Wait(screen.RemoveLostWithoutMovingCommand.ExecuteAsync());
+
+            client.KeySetRecoverable = true;
+            Wait(screen.LoadAsync());
+            Wait(screen.OpenRecoveryCommand.ExecuteAsync());
+            screen.SelectedHeir = screen.HeirChoices[0];
+            client.RecoveryResults.Enqueue(Refused<PasskeyRecoveryStarted>());
+            Wait(screen.StartRecoveryCommand.ExecuteAsync());
+            return new EveryRemovalOutcome(string.Join(",", client.ConfirmedRemoving), string.Join(",", client.Calls.Where(call => call != "list")));
+        })
+        .TheTest
+        .ShouldPass<EveryRemovalOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("the handover, both removals without moving and the recovery with a lost passkey each name it, and a recovery with none names nothing: " + outcome.Named,
+                outcome.Named == "phone,phone,phone,phone");
+            because.ItsTrue("each call goes again after its confirmation: " + outcome.Calls,
+                outcome.Calls == "delete,handover,confirm,handover,delete,deleteKeepingKeySet,confirm,deleteKeepingKeySet,recover,confirm,recover,deleteKeepingKeySet,confirm,deleteKeepingKeySet,recover,confirm,recover");
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void MakeNoRemovalAgainWhenTheListCantBeFetched()
+    {
+        After.Setup(reg => reg.Set(new ScriptedPasskeyClient()))
+        .When<ScriptedPasskeyClient>("removes the laptop past the limit, confirms, and can't fetch the list, then tries again", (client, reg) =>
+        {
+            PasskeyManagementViewModel screen = Screen(client);
+            Wait(screen.LoadAsync());
+            client.ListResults.Clear();
+            client.ListResults.Enqueue(PasskeyResult<IReadOnlyList<PasskeyCredential>>.Failure(ScriptedPasskeyClient.Error(PasskeyErrorCategory.NetworkFailure)));
+            client.Calls.Clear();
+            client.DeleteResults.Enqueue(Refused<PasskeySignOut>());
+            Remove(screen, 1);
+            string calls = string.Join(",", client.Calls);
+            bool failed = screen.HasFailed;
+            client.ListResults.Clear();
+            client.ListResults.Enqueue(ScriptedPasskeyClient.Listed(ScriptedPasskeyClient.Phone, ScriptedPasskeyClient.Laptop));
+            client.Calls.Clear();
+            Wait(screen.TryAgainCommand.ExecuteAsync());
+            return new UnknownOutcome(calls, failed, string.Join(",", client.Calls));
+        })
+        .TheTest
+        .ShouldPass<UnknownOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("the removal isn't made again: " + outcome.Calls, outcome.Calls == "delete,confirm,list");
+            because.ItsTrue("the list's failure shows", outcome.Failed);
+            because.ItsTrue("and try again loads the list, not the removal: " + outcome.AfterTryAgain, outcome.AfterTryAgain == "list");
         })
         .SoBeHappy()
         .UnlessItFailed();
@@ -366,6 +456,14 @@ public class RecentSignInShould : UnitTestMenuContainer
         Wait(screen.ConfirmRemoveCommand.ExecuteAsync());
     }
 
+    // Opens the removal confirmation for the phone, which holds the account key, and has the backend ask for it to move first.
+    private static void OpenMovePanel(ScriptedPasskeyClient client, PasskeyManagementViewModel screen)
+    {
+        Wait(screen.Passkeys[0].RemoveCommand.ExecuteAsync());
+        client.DeleteResults.Enqueue(PasskeyResult<PasskeySignOut>.Failure(ScriptedPasskeyClient.Error(PasskeyErrorCategory.InvalidOptions, "KeySetHandoverRequired")));
+        Wait(screen.ConfirmRemoveCommand.ExecuteAsync());
+    }
+
     private static PasskeyCredential Current(PasskeyCredential credential, bool current)
     {
         return new PasskeyCredential { CredentialId = credential.CredentialId, Name = credential.Name, CreatedUtc = credential.CreatedUtc, LastUsedUtc = credential.LastUsedUtc, IsCurrent = current, IsRegisteredKeySet = credential.IsRegisteredKeySet };
@@ -402,9 +500,13 @@ public class RecentSignInShould : UnitTestMenuContainer
 
     private sealed record MarkerOutcome(string Removing, string Marked, string AllConfirmed);
 
-    private sealed record AskedAgain(string Calls, PasskeyViewState State, bool Failed, string? Pending, string Warning);
+    private sealed record AskedAgain(string Calls, PasskeyViewState State, bool Failed, string? Pending, string Warning, bool TryAgain);
 
-    private sealed record WarnedOutcome(AskedAgain Asked, string LastCalls, string LastMessage);
+    private sealed record WarnedOutcome(AskedAgain Asked, string LastCalls, string LastMessage, string AfterBack);
+
+    private sealed record EveryRemovalOutcome(string Named, string Calls);
+
+    private sealed record UnknownOutcome(string Calls, bool Failed, string AfterTryAgain);
 
     private sealed record RefusedShot(bool Failed, string Message, bool TryAgain);
 

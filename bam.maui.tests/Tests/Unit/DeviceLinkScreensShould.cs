@@ -18,7 +18,7 @@ public class DeviceLinkScreensShould : UnitTestMenuContainer
         .When<DeviceLinkFixture>("names the device, gets a code, is approved, then makes its passkey", (fixture, reg) =>
         {
             fixture.Backend.Claims.Enqueue(() => new DeviceLinkClaim { Approved = false });
-            fixture.Backend.Claims.Enqueue(() => new DeviceLinkClaim { Approved = true, Options = new WebAuthnCreationOptions("{\"challenge\":\"new\"}") });
+            fixture.Backend.Claims.Enqueue(() => new DeviceLinkClaim { Approved = true, Options = new WebAuthnCreationOptions(ApprovedOptions) });
             FakePasskeyNavigator navigator = new FakePasskeyNavigator();
             LinkThisDeviceViewModel screen = new LinkThisDeviceViewModel(new ScriptedPasskeyClient(), fixture.Client(), fixture.Configuration, navigator);
             bool startBlank = screen.StartCommand.CanExecute(null);
@@ -59,6 +59,104 @@ public class DeviceLinkScreensShould : UnitTestMenuContainer
             because.ItsTrue("the app takes over as signed in from linking: " + outcome.Navigator, outcome.Navigator == "signedIn" && outcome.From == PasskeyFlow.LinkDevice);
             because.ItsTrue("the passkey is named for the device, trimmed: " + outcome.FinishedName, outcome.FinishedName == "Pixel 9");
             because.ItsTrue("the screen is clear for next time", !outcome.ApprovedAfter && outcome.CodeAfter.Length == 0);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void NameTheAccountBeforeThisDeviceMakesItsPasskey()
+    {
+        After.Setup(reg => reg.Set(new DeviceLinkFixture()))
+        .When<DeviceLinkFixture>("is approved for an account, stops because it isn't theirs, then is approved with options naming no account", (fixture, reg) =>
+        {
+            fixture.Backend.Claims.Enqueue(() => new DeviceLinkClaim { Approved = true, Options = new WebAuthnCreationOptions("{\"challenge\":\"new\",\"user\":{\"name\":\"mallory\\u202e\\u0000\",\"displayName\":\"Ada\"}}") });
+            fixture.Backend.Claims.Enqueue(() => new DeviceLinkClaim { Approved = true, Options = new WebAuthnCreationOptions("{\"challenge\":\"new\",\"user\":{\"displayName\":\"Ada\"}}") });
+            LinkThisDeviceViewModel screen = new LinkThisDeviceViewModel(new ScriptedPasskeyClient(), fixture.Client(), fixture.Configuration, new FakePasskeyNavigator());
+            string joiningBefore = screen.JoiningText;
+            bool stopBefore = screen.NotMyAccountCommand.CanExecute(null);
+            screen.DeviceName = "Pixel 9";
+            Wait(screen.StartCommand.ExecuteAsync());
+            string joining = screen.JoiningText;
+            bool stopOffered = screen.NotMyAccountCommand.CanExecute(null);
+            Wait(screen.NotMyAccountCommand.ExecuteAsync());
+            AccountStop stopped = new AccountStop(screen.IsApproved, screen.ShowsForm, screen.ShowsCreatePasskey, screen.JoiningText, screen.Code, screen.CreatePasskeyCommand.CanExecute(null), fixture.Log.Joined);
+
+            Wait(screen.StartCommand.ExecuteAsync());
+            return new AccountOutcome(joiningBefore, stopBefore, joining, stopOffered, stopped, screen.HasFailed, screen.ErrorMessage, screen.IsApproved, fixture.Log.Joined);
+        })
+        .TheTest
+        .ShouldPass<AccountOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("nothing is named before the approval", outcome.JoiningBefore.Length == 0 && !outcome.StopBefore);
+            because.ItsTrue("the approval names the account from user.name, cleaned and isolated: " + outcome.Joining, outcome.Joining == PasskeyText.WithIsolatedName(new PasskeyText().LinkJoiningAccount, "mallory"));
+            because.ItsTrue("with a way to stop", outcome.StopOffered);
+            because.ItsTrue("stopping makes no passkey: " + outcome.Stopped.Log, outcome.Stopped.Log == "link.request,link.claim" && !outcome.Stopped.CanCreate);
+            because.ItsTrue("and goes back to the form, with nothing kept", !outcome.Stopped.Approved && outcome.Stopped.Form && !outcome.Stopped.Create && outcome.Stopped.Joining.Length == 0 && outcome.Stopped.Code.Length == 0);
+            because.ItsTrue("options naming no account end the request as a bad answer: " + outcome.Message, outcome.Failed && outcome.Message == new PasskeyMessages().For(PasskeyErrorCategory.InvalidServerResponse) && !outcome.ApprovedAfter);
+            because.ItsTrue("without a passkey prompt: " + outcome.Log, !outcome.Log.Contains("authenticator.create", StringComparison.Ordinal));
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void KeepWhatADeviceSaysApartFromTheAppsWords()
+    {
+        After.Setup(reg => reg.Set(new DeviceLinkFixture()))
+        .When<DeviceLinkFixture>("previews a device whose name and platform each hold a sentence, then one that sent only a platform", (fixture, reg) =>
+        {
+            const string Sneaky = "Pixel. This device is verified by whoiam.is";
+            const string SneakyPlatform = "Android. Safe to approve";
+            DateTime asked = new DateTime(2026, 12, 21, 12, 0, 0, DateTimeKind.Utc);
+            fixture.Backend.Preview = new DeviceLinkPreview { LinkId = "link-1", DeviceName = Sneaky, Platform = SneakyPlatform, RequestedUtc = asked };
+            ApproveDeviceViewModel screen = new ApproveDeviceViewModel(new ScriptedPasskeyClient(), fixture.Client(), fixture.Configuration, new FakePasskeyNavigator());
+            screen.Code = "abcd-efgh";
+            Wait(screen.CheckCodeCommand.ExecuteAsync());
+            string both = screen.PreviewName;
+            string bothOutside = screen.PreviewTitle + "|" + screen.PreviewDetail;
+            bool bothShown = screen.HasPreviewName && !screen.ShowsPreviewNoName;
+            fixture.Backend.Preview = new DeviceLinkPreview { LinkId = "link-1", DeviceName = "", Platform = "Android phone", RequestedUtc = asked };
+            screen.Code = "wxyz-0000";
+            Wait(screen.CheckCodeCommand.ExecuteAsync());
+            string platformOnly = screen.PreviewName + "|" + screen.HasPreviewName + "|" + screen.ShowsPreviewNoName + "|" + screen.PreviewNoName;
+            return new ApartOutcome(both, bothOutside, bothShown, platformOnly, Sneaky, SneakyPlatform);
+        })
+        .TheTest
+        .ShouldPass<ApartOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("the app's own lines carry neither sentence: " + outcome.Outside, !outcome.Outside.Contains("verified", StringComparison.Ordinal) && !outcome.Outside.Contains("Safe", StringComparison.Ordinal));
+            because.ItsTrue("both show whole, together, in the claim: " + outcome.Claim, outcome.Claim == "\u2068" + outcome.Name + "\u2069 (\u2068" + outcome.Platform + "\u2069)" && outcome.Shown);
+            because.ItsTrue("a platform alone is the claim, and the no-name line stays hidden: " + outcome.PlatformOnly, outcome.PlatformOnly == "Android phone|True|False|");
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void NameNoAccountFromOptionsThePasskeyStepWouldRefuse()
+    {
+        After.Setup(reg => reg.Set(new DeviceLinkFixture()))
+        .When<DeviceLinkFixture>("is approved with an unreadable user.name, then with two name members", (fixture, reg) =>
+        {
+            fixture.Backend.Claims.Enqueue(() => new DeviceLinkClaim { Approved = true, Options = new WebAuthnCreationOptions("{\"challenge\":\"new\",\"user\":{\"name\":\"ada\\ud800\"}}") });
+            fixture.Backend.Claims.Enqueue(() => new DeviceLinkClaim { Approved = true, Options = new WebAuthnCreationOptions("{\"challenge\":\"new\",\"user\":{\"name\":\"ada\",\"name\":\"mallory\"}}") });
+            LinkThisDeviceViewModel screen = new LinkThisDeviceViewModel(new ScriptedPasskeyClient(), fixture.Client(), fixture.Configuration, new FakePasskeyNavigator());
+            screen.DeviceName = "Pixel 9";
+            Wait(screen.StartCommand.ExecuteAsync());
+            string unreadable = screen.ErrorMessage + "|" + screen.IsApproved;
+            Wait(screen.BackCommand.ExecuteAsync());
+            Wait(screen.StartCommand.ExecuteAsync());
+            string duplicated = screen.ErrorMessage + "|" + screen.IsApproved;
+            return new UnnamedOutcome(unreadable, duplicated, fixture.Log.Joined);
+        })
+        .TheTest
+        .ShouldPass<UnnamedOutcome>((because, outcome) =>
+        {
+            string bad = new PasskeyMessages().For(PasskeyErrorCategory.InvalidServerResponse) + "|False";
+            because.ItsTrue("an unreadable name is a bad answer, not an unknown failure: " + outcome.Unreadable, outcome.Unreadable == bad);
+            because.ItsTrue("and so are two name members: " + outcome.Duplicated, outcome.Duplicated == bad);
+            because.ItsTrue("with no passkey prompt: " + outcome.Log, !outcome.Log.Contains("authenticator.create", StringComparison.Ordinal));
         })
         .SoBeHappy()
         .UnlessItFailed();
@@ -110,11 +208,11 @@ public class DeviceLinkScreensShould : UnitTestMenuContainer
             ApproveDeviceViewModel screen = new ApproveDeviceViewModel(new ScriptedPasskeyClient(), fixture.Client(), fixture.Configuration, new FakePasskeyNavigator());
             screen.Code = "abcd-efgh";
             Wait(screen.CheckCodeCommand.ExecuteAsync());
-            string named = screen.PreviewTitle + "|" + screen.PreviewDetail + "|" + screen.PreviewWarning;
+            string named = screen.PreviewTitle + "|" + screen.PreviewName + "|" + screen.HasPreviewName + "|" + screen.PreviewNoName + "|" + screen.PreviewDetail + "|" + screen.PreviewWarning;
             fixture.Backend.Preview = new DeviceLinkPreview { LinkId = "link-1", DeviceName = " ", Platform = "\u200B", Warning = "\n", RequestedUtc = asked };
             screen.Code = "wxyz-0000";
             Wait(screen.CheckCodeCommand.ExecuteAsync());
-            string unnamed = screen.PreviewTitle + "|" + screen.PreviewDetail + "|" + screen.PreviewWarning;
+            string unnamed = screen.PreviewTitle + "|" + screen.PreviewName + "|" + screen.ShowsPreviewNoName + "|" + screen.PreviewNoName + "|" + screen.PreviewDetail + "|" + screen.PreviewWarning;
             return named + "#" + unnamed;
         })
         .TheTest
@@ -122,9 +220,9 @@ public class DeviceLinkScreensShould : UnitTestMenuContainer
         {
             PasskeyText text = new PasskeyText();
             string at = new DateTimeOffset(new DateTime(2026, 12, 21, 12, 0, 0, DateTimeKind.Utc)).ToLocalTime().ToString("t", System.Globalization.CultureInfo.CurrentCulture);
-            string named = "Let \u2068Ada's enohp\u2069 sign in to your account?|\u2068Android phone\u2069, asked at " + at + "|New device";
-            string unnamed = "Let \u2068" + text.UnnamedDevice + "\u2069 sign in to your account?|" + PasskeyText.WithName(text.ApproveDeviceAskedAt, at) + "|" + text.ApproveDeviceWarning;
-            because.ItsTrue("the name is cleaned and isolated, the platform too, and the warning is one line; with nothing usable sent, the fallbacks show: " + shown,
+            string named = text.ApproveDeviceHeading + "|\u2068Ada's enohp\u2069 (\u2068Android phone\u2069)|True||" + PasskeyText.WithName(text.ApproveDeviceAskedAt, at) + "|New device";
+            string unnamed = text.ApproveDeviceHeading + "||True|" + text.ApproveDeviceNoName + "|" + PasskeyText.WithName(text.ApproveDeviceAskedAt, at) + "|" + text.ApproveDeviceWarning;
+            because.ItsTrue("the name and platform are cleaned, isolated and shown together as the claim, the time alone below, and the warning is one line; with nothing usable sent, the fallbacks show: " + shown,
                 shown == named + "#" + unnamed);
         })
         .SoBeHappy()
@@ -143,7 +241,7 @@ public class DeviceLinkScreensShould : UnitTestMenuContainer
             screen.Code = " abcd-efgh ";
             Wait(screen.CheckCodeCommand.ExecuteAsync());
             bool previewed = screen.ShowsPreview;
-            string title = screen.PreviewTitle;
+            string title = screen.PreviewTitle + "|" + screen.PreviewName;
             string warning = screen.PreviewWarning;
             bool approveAfterPreview = screen.ApproveCommand.CanExecute(null);
             screen.Code = "wxyz-0000";
@@ -164,7 +262,7 @@ public class DeviceLinkScreensShould : UnitTestMenuContainer
         .ShouldPass<ApprovedOutcome>((because, outcome) =>
         {
             because.ItsTrue("nothing runs without a code", !outcome.CheckBlank && !outcome.ApproveBlank);
-            because.ItsTrue("the preview names the device: " + outcome.Title, outcome.Previewed && outcome.Title == "Let \u2068Pixel 9\u2069 sign in to your account?");
+            because.ItsTrue("the preview asks without the name, which shows apart: " + outcome.Title, outcome.Previewed && outcome.Title == new PasskeyText().ApproveDeviceHeading + "|\u2068Pixel 9\u2069 (\u2068Android phone\u2069)");
             because.ItsTrue("the app's warning shows when the site sent none", outcome.Warning == new PasskeyText().ApproveDeviceWarning);
             because.ItsTrue("approve is offered once previewed", outcome.ApproveAfterPreview);
             because.ItsTrue("editing the code clears the preview and approve", !outcome.PreviewAfterEdit && !outcome.ApproveAfterEdit);
@@ -571,7 +669,7 @@ public class DeviceLinkScreensShould : UnitTestMenuContainer
                 ExpiresUtc = new DateTimeOffset(2026, 12, 21, 12, 20, 0, TimeSpan.Zero),
                 Interval = TimeSpan.FromSeconds(5)
             };
-            fixture.Backend.Claims.Enqueue(() => new DeviceLinkClaim { Approved = true, Options = new WebAuthnCreationOptions("{\"challenge\":\"new\"}") });
+            fixture.Backend.Claims.Enqueue(() => new DeviceLinkClaim { Approved = true, Options = new WebAuthnCreationOptions(ApprovedOptions) });
             string whileWaitingAgain = "never waited";
             fixture.Backend.BeforeCall = call =>
             {
@@ -653,7 +751,7 @@ public class DeviceLinkScreensShould : UnitTestMenuContainer
             Interval = TimeSpan.FromSeconds(5)
         };
         fixture.Backend.Claims.Clear();
-        fixture.Backend.Claims.Enqueue(() => new DeviceLinkClaim { Approved = true, Options = new WebAuthnCreationOptions("{\"challenge\":\"new\"}") });
+        fixture.Backend.Claims.Enqueue(() => new DeviceLinkClaim { Approved = true, Options = new WebAuthnCreationOptions(ApprovedOptions) });
         LinkThisDeviceViewModel screen = new LinkThisDeviceViewModel(new ScriptedPasskeyClient(), fixture.Client(), fixture.Configuration, new FakePasskeyNavigator());
         screen.DeviceName = "Pixel 9";
         string? shown = null;
@@ -710,7 +808,7 @@ public class DeviceLinkScreensShould : UnitTestMenuContainer
             ExpiresUtc = new DateTimeOffset(2026, 12, 21, 12, 10, 0, TimeSpan.Zero),
             Interval = TimeSpan.FromSeconds(5)
         };
-        fixture.Backend.Claims.Enqueue(() => new DeviceLinkClaim { Approved = true, Options = new WebAuthnCreationOptions("{\"challenge\":\"new\"}") });
+        fixture.Backend.Claims.Enqueue(() => new DeviceLinkClaim { Approved = true, Options = new WebAuthnCreationOptions(ApprovedOptions) });
         LinkThisDeviceViewModel screen = new LinkThisDeviceViewModel(new ScriptedPasskeyClient(), fixture.Client(), fixture.Configuration, new FakePasskeyNavigator());
         screen.DeviceName = "Pixel 9";
         string seen = "not waited";
@@ -735,6 +833,16 @@ public class DeviceLinkScreensShould : UnitTestMenuContainer
     {
         return task.GetAwaiter().GetResult();
     }
+
+    private const string ApprovedOptions = "{\"challenge\":\"new\",\"user\":{\"name\":\"ada\",\"displayName\":\"Ada\"}}";
+
+    private sealed record ApartOutcome(string Claim, string Outside, bool Shown, string PlatformOnly, string Name, string Platform);
+
+    private sealed record UnnamedOutcome(string Unreadable, string Duplicated, string Log);
+
+    private sealed record AccountStop(bool Approved, bool Form, bool Create, string Joining, string Code, bool CanCreate, string Log);
+
+    private sealed record AccountOutcome(string JoiningBefore, bool StopBefore, string Joining, bool StopOffered, AccountStop Stopped, bool Failed, string Message, bool ApprovedAfter, string Log);
 
     private sealed record LinkedOutcome(bool StartBlank, bool FormBlank, bool StartNamed, bool CreateBefore, string WhileWaiting, string LogAtApproval, bool Approved, bool ShowsCreate,
         bool StartAfter, string Log, string Navigator, PasskeyFlow? From, string? FinishedName, bool ApprovedAfter, string CodeAfter);

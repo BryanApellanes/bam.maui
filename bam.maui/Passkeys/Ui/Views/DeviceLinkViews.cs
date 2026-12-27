@@ -68,7 +68,9 @@ public sealed class LinkThisDeviceView : PasskeyScreenLayout
             {
                 approvedTitle,
                 PasskeyViewParts.Fixed(text.LinkApprovedMessage),
-                PasskeyViewParts.Primary(text.CreatePasskey, nameof(LinkThisDeviceViewModel.CreatePasskeyCommand))
+                PasskeyViewParts.Body(nameof(LinkThisDeviceViewModel.JoiningText), PasskeyResourceKeys.Text),
+                PasskeyViewParts.Primary(text.CreatePasskey, nameof(LinkThisDeviceViewModel.CreatePasskeyCommand)),
+                PasskeyViewParts.Secondary(text.LinkNotMyAccount, nameof(LinkThisDeviceViewModel.NotMyAccountCommand))
             }
         };
         PasskeyViewParts.ShowWhen(approved, nameof(LinkThisDeviceViewModel.ShowsCreatePasskey));
@@ -120,12 +122,28 @@ public sealed class ApproveDeviceView : PasskeyScreenLayout
         // Approve sits only inside the preview, so it can't be pressed before the person has seen which device asks.
         Label previewTitle = PasskeyViewParts.Heading(nameof(ApproveDeviceViewModel.PreviewTitle));
         Label warning = PasskeyViewParts.Body(nameof(ApproveDeviceViewModel.PreviewWarning), PasskeyResourceKeys.Error);
+        // The device's name is its own claim: it sits in a bordered box of its own, never inside the app's sentence, so a
+        // name that holds a full stop can't read as the app speaking (bam.maui#145).
+        Label name = PasskeyViewParts.Body(nameof(ApproveDeviceViewModel.PreviewName), PasskeyResourceKeys.Text);
+        name.FontAttributes = FontAttributes.Bold;
+        Border nameBox = new Border { Padding = new Thickness(12, 8), StrokeThickness = 1, Content = name };
+        nameBox.SetDynamicResource(Border.StrokeProperty, PasskeyResourceKeys.MutedText);
+        VerticalStackLayout claim = new VerticalStackLayout
+        {
+            Spacing = 6,
+            Children = { PasskeyViewParts.Fixed(text.ApproveDeviceCallsItself), nameBox }
+        };
+        PasskeyViewParts.ShowWhen(claim, nameof(ApproveDeviceViewModel.HasPreviewName));
+        Label noName = PasskeyViewParts.Body(nameof(ApproveDeviceViewModel.PreviewNoName));
+        PasskeyViewParts.ShowWhen(noName, nameof(ApproveDeviceViewModel.ShowsPreviewNoName));
         VerticalStackLayout preview = new VerticalStackLayout
         {
             Spacing = 16,
             Children =
             {
                 previewTitle,
+                claim,
+                noName,
                 PasskeyViewParts.Body(nameof(ApproveDeviceViewModel.PreviewDetail), PasskeyResourceKeys.Text),
                 warning,
                 PasskeyViewParts.Primary(text.ApproveDevice, nameof(ApproveDeviceViewModel.ApproveCommand)),
