@@ -231,7 +231,7 @@ public class PairingTransportShould : UnitTestMenuContainer
             string number = Code(() => transport.ReceiveChainAsync(), messages);
             endpoints.Respond(HttpStatusCode.OK, "{\"phase\":\"Ended\",\"endReason\":\"Whatever\",\"endedBy\":\"Approver\"}");
             string unknownReason = Code(() => transport.ReceiveChainAsync(), messages);
-            endpoints.Respond(HttpStatusCode.BadGateway, "<html>");
+            endpoints.Respond(HttpStatusCode.InternalServerError, "<html>");
             string noCode = Code(() => transport.ReceiveChainAsync(), messages);
             bool messagesClean = messages.All(m => !m.Contains(Secret, StringComparison.Ordinal) && !m.Contains("bam-reveal", StringComparison.Ordinal));
             return new RefusalOutcome(through.Text, taken, invalid, disabled, notJson, number, unknownReason, noCode, transport.Ended, messagesClean);
@@ -244,7 +244,7 @@ public class PairingTransportShould : UnitTestMenuContainer
                 outcome.Taken == "PairingSlotTaken" && outcome.Invalid == "DeviceLinkCodeInvalid" && outcome.Disabled == "PairingDisabled");
             because.ItsTrue("answers it can't read are InvalidResponse: " + outcome.NotJson + " " + outcome.Number + " " + outcome.UnknownReason,
                 outcome.NotJson == "InvalidResponse" && outcome.Number == "InvalidResponse" && outcome.UnknownReason == "InvalidResponse");
-            because.ItsTrue("a refusal without a code names its status: " + outcome.NoCode, outcome.NoCode == "Http502");
+            because.ItsTrue("a refusal without a code names its status: " + outcome.NoCode, outcome.NoCode == "Http500");
             because.ItsTrue("none of them ended the pairing", outcome.Ended is null);
             because.ItsTrue("no exception message holds the secret or message text", outcome.MessagesClean);
         })
@@ -370,9 +370,175 @@ public class PairingTransportShould : UnitTestMenuContainer
         .UnlessItFailed();
     }
 
-    private static RelayPairingTransport Transport(FakeAccountEndpoints endpoints, RelayPairingLink link, TimeSpan? interval = null)
+    [UnitTest]
+    public void ReadAgainThroughABrokenOrStalledBodyAndAGatewayRestart()
     {
-        return new RelayPairingTransport(new HttpClient(endpoints, false), link, new RelayPairingOptions { PollInterval = interval ?? TimeSpan.FromMilliseconds(1) });
+        After.Setup(reg => reg.Set(new FakeAccountEndpoints()))
+        .When<FakeAccountEndpoints>("waits through a dropped body, a stalled body, 503, 504 and a bare 429, then meets the same failures on posts and refusals without a usable code", (endpoints, reg) =>
+        {
+            endpoints.Respond(new FakeResponse { BreakBody = true });
+            endpoints.Respond(new FakeResponse { StallBody = true });
+            endpoints.Respond(HttpStatusCode.ServiceUnavailable, "<html>down</html>");
+            endpoints.Respond(HttpStatusCode.GatewayTimeout, null);
+            endpoints.Respond(HttpStatusCode.TooManyRequests, null);
+            endpoints.Respond(HttpStatusCode.OK, State("Open", text: "bam-invite.1.i"));
+            RelayPairingTransport transport = Transport(endpoints, RelayPairingLink.ForRequester(Server, "link-20", Secret), timeout: TimeSpan.FromMilliseconds(150));
+            PairingReceipt invite = Wait(transport.ReceiveInviteAsync());
+            int waitCalls = endpoints.Requests.Count;
+            List<string> messages = new List<string>();
+
+            endpoints.Respond(new FakeResponse { BreakBody = true });
+            string brokenPost = Code(() => transport.SendCommitmentAsync("bam-commit.1.c"), messages);
+            endpoints.Respond(new FakeResponse { StallBody = true });
+            string stalledPost = Code(() => transport.SendCommitmentAsync("bam-commit.1.c"), messages);
+            endpoints.Respond(new FakeResponse { Throw = new TaskCanceledException("the client's own timeout") });
+            string clientTimeout = Code(() => transport.SendCommitmentAsync("bam-commit.1.c"), messages);
+            endpoints.Respond(HttpStatusCode.BadGateway, null);
+            string gatewayPost = Code(() => transport.SendCommitmentAsync("bam-commit.1.c"), messages);
+            endpoints.Respond(HttpStatusCode.InternalServerError, null);
+            string serverError = Code(() => transport.ReceiveChallengeAsync(), messages);
+            endpoints.Respond(HttpStatusCode.Conflict, "{\"error\":\"Bad-Code!\"}");
+            string badCode = Code(() => transport.ReceiveChallengeAsync(), messages);
+            endpoints.Respond(HttpStatusCode.Forbidden, "{\"error\":\"\\ud800\"}");
+            string unreadableCode = Code(() => transport.ReceiveChallengeAsync(), messages);
+            bool clean = messages.All(m => !m.Contains(Secret, StringComparison.Ordinal) && !m.Contains("10.0.0.7", StringComparison.Ordinal));
+            return new ThroughOutcome(invite.Text, waitCalls, brokenPost, stalledPost, clientTimeout, gatewayPost, serverError, badCode, unreadableCode, transport.Ended, clean);
+        })
+        .TheTest
+        .ShouldPass<ThroughOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("a wait reads again through each failure and gets the invite: " + outcome.Invite + " after " + outcome.WaitCalls,
+                outcome.Invite == "bam-invite.1.i" && outcome.WaitCalls == 6);
+            because.ItsTrue("on a post, a dropped body, a stalled body, the client's timeout and a gateway error are Unreachable: "
+                + outcome.BrokenPost + " " + outcome.StalledPost + " " + outcome.ClientTimeout + " " + outcome.GatewayPost,
+                outcome.BrokenPost == "Unreachable" && outcome.StalledPost == "Unreachable" && outcome.ClientTimeout == "Unreachable" && outcome.GatewayPost == "Unreachable");
+            because.ItsTrue("a 500 without a code stops with its status: " + outcome.ServerError, outcome.ServerError == "Http500");
+            because.ItsTrue("a code that isn't letters and digits, or isn't valid text, gives way to the status: " + outcome.BadCode + " " + outcome.UnreadableCode,
+                outcome.BadCode == "Http409" && outcome.UnreadableCode == "Http403");
+            because.ItsTrue("none of them ended the pairing", outcome.Ended is null);
+            because.ItsTrue("no message holds the secret or the socket detail", outcome.MessagesClean);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void RefuseTextThatIsntValidAndAnswersOverTheCap()
+    {
+        After.Setup(reg => reg.Set(new FakeAccountEndpoints()))
+        .When<FakeAccountEndpoints>("reads text with a lone surrogate, an answer whose length is over the cap, and one over the cap with no length", (endpoints, reg) =>
+        {
+            RelayPairingTransport transport = Transport(endpoints, RelayPairingLink.ForRequester(Server, "link-21", Secret), maxBytes: 300);
+            endpoints.Respond(HttpStatusCode.OK, "{\"phase\":\"Open\",\"text\":\"\\ud800\"}");
+            string surrogate = Code(() => transport.ReceiveInviteAsync(), new List<string>());
+            string big = State("Open", text: new string('a', 400));
+            endpoints.Respond(HttpStatusCode.OK, big);
+            string declared = Code(() => transport.ReceiveInviteAsync(), new List<string>());
+            endpoints.Respond(new FakeResponse { Body = big, OmitLength = true });
+            string undeclared = Code(() => transport.ReceiveInviteAsync(), new List<string>());
+            endpoints.Respond(HttpStatusCode.OK, State("Open", text: new string('a', 100)));
+            PairingReceipt small = Wait(transport.ReceiveInviteAsync());
+            return new CapOutcome(surrogate, declared, undeclared, small.Text?.Length ?? 0);
+        })
+        .TheTest
+        .ShouldPass<CapOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("text that isn't valid is InvalidResponse, not a programming error: " + outcome.Surrogate, outcome.Surrogate == "InvalidResponse");
+            because.ItsTrue("an answer over the cap is refused, with or without its length: " + outcome.Declared + " " + outcome.Undeclared,
+                outcome.Declared == "InvalidResponse" && outcome.Undeclared == "InvalidResponse");
+            because.ItsTrue("one under the cap reads", outcome.SmallLength == 100);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void KeepAnEndFinalAndRememberAdded()
+    {
+        After.Setup(reg => reg.Set(new FakeAccountEndpoints()))
+        .When<FakeAccountEndpoints>("reads the chain with Added set, then an approver end without it, confirms after the end, waits after an end, and reads a confirmed pairing", (endpoints, reg) =>
+        {
+            endpoints.Respond(HttpStatusCode.OK, State("Open", text: "bam-chain.1.c", added: "2026-12-27T10:00:00Z"));
+            endpoints.Respond(HttpStatusCode.OK, State("Ended", reason: "Cancelled", by: "Approver"));
+            RelayPairingTransport joining = Transport(endpoints, RelayPairingLink.ForRequester(Server, "link-22", Secret));
+            PairingReceipt chain = Wait(joining.ReceiveChainAsync());
+            PairingEnd? ended = Wait(joining.ConfirmAsync());
+            int beforeAgain = endpoints.Requests.Count;
+            PairingEnd? again = Wait(joining.ConfirmAsync());
+            int confirmCalls = endpoints.Requests.Count - beforeAgain;
+
+            endpoints.Respond(HttpStatusCode.OK, State("Ended", reason: "Cancelled", by: "Requester"));
+            RelayPairingTransport adding = Transport(endpoints, RelayPairingLink.ForApprover(Server, "link-23"));
+            PairingEnd? inviteEnd = Wait(adding.SendInviteAsync("bam-invite.1.i"));
+            int beforeWait = endpoints.Requests.Count;
+            PairingEnd? waited = Wait(adding.WaitForConfirmAsync());
+            int waitCalls = endpoints.Requests.Count - beforeWait;
+
+            endpoints.Respond(HttpStatusCode.OK, State("Paired", added: "2026-12-27T10:00:00Z"));
+            RelayPairingTransport resumed = Transport(endpoints, RelayPairingLink.ForRequester(Server, "link-24", Secret));
+            int beforePaired = endpoints.Requests.Count;
+            string paired = Code(() => resumed.ReceiveChainAsync(), new List<string>());
+            int pairedCalls = endpoints.Requests.Count - beforePaired;
+            return new FinalOutcome(chain.Text, ended, again, confirmCalls, inviteEnd, waited, waitCalls, paired, pairedCalls);
+        })
+        .TheTest
+        .ShouldPass<FinalOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("the chain arrives", outcome.Chain == "bam-chain.1.c");
+            because.ItsTrue("an end after an answer showed Added still counts as after Added: " + outcome.Ended,
+                outcome.Ended == new PairingEnd(PairingEndReason.Cancelled, PairingSide.Approver, false, true));
+            because.ItsTrue("confirming after the end answers the end without a call: " + outcome.ConfirmCalls, outcome.Again == outcome.Ended && outcome.ConfirmCalls == 0);
+            because.ItsTrue("waiting for a confirmation after an end answers the end without a call: " + outcome.WaitCalls,
+                outcome.InviteEnd is not null && outcome.Waited == outcome.InviteEnd && outcome.WaitCalls == 0);
+            because.ItsTrue("a read that finds the pairing confirmed stops at once with its code: " + outcome.Paired + " after " + outcome.PairedCalls,
+                outcome.Paired == "PairingAlreadyPaired" && outcome.PairedCalls == 1);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void CheckTheTextTransportsSideAndTheLinksAddress()
+    {
+        After.Setup(reg => reg.Set(new FakeAccountEndpoints()))
+        .When<FakeAccountEndpoints>("calls the other side's methods on a text transport, ends after Added, and makes links with odd addresses", (endpoints, reg) =>
+        {
+            TextPairingTransport existing = new TextPairingTransport((slot, text, token) => Task.CompletedTask, (slot, token) => Task.FromResult<string?>("x"), PairingSide.Approver);
+            bool approverAsJoin = Throws(() => existing.ReceiveInviteAsync().GetAwaiter().GetResult());
+            bool approverConfirm = Throws(() => existing.ConfirmAsync().GetAwaiter().GetResult());
+            PairingEnd? added = Wait(existing.SendAddedAsync());
+            PairingEnd end = Wait(existing.EndAsync(PairingEndReason.TimedOut));
+            TextPairingTransport joining = new TextPairingTransport((slot, text, token) => Task.CompletedTask, (slot, token) => Task.FromResult<string?>("x"), PairingSide.Requester);
+            bool requesterAsInvite = Throws(() => joining.SendInviteAsync("x").GetAwaiter().GetResult());
+            bool requesterAdded = Throws(() => joining.SendAddedAsync().GetAwaiter().GetResult());
+            bool fileRefused = Throws(() => RelayPairingLink.ForApprover(new Uri("file:///c:/x"), "link-25"));
+            bool loopbackHttp = !Throws(() => RelayPairingLink.ForApprover(new Uri("http://localhost:5000/"), "link-25"));
+            return new SideOutcome(approverAsJoin && approverConfirm, added, end, requesterAsInvite && requesterAdded, fileRefused, loopbackHttp);
+        })
+        .TheTest
+        .ShouldPass<SideOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("the existing device's text transport refuses the new device's calls", outcome.ApproverRefusesJoin);
+            because.ItsTrue("Added counts for an end after it: " + outcome.End, outcome.Added is null && outcome.End == new PairingEnd(PairingEndReason.TimedOut, PairingSide.Approver, true, true));
+            because.ItsTrue("the new device's text transport refuses the existing device's calls", outcome.RequesterRefusesInvite);
+            because.ItsTrue("a file address is refused; http to this machine is allowed for development", outcome.FileRefused && outcome.LoopbackHttp);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    private static RelayPairingTransport Transport(FakeAccountEndpoints endpoints, RelayPairingLink link, TimeSpan? interval = null, TimeSpan? timeout = null, int? maxBytes = null)
+    {
+        RelayPairingOptions options = new RelayPairingOptions { PollInterval = interval ?? TimeSpan.FromMilliseconds(1) };
+        if (timeout is not null)
+        {
+            options.Timeout = timeout.Value;
+        }
+        if (maxBytes is not null)
+        {
+            options.MaxResponseBytes = maxBytes.Value;
+        }
+        return new RelayPairingTransport(new HttpClient(endpoints, false), link, options);
     }
 
     private static string Route(RecordedRequest request)
@@ -431,6 +597,14 @@ public class PairingTransportShould : UnitTestMenuContainer
     {
         return task.GetAwaiter().GetResult();
     }
+
+    private sealed record ThroughOutcome(string? Invite, int WaitCalls, string BrokenPost, string StalledPost, string ClientTimeout, string GatewayPost, string ServerError, string BadCode, string UnreadableCode, PairingEnd? Ended, bool MessagesClean);
+
+    private sealed record CapOutcome(string Surrogate, string Declared, string Undeclared, int SmallLength);
+
+    private sealed record FinalOutcome(string? Chain, PairingEnd? Ended, PairingEnd? Again, int ConfirmCalls, PairingEnd? InviteEnd, PairingEnd? Waited, int WaitCalls, string Paired, int PairedCalls);
+
+    private sealed record SideOutcome(bool ApproverRefusesJoin, PairingEnd? Added, PairingEnd End, bool RequesterRefusesInvite, bool FileRefused, bool LoopbackHttp);
 
     private sealed record NameOutcome(string Lower, string Upper, bool ShortRefused, bool NotHexRefused);
 

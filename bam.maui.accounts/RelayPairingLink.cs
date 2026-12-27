@@ -12,7 +12,8 @@ public sealed class RelayPairingLink
     private RelayPairingLink(Uri endpoint, string linkId, string? secret)
     {
         ArgumentNullException.ThrowIfNull(endpoint);
-        if (!endpoint.IsAbsoluteUri || (endpoint.Scheme != Uri.UriSchemeHttps && !endpoint.IsLoopback))
+        // https, or http to this machine for local development; never another scheme (file:// is "loopback" too).
+        if (!endpoint.IsAbsoluteUri || !(endpoint.Scheme == Uri.UriSchemeHttps || (endpoint.Scheme == Uri.UriSchemeHttp && endpoint.IsLoopback)))
         {
             throw new ArgumentException("The account server's address is an absolute https address.", nameof(endpoint));
         }

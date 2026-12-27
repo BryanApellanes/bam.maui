@@ -353,5 +353,6 @@ bam.maui.accounts' `RelayPairingTransport` uses these routes, all POST under `ac
   - "Not yet" is `Open` with no `text`.
   - The client accepts only names for `phase`, `endReason` and `endedBy`, and treats anything else as `InvalidResponse`.
 - **Refusals** carry `error`: `DeviceLinkCodeInvalid`, `PairingDisabled`, `PairingSlotTaken`, `PairingOutOfOrder`, `PairingTooLarge`, `PairingWindowClosed`, `PairingAlreadyAdded`, `DeviceLinkDenied` or `RateLimited`.
-  - The client reads again through `RateLimited` and an unreachable server.
-  - Any other refusal stops the call with its code.
+  - The client reads again through `RateLimited` (a 429 without a code is read the same way), an unreachable server, a body that drops or stalls, a call over `RelayPairingOptions.Timeout` (30 s), and a 502, 503 or 504 without a code, which is what a gateway answers while the account server restarts.
+  - Any other refusal stops the call with its code. A refusal without a usable code stops with `Http<status>`.
+  - A read that finds the pairing `Paired` with no text stops with the client's own `PairingAlreadyPaired`: the slots are deleted at the confirmation, so the text can't arrive.

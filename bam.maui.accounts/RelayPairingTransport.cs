@@ -13,6 +13,12 @@ public sealed class RelayPairingOptions
 
     /// <summary>The largest response read, in bytes. 128 KB by default: the chain slot's cap and the state, with room.</summary>
     public int MaxResponseBytes { get; set; } = 128 * 1024;
+
+    /// <summary>
+    /// How long one call may take, from sending the request to reading the last byte of the answer. 30 seconds by default.
+    /// A call that takes longer is <see cref="RelayPairingTransport.Unreachable"/>, which a wait reads again.
+    /// </summary>
+    public TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(30);
 }
 
 /// <summary>
@@ -57,15 +63,24 @@ public sealed class RelayPairingTransport : IInviteTransport, IJoinTransport
     /// <summary>The server's code for a rate limit.</summary>
     public const string RateLimited = "RateLimited";
 
+    /// <summary>
+    /// The transport's own code for a read that found the pairing already confirmed and the slot gone: the text can never
+    /// arrive. A new device that sees it after resuming has already finished.
+    /// </summary>
+    public const string AlreadyPaired = "PairingAlreadyPaired";
+
     private readonly HttpClient _http;
     private readonly RelayPairingLink _link;
     private readonly RelayPairingOptions _options;
     private readonly TimeProvider _time;
     private readonly Uri _base;
     private readonly PairingSide _side;
+    private bool _addedSeen;
 
     /// <summary>A transport for one link.</summary>
-    /// <param name="http">The client: for the existing device, one that carries its session.</param>
+    /// <param name="http">The client: for the existing device, one that carries its session. Make it with
+    /// <c>AllowAutoRedirect = false</c>, as for the app's other account calls, so a redirect can't move a call (and the new
+    /// device's secret) to another address.</param>
     /// <param name="link">The link: <see cref="RelayPairingLink.ForApprover"/> or <see cref="RelayPairingLink.ForRequester"/>.</param>
     /// <param name="options">Timing; the defaults when null.</param>
     /// <param name="time">The clock for waiting; the system's when null.</param>
@@ -116,6 +131,10 @@ public sealed class RelayPairingTransport : IInviteTransport, IJoinTransport
     public async Task<PairingEnd?> WaitForConfirmAsync(CancellationToken cancellationToken = default)
     {
         Require(PairingSide.Approver);
+        if (Ended is not null)
+        {
+            return Ended;
+        }
         // Any read returns the pairing state; the reveal is the last slot the existing device reads.
         PairingState state = await PollAsync(PairingSide.Approver, PairingSlot.Reveal, s => s.Phase != PairingPhase.Open, cancellationToken).ConfigureAwait(false);
         return state.Phase == PairingPhase.Paired ? null : Ended;
@@ -142,6 +161,10 @@ public sealed class RelayPairingTransport : IInviteTransport, IJoinTransport
     public async Task<PairingEnd?> ConfirmAsync(CancellationToken cancellationToken = default)
     {
         Require(PairingSide.Requester);
+        if (Ended is not null)
+        {
+            return Ended;
+        }
         PairingState added = await PollAsync(PairingSide.Requester, PairingSlot.Added, s => s.Phase != PairingPhase.Open || s.Text is not null, cancellationToken).ConfigureAwait(false);
         if (added.Phase == PairingPhase.Ended)
         {
@@ -199,8 +222,17 @@ public sealed class RelayPairingTransport : IInviteTransport, IJoinTransport
         {
             return PairingReceipt.Ending(Ended);
         }
-        PairingState state = await PollAsync(side, slot, s => s.Phase == PairingPhase.Ended || s.Text is not null, cancellationToken).ConfigureAwait(false);
-        return state.Phase == PairingPhase.Ended ? PairingReceipt.Ending(Ended!) : PairingReceipt.Message(state.Text!);
+        PairingState state = await PollAsync(side, slot, s => s.Phase != PairingPhase.Open || s.Text is not null, cancellationToken).ConfigureAwait(false);
+        if (state.Phase == PairingPhase.Ended)
+        {
+            return PairingReceipt.Ending(Ended!);
+        }
+        if (state.Text is null)
+        {
+            // Paired, and the slots are deleted at the confirmation: the text can never arrive.
+            throw new PairingTransportException(AlreadyPaired, "The pairing is already confirmed, so the " + slot + " slot can't be read any more.");
+        }
+        return PairingReceipt.Message(state.Text);
     }
 
     private async Task<PairingState> PollAsync(PairingSide side, PairingSlot slot, Func<PairingState, bool> done, CancellationToken cancellationToken)
@@ -234,34 +266,61 @@ public sealed class RelayPairingTransport : IInviteTransport, IJoinTransport
         ByteArrayContent content = new ByteArrayContent(body);
         content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
         request.Content = content;
-        HttpResponseMessage response;
+        // One timeout covers the whole exchange, so a server that sends headers and then stalls the body is cut off too.
+        using CancellationTokenSource exchange = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        exchange.CancelAfter(_options.Timeout);
+        HttpStatusCode status;
+        byte[] payload;
         try
         {
-            response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+            using HttpResponseMessage response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, exchange.Token).ConfigureAwait(false);
+            status = response.StatusCode;
+            payload = await ReadCappedAsync(response, route, exchange.Token).ConfigureAwait(false);
         }
-        catch (HttpRequestException unreachable)
+        catch (OperationCanceledException timedOut) when (!cancellationToken.IsCancellationRequested)
         {
-            throw new PairingTransportException(Unreachable, "The account server couldn't be reached for pairing " + route + ".", unreachable);
-        }
-        catch (TaskCanceledException timedOut) when (!cancellationToken.IsCancellationRequested)
-        {
+            // Our timeout, or the HttpClient's own.
             throw new PairingTransportException(Unreachable, "The account server didn't answer pairing " + route + " in time.", timedOut);
         }
-        using (response)
+        catch (Exception failed) when ((failed is HttpRequestException || failed is IOException) && cancellationToken.IsCancellationRequested)
         {
-            byte[] payload = await ReadCappedAsync(response, route, cancellationToken).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode)
-            {
-                string code = CodeOf(payload) ?? (response.StatusCode == HttpStatusCode.TooManyRequests ? RateLimited : "Http" + ((int)response.StatusCode).ToString(CultureInfo.InvariantCulture));
-                throw new PairingTransportException(code, "The account server refused pairing " + route + ": HTTP " + ((int)response.StatusCode).ToString(CultureInfo.InvariantCulture) + ", code " + code + ".");
-            }
-            PairingState state = ReadState(payload, route);
-            if (state.Phase == PairingPhase.Ended && Ended is null)
-            {
-                Ended = new PairingEnd(state.EndReason!.Value, state.EndedBy!.Value, state.EndedBy == _side, state.AddedUtc is not null);
-            }
-            return state;
+            // A stream may fail with a plain IOException once the caller cancels: that is a cancellation.
+            throw new OperationCanceledException(cancellationToken);
         }
+        catch (Exception failed) when (failed is HttpRequestException || failed is IOException)
+        {
+            // A refused connection, a TLS failure or a connection dropped mid-body (HttpIOException is an IOException).
+            throw new PairingTransportException(Unreachable, "The account server couldn't be reached for pairing " + route + ".", failed);
+        }
+        int statusCode = (int)status;
+        if (statusCode is < 200 or > 299)
+        {
+            string code = CodeOf(payload) ?? CodeForStatus(status);
+            throw new PairingTransportException(code, "The account server refused pairing " + route + ": HTTP " + statusCode.ToString(CultureInfo.InvariantCulture) + ", code " + code + ".");
+        }
+        PairingState state = ReadState(payload, route);
+        if (state.AddedUtc is not null)
+        {
+            // Kept once seen: a later answer without it doesn't make the new device's keys deletable again.
+            _addedSeen = true;
+        }
+        if (state.Phase == PairingPhase.Ended && Ended is null)
+        {
+            Ended = new PairingEnd(state.EndReason!.Value, state.EndedBy!.Value, state.EndedBy == _side, _addedSeen);
+        }
+        return state;
+    }
+
+    private static string CodeForStatus(HttpStatusCode status)
+    {
+        // A refusal without a code. A gateway answers 502, 503 or 504 while the account server restarts: nothing refused
+        // the pairing, so a wait reads again.
+        return status switch
+        {
+            HttpStatusCode.TooManyRequests => RateLimited,
+            HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout => Unreachable,
+            _ => "Http" + ((int)status).ToString(CultureInfo.InvariantCulture),
+        };
     }
 
     private byte[] Body(PairingSlot? slot, string? text, PairingEndReason? reason)
@@ -332,8 +391,9 @@ public sealed class RelayPairingTransport : IInviteTransport, IJoinTransport
                 }
             }
         }
-        catch (JsonException)
+        catch (Exception unreadable) when (unreadable is JsonException or InvalidOperationException)
         {
+            // Not JSON, or text that isn't valid (a lone surrogate): the status decides.
         }
         return null;
     }
@@ -370,6 +430,11 @@ public sealed class RelayPairingTransport : IInviteTransport, IJoinTransport
         catch (JsonException)
         {
             throw Invalid(route, "is not JSON");
+        }
+        catch (InvalidOperationException)
+        {
+            // A string that isn't valid text (a lone surrogate), or a member name that isn't.
+            throw Invalid(route, "holds text that isn't valid");
         }
     }
 

@@ -73,7 +73,7 @@ public enum PairingEndReason
 /// <param name="Reason">Why it ended.</param>
 /// <param name="EndedBy">Which side ended it.</param>
 /// <param name="BySelf">Whether this device ended it.</param>
-/// <param name="AfterAdded">Whether the existing device had written <see cref="PairingSlot.Added"/> by then. Once it had, no end deletes the new device's keys.</param>
+/// <param name="AfterAdded">Whether this device knew the existing device had written <see cref="PairingSlot.Added"/> by then. Once it had, no end deletes the new device's keys. False means "not known to have been added", not "known not added": over text, the new device can't know until the chain arrives.</param>
 public sealed record PairingEnd(PairingEndReason Reason, PairingSide EndedBy, bool BySelf, bool AfterAdded);
 
 /// <summary>What a transport received: the other side's message text, or how the pairing ended.</summary>
