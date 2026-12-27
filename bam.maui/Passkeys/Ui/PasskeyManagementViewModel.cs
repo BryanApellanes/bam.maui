@@ -633,7 +633,8 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
         SelectedHeir = HeirChoices.FirstOrDefault(passkey => passkey.IsCurrent) ?? (HeirChoices.Count == 1 ? HeirChoices[0] : null);
     }
 
-    // The heirs as the refreshed list has them, keeping the person's choice when it is still there.
+    // The heirs as the refreshed list has them, keeping the person's choice when it is still there.  A call already running
+    // keeps the heir it was started with, so a choice that is gone is refused by the server (HeirGone), never moved to.
     private void RefillHeirs(PasskeyItem except)
     {
         string? chosen = _selectedHeir?.CredentialId;

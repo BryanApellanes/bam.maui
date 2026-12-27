@@ -520,7 +520,6 @@ public abstract class PasskeyFlowViewModel : INotifyPropertyChanged
     protected void Refuse(PasskeyError error)
     {
         _lastAttempt = null;
-        TryAgainCommand.RaiseCanExecuteChanged();
         _typedInput = true;
         Fail(error, false, Flow);
         _typedInput = false;

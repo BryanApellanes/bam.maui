@@ -681,6 +681,27 @@ public class RecentSignInShould : UnitTestMenuContainer
     }
 
     [UnitTest]
+    public void RefreshTheMovePanelsHeirsAfterAConfirmationKeepingThePersonsChoice()
+    {
+        After.Setup(reg => reg.Set(new ScriptedPasskeyClient()))
+        .When<ScriptedPasskeyClient>("opens the move panel for the laptop, picks the tablet, removes without moving, confirms with the watch; again with the tablet gone", (client, reg) =>
+        {
+            HeirShot kept = HeirsAfterConfirmation(client, true);
+            HeirShot gone = HeirsAfterConfirmation(client, false);
+            return new HeirRefreshOutcome(kept, gone);
+        })
+        .TheTest
+        .ShouldPass<HeirRefreshOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("before, the panel offers the others with the person's pick: " + outcome.Kept.Before, outcome.Kept.Before == "phone:True,tablet:False,watch:False|tablet");
+            because.ItsTrue("after the confirmation the heirs are the refreshed rows, and the pick is kept: " + outcome.Kept.After, outcome.Kept.After == "phone:False,tablet:False,watch:True|tablet");
+            because.ItsTrue("a pick gone from the refreshed list falls back to the session's passkey: " + outcome.Gone.After, outcome.Gone.After == "phone:False,watch:True|watch");
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
     public void ShowTheRefusalWhenTheClientCantConfirm()
     {
         After.Setup(reg => reg.Set(new ScriptedPasskeyClient()))
@@ -868,6 +889,40 @@ public class RecentSignInShould : UnitTestMenuContainer
     private sealed record WarnedOutcome(AskedAgain Asked, string LastCalls, string LastMessage, string AfterBack);
 
     private sealed record MoveThenLostOutcome(bool Moving, bool ShowsRecovery, bool? LostIsCurrent, string Warning);
+
+    private static readonly PasskeyCredential Watch = new PasskeyCredential { CredentialId = "watch", CreatedUtc = new DateTime(2026, 11, 4, 12, 0, 0, DateTimeKind.Utc), IsCurrent = false, IsRegisteredKeySet = false };
+
+    // The laptop holds the key; the move panel opens for it, the person picks the tablet, and "Remove without moving" is
+    // confirmed with the watch, then fails, so the panel stays open on the refreshed list (with or without the tablet).
+    private static HeirShot HeirsAfterConfirmation(ScriptedPasskeyClient client, bool tabletStays)
+    {
+        PasskeyCredential keyLaptop = new PasskeyCredential { CredentialId = "laptop", Name = "Laptop", IsCurrent = false, IsRegisteredKeySet = true };
+        client.ListResults.Clear();
+        client.ListResults.Enqueue(ScriptedPasskeyClient.Listed(Current(ScriptedPasskeyClient.Phone, true), keyLaptop, Tablet, Watch));
+        PasskeyManagementViewModel screen = new PasskeyManagementViewModel(client, PasskeyClientFixture.ValidConfiguration(), new FakePasskeyNavigator());
+        Wait(screen.LoadAsync());
+        client.DeleteResults.Enqueue(PasskeyResult<PasskeySignOut>.Failure(ScriptedPasskeyClient.Error(PasskeyErrorCategory.InvalidOptions, "KeySetHandoverRequired")));
+        Remove(screen, 1);
+        screen.SelectedHeir = screen.HeirChoices.First(item => item.CredentialId == "tablet");
+        string before = Heirs(screen);
+        client.DeleteResults.Enqueue(Refused<PasskeySignOut>());
+        client.DeleteResults.Enqueue(PasskeyResult<PasskeySignOut>.Failure(ScriptedPasskeyClient.Error(PasskeyErrorCategory.NetworkFailure)));
+        client.ListResults.Clear();
+        client.ListResults.Enqueue(tabletStays
+            ? ScriptedPasskeyClient.Listed(Current(ScriptedPasskeyClient.Phone, false), keyLaptop, Tablet, Current(Watch, true))
+            : ScriptedPasskeyClient.Listed(Current(ScriptedPasskeyClient.Phone, false), keyLaptop, Current(Watch, true)));
+        Wait(screen.RemoveWithoutMovingCommand.ExecuteAsync());
+        return new HeirShot(before, Heirs(screen));
+    }
+
+    private static string Heirs(PasskeyManagementViewModel screen)
+    {
+        return string.Join(",", screen.HeirChoices.Select(item => item.CredentialId + ":" + item.IsCurrent)) + "|" + screen.SelectedHeir?.CredentialId;
+    }
+
+    private sealed record HeirShot(string Before, string After);
+
+    private sealed record HeirRefreshOutcome(HeirShot Kept, HeirShot Gone);
 
     private sealed record GoneLostOutcome(string? Removes, int Heirs, string Warning, string Calls, string Said, string Back);
 
