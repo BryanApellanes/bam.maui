@@ -162,7 +162,8 @@ The server must accept only a passkey of the session's own account at `assertion
 
 **Before a removal** (bam.maui#148), the body names the passkey being removed: `{"removingCredentialId":"<id>"}`. This covers removing, removing without moving the account key, handing the key over, and recovering it with a lost passkey named. The server leaves that passkey out of the passkeys the confirmation accepts, so the session can't be renewed with the passkey about to go. If it is the account's only active passkey, the server answers 409 `LastPasskey`, as the removal itself would, and the screen says so without a prompt. An id that isn't one of the session's own active passkeys is ignored. A server that doesn't know the member ignores it too, so the screens check afterwards:
 - after any confirmation, they fetch the list again, so "You signed in with this one" follows the passkey the session was renewed with;
-- if the passkey being removed is now the session's, they don't make the removal again, and ask about it again with the warning that it signs the person out.
+- if the passkey being removed has just become the session's, they don't make the removal again, and ask about it again with the warning that it signs the person out;
+- if the list can't be fetched, a removal isn't made again (the list's failure shows), and until a list loads, no removal is asked about or made from the old rows: tapping Remove loads the list first.
 
 bam.useraccounts takes the member from bam.useraccounts#205. `IPasskeyBackend.BeginReauthenticationAsync(string?, CancellationToken)` and `IPasskeyClient.ConfirmRecentSignInAsync(string?, CancellationToken)` carry it, and their defaults call the versions without it.
 

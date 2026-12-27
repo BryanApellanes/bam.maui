@@ -378,6 +378,61 @@ public class RecentSignInShould : UnitTestMenuContainer
     }
 
     [UnitTest]
+    public void LoadTheListBeforeARemovalWhenItCouldntBeRefreshed()
+    {
+        After.Setup(reg => reg.Set(new ScriptedPasskeyClient()))
+        .When<ScriptedPasskeyClient>("leaves the list unrefreshed after a confirmation four ways, then taps Remove on the passkey the session now uses", (client, reg) =>
+        {
+            List<StaleShot> shots = new List<StaleShot>();
+
+            // An add: the fetch fails and the add's prompt is dismissed.
+            PasskeyManagementViewModel screen = ThreeRows(client);
+            FailNextList(client);
+            client.AddResults.Enqueue(Refused<string>());
+            client.AddResults.Enqueue(PasskeyResult<string>.Failure(ScriptedPasskeyClient.Error(PasskeyErrorCategory.UserCancelled)));
+            Wait(screen.AddCommand.ExecuteAsync());
+            shots.Add(RemoveTablet(client, screen, false));
+
+            // An add: the fetch is cancelled.
+            screen = ThreeRows(client);
+            client.AddResults.Enqueue(Refused<string>());
+            CancelDuringList(client, screen, () => screen.AddCommand.ExecuteAsync(), true);
+            shots.Add(RemoveTablet(client, screen, false));
+
+            // A removal: the fetch is cancelled.
+            screen = ThreeRows(client);
+            client.DeleteResults.Enqueue(Refused<PasskeySignOut>());
+            Wait(screen.Passkeys[1].RemoveCommand.ExecuteAsync());
+            CancelDuringList(client, screen, () => screen.ConfirmRemoveCommand.ExecuteAsync(), true);
+            shots.Add(RemoveTablet(client, screen, true));
+
+            // A removal: the fetch fails, then its try again is cancelled.
+            screen = ThreeRows(client);
+            FailNextList(client);
+            client.DeleteResults.Enqueue(Refused<PasskeySignOut>());
+            Remove(screen, 1);
+            CancelDuringList(client, screen, () => screen.TryAgainCommand.ExecuteAsync(), false);
+            shots.Add(RemoveTablet(client, screen, false));
+            return shots;
+        })
+        .TheTest
+        .ShouldPass<List<StaleShot>>((because, shots) =>
+        {
+            string warning = new PasskeyText().RemoveCurrentMessage;
+            for (int i = 0; i < shots.Count; i++)
+            {
+                StaleShot shot = shots[i];
+                because.ItsTrue($"case {i + 1}: Remove loads the list first: {shot.Calls}", shot.Calls == "list");
+                because.ItsTrue($"case {i + 1}: then asks about the tablet: {shot.Pending}", shot.Pending == "tablet");
+                because.ItsTrue($"case {i + 1}: with the warning: {shot.Warning}", shot.Warning == warning);
+            }
+            because.ItsTrue("a cancelled fetch during a removal leaves the screen ready, not failed", shots[2].QuietBefore);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
     public void ShowTheRefusalWhenTheClientCantConfirm()
     {
         After.Setup(reg => reg.Set(new ScriptedPasskeyClient()))
@@ -456,6 +511,53 @@ public class RecentSignInShould : UnitTestMenuContainer
         Wait(screen.ConfirmRemoveCommand.ExecuteAsync());
     }
 
+    private static readonly PasskeyCredential Tablet = new PasskeyCredential { CredentialId = "tablet", CreatedUtc = new DateTime(2026, 11, 3, 12, 0, 0, DateTimeKind.Utc), IsCurrent = false, IsRegisteredKeySet = false };
+
+    // Phone (this session's), laptop and tablet, loaded.
+    private static PasskeyManagementViewModel ThreeRows(ScriptedPasskeyClient client)
+    {
+        client.ListResults.Clear();
+        client.ListResults.Enqueue(ScriptedPasskeyClient.Listed(ScriptedPasskeyClient.Phone, ScriptedPasskeyClient.Laptop, Tablet));
+        PasskeyManagementViewModel screen = new PasskeyManagementViewModel(client, PasskeyClientFixture.ValidConfiguration(), new FakePasskeyNavigator());
+        Wait(screen.LoadAsync());
+        return screen;
+    }
+
+    private static void FailNextList(ScriptedPasskeyClient client)
+    {
+        client.ListResults.Clear();
+        client.ListResults.Enqueue(PasskeyResult<IReadOnlyList<PasskeyCredential>>.Failure(ScriptedPasskeyClient.Error(PasskeyErrorCategory.NetworkFailure)));
+    }
+
+    // Starts a call, holds the next list fetch after the confirmation (or the call's own fetch), and cancels it there.
+    private static void CancelDuringList(ScriptedPasskeyClient client, PasskeyManagementViewModel screen, Func<Task> call, bool afterConfirmation)
+    {
+        if (afterConfirmation)
+        {
+            client.WhileConfirming = () => client.Gate = new TaskCompletionSource<bool>();
+        }
+        else
+        {
+            client.Gate = new TaskCompletionSource<bool>();
+        }
+        Task running = call();
+        Wait(screen.CancelCommand.ExecuteAsync());
+        Wait(running);
+        client.Gate = null;
+        client.WhileConfirming = null;
+    }
+
+    // The session now uses the tablet; the list says so once fetched.  Taps Remove on the tablet.
+    private static StaleShot RemoveTablet(ScriptedPasskeyClient client, PasskeyManagementViewModel screen, bool checkQuiet)
+    {
+        bool quiet = !checkQuiet || (screen.State == PasskeyViewState.Ready && !screen.HasFailed);
+        client.ListResults.Clear();
+        client.ListResults.Enqueue(ScriptedPasskeyClient.Listed(Current(ScriptedPasskeyClient.Phone, false), ScriptedPasskeyClient.Laptop, Current(Tablet, true)));
+        client.Calls.Clear();
+        Wait(screen.Passkeys[2].RemoveCommand.ExecuteAsync());
+        return new StaleShot(string.Join(",", client.Calls), screen.PendingRemoval?.CredentialId, screen.RemovalWarning, quiet);
+    }
+
     // Opens the removal confirmation for the phone, which holds the account key, and has the backend ask for it to move first.
     private static void OpenMovePanel(ScriptedPasskeyClient client, PasskeyManagementViewModel screen)
     {
@@ -503,6 +605,8 @@ public class RecentSignInShould : UnitTestMenuContainer
     private sealed record AskedAgain(string Calls, PasskeyViewState State, bool Failed, string? Pending, string Warning, bool TryAgain);
 
     private sealed record WarnedOutcome(AskedAgain Asked, string LastCalls, string LastMessage, string AfterBack);
+
+    private sealed record StaleShot(string Calls, string? Pending, string Warning, bool QuietBefore);
 
     private sealed record EveryRemovalOutcome(string Named, string Calls);
 
