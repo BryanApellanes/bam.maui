@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### CI checks fingerprint-gated keys on the emulator (bam.maui#49)
+
+- The sample's probe steps can name a fingerprint key: `create:biometry` (any enrolled fingerprint) or `create:currentset` (the fingerprints enrolled when it was made), and likewise for `status`, `sign` and `delete`.
+- `build/fingerprint-probe.sh` enrols a fingerprint, signs with both keys by a touch, enrols a second fingerprint, and checks that the `Biometry` key still signs while the `BiometryCurrentSet` key reports `KeyInvalidated`. The emulator job runs it, and `build/fingerprint-probe.test.sh` checks its verdicts against a stub adb.
+- The probe scripts' shared helpers moved to `build/probe-lib.sh`.
+
 ### The attestation status fetch is bounded and checked (bam.maui#140)
 
 - `GoogleAttestationStatusSource` reads at most 4 MB of Google's status list, whether or not the answer says its length, and stops reading past that.

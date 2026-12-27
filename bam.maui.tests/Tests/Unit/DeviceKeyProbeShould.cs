@@ -67,6 +67,51 @@ public class DeviceKeyProbeShould : UnitTestMenuContainer
     }
 
     [UnitTest]
+    public void WorkOnTheFingerprintKeysANamedStepGives()
+    {
+        After.Setup(reg => reg.Set(new FakeNativeKeyPlatform()))
+        .When<FakeNativeKeyPlatform>("creates the demo, biometry and current-set keys, signs, invalidates one, deletes, and asks for an unknown key", (platform, reg) =>
+        {
+            List<string> written = new List<string>();
+            DeviceKeyProbe probe = new DeviceKeyProbe(new NativeDeviceKeyStore(platform, TimeProvider.System), written.Add);
+            List<string> returned = new List<string>
+            {
+                Wait(probe.RunAsync("create")),
+                Wait(probe.RunAsync("create:biometry")),
+                Wait(probe.RunAsync("Create:CurrentSet")),
+                Wait(probe.RunAsync("status:biometry")),
+                Wait(probe.RunAsync("sign:biometry")),
+            };
+            platform.Failures["sign"] = new NativeKeyException(NativeKeyFailure.KeyInvalidated, "a new fingerprint");
+            returned.Add(Wait(probe.RunAsync("sign:currentset")));
+            platform.Failures.Remove("sign");
+            returned.Add(Wait(probe.RunAsync("delete:currentset")));
+            returned.Add(Wait(probe.RunAsync("status:currentset")));
+            returned.Add(Wait(probe.RunAsync("status")));
+            returned.Add(Wait(probe.RunAsync("sign:face")));
+            List<DeviceKeyAccess> made = platform.Generated.Select(generated => generated.Policy.Access).ToList();
+            return new NamedKeysOutcome(returned, made);
+        })
+        .TheTest
+        .ShouldPass<NamedKeysOutcome>((because, outcome) =>
+        {
+            List<string> lines = outcome.Returned;
+            because.ItsTrue($"the demo key keeps its plain step name: {lines[0]}", lines[0].StartsWith("probe create ok ", StringComparison.Ordinal));
+            because.ItsTrue($"a biometry key is gated by any enrolled biometric: {lines[1]}", lines[1].StartsWith("probe create:biometry ok protection=StrongBox access=Biometry ", StringComparison.Ordinal));
+            because.ItsTrue($"a current-set key is bound to the enrolled set, the key name read in any case: {lines[2]}", lines[2].StartsWith("probe create:currentset ok protection=StrongBox access=BiometryCurrentSet ", StringComparison.Ordinal));
+            because.ItsTrue($"each is its own key ({string.Join(",", outcome.MadeWith)})", outcome.MadeWith.SequenceEqual(new[] { DeviceKeyAccess.BiometryOrDevicePasscode, DeviceKeyAccess.Biometry, DeviceKeyAccess.BiometryCurrentSet }));
+            because.ItsTrue($"status names its key: {lines[3]}", lines[3].StartsWith("probe status:biometry ok ", StringComparison.Ordinal) && lines[3].EndsWith(" key=present", StringComparison.Ordinal));
+            because.ItsTrue($"sign names its key: {lines[4]}", lines[4] == "probe sign:biometry ok verified=true");
+            because.ItsTrue($"an invalidated key says so: {lines[5]}", lines[5] == "probe sign:currentset invalidated category=KeyInvalidated");
+            because.ItsTrue($"deleting one key leaves the others: {lines[6]} / {lines[7]} / {lines[8]}", lines[6] == "probe delete:currentset ok existed=true"
+                && lines[7].EndsWith(" key=absent", StringComparison.Ordinal) && lines[8].EndsWith(" key=present", StringComparison.Ordinal));
+            because.ItsTrue($"an unknown key names the keys: {lines[9]}", lines[9] == "probe sign:face fail unknown-key keys=biometry,currentset");
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
     public void AlwaysWriteALineEvenWhenItCantRun()
     {
         After.Setup(reg => reg.Set(new FakeNativeKeyPlatform()))
@@ -206,6 +251,8 @@ public class DeviceKeyProbeShould : UnitTestMenuContainer
     private static TResult Wait<TResult>(Task<TResult> task) => task.GetAwaiter().GetResult();
 
     private sealed record ProbeOutcome(List<string> Returned, List<string> Written, string Prompt, bool KeptAfterInvalidated, bool AttestationChallenged);
+
+    private sealed record NamedKeysOutcome(List<string> Returned, List<DeviceKeyAccess> MadeWith);
 
     private sealed record EdgeOutcome(string Unknown, string Missing, string NoStore, string Thrown, string Unopened, string Broken, string Unsupported, int Written);
 

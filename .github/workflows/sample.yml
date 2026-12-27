@@ -195,6 +195,7 @@ jobs:
         run: |
           bash build/emulator-smoke.test.sh
           bash build/device-key-probe.test.sh
+          bash build/fingerprint-probe.test.sh
 
       # On a release tag, smoke-test the framework the release ships, not bamtk's tip (bam.maui#102).
       - name: Move bamtk to the commit a release names
@@ -272,6 +273,13 @@ jobs:
         timeout-minutes: 15
         working-directory: bamtk/submodules/bam.maui
         run: bash build/device-key-probe.sh "$SMOKE_PACKAGE"
+
+      - name: Run the fingerprint probe
+        # bam.maui#49: enrol a fingerprint, sign with a Biometry key and a BiometryCurrentSet key by a touch, enrol a
+        # second fingerprint, then see the Biometry key still sign and the BiometryCurrentSet key invalidated.
+        timeout-minutes: 15
+        working-directory: bamtk/submodules/bam.maui
+        run: bash build/fingerprint-probe.sh "$SMOKE_PACKAGE"
 
       - name: Stop the emulator
         if: always()
