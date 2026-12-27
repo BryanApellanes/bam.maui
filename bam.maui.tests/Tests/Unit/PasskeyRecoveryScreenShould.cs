@@ -32,12 +32,16 @@ public class PasskeyRecoveryScreenShould : UnitTestMenuContainer
             PasskeyCredential keyPhone = new PasskeyCredential { CredentialId = "phone", Name = "Phone", IsCurrent = true, IsRegisteredKeySet = true };
             NextList(client, keyPhone, Tablet);
             Wait(screen.LoadAsync());
+            List<string> changed = new List<string>();
+            screen.PropertyChanged += (sender, args) => changed.Add(args.PropertyName ?? string.Empty);
             Wait(screen.Passkeys[0].LostCommand.ExecuteAsync());
+            string raisedOnOpen = Raised(changed);
+            changed.Clear();
             string own = screen.ShowsRecovery + "|" + screen.RecoveryRemoves?.CredentialId + "|" + screen.HasRecoveryWarning + "|" + screen.RecoveryWarning;
 
             Wait(screen.CloseRecoveryCommand.ExecuteAsync());
             string closed = screen.HasRecoveryWarning + "|" + screen.RecoveryWarning;
-            return new LostWarningOutcome(other, own, closed);
+            return new LostWarningOutcome(other, own, closed, raisedOnOpen, Raised(changed));
         })
         .TheTest
         .ShouldPass<LostWarningOutcome>((because, outcome) =>
@@ -45,6 +49,8 @@ public class PasskeyRecoveryScreenShould : UnitTestMenuContainer
             because.ItsTrue("another device's passkey gives no warning: " + outcome.Other, outcome.Other == "False|");
             because.ItsTrue("this session's passkey warns that removing it signs out here: " + outcome.Own, outcome.Own == "True|phone|True|" + new PasskeyText().RemoveCurrentMessage);
             because.ItsTrue("closing the panel clears it: " + outcome.Closed, outcome.Closed == "False|");
+            because.ItsTrue("the view hears both change on open: " + outcome.RaisedOnOpen, outcome.RaisedOnOpen == "True|True");
+            because.ItsTrue("and on close: " + outcome.RaisedOnClose, outcome.RaisedOnClose == "True|True");
         })
         .SoBeHappy()
         .UnlessItFailed();
@@ -365,7 +371,12 @@ public class PasskeyRecoveryScreenShould : UnitTestMenuContainer
         task.GetAwaiter().GetResult();
     }
 
-    private sealed record LostWarningOutcome(string Other, string Own, string Closed);
+    private static string Raised(List<string> changed)
+    {
+        return changed.Contains(nameof(PasskeyManagementViewModel.RecoveryWarning)) + "|" + changed.Contains(nameof(PasskeyManagementViewModel.HasRecoveryWarning));
+    }
+
+    private sealed record LostWarningOutcome(string Other, string Own, string Closed, string RaisedOnOpen, string RaisedOnClose);
 
     private sealed record PanelShot(bool Shows, string Removes, string Choices, string Selected, bool StartEnabled, bool KeepEnabled, bool Add);
 

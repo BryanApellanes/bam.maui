@@ -619,6 +619,8 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
 
     private void OpenRecovery(PasskeyItem? removes)
     {
+        // The row as the list has it now: the move panel can hold one from before a recent sign-in refreshed the list.
+        removes = removes is null ? null : Find(removes.CredentialId) ?? removes;
         Editing = null;
         PendingRemoval = null;
         CloseHandover();
