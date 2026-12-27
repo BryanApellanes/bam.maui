@@ -11,7 +11,7 @@ public class LegacyKeyLookupShould : UnitTestMenuContainer
     public LegacyKeyLookupShould(ServiceRegistry serviceRegistry) : base(serviceRegistry) { }
 
     [UnitTest]
-    public void TakeANullAsAbsentOnlyWhenTheSecondLookupAndTheAliasesAgree()
+    public void TakeANullAsAbsentOnlyAfterASecondLookupAndAKeystoreThatAnswers()
     {
         When.A<LegacyKeyLookupShould>("confirms a lookup's answer on old and new Android, with and without the store's note", () => this, _ =>
         {
@@ -26,10 +26,10 @@ public class LegacyKeyLookupShould : UnitTestMenuContainer
             Lookups gone = new Lookups(null, new List<string> { "other", "demo.biometry" });
             string? absent = LegacyKeyLookup.Confirm<string>(null, "demo", false, gone.Noted, gone.Again, gone.Aliases);
             Lookups listed = new Lookups(null, new List<string> { "demo" });
-            NativeKeyFailure? listedFailure = FailureOf(() => LegacyKeyLookup.Confirm<string>(null, "demo", false, listed.Noted, listed.Again, listed.Aliases));
+            string? invalidated = LegacyKeyLookup.Confirm<string>(null, "demo", false, listed.Noted, listed.Again, listed.Aliases);
             Lookups unlisted = new Lookups(null, null);
             bool listingThrows = FailureOf(() => LegacyKeyLookup.Confirm<string>(null, "demo", false, unlisted.Noted, unlisted.Again, unlisted.Aliases)) == NativeKeyFailure.Other;
-            return new LookupOutcome(kept, found.Calls, onTwelve, reliable.Calls, neverMade, unnoted.Calls, second, recovered.Calls, absent, gone.Calls, listedFailure, listingThrows);
+            return new LookupOutcome(kept, found.Calls, onTwelve, reliable.Calls, neverMade, unnoted.Calls, second, recovered.Calls, absent, gone.Calls, invalidated, listed.Calls, listingThrows);
         })
         .TheTest
         .ShouldPass<LookupOutcome>((because, outcome) =>
@@ -38,8 +38,8 @@ public class LegacyKeyLookupShould : UnitTestMenuContainer
             because.ItsTrue($"Android 12 and later is believed ({outcome.ReliableCalls})", outcome.OnTwelve is null && outcome.ReliableCalls == 0);
             because.ItsTrue($"a key the store never made is absent without a second look ({outcome.UnnotedCalls})", outcome.NeverMade is null && outcome.UnnotedCalls == 1);
             because.ItsTrue("a second lookup on a fresh keystore that finds the key returns it", outcome.Second == "key" && outcome.RecoveredCalls == 2);
-            because.ItsTrue("a noted key is absent only when the second lookup and the aliases agree (a longer alias that starts with it doesn't count)", outcome.Absent is null && outcome.GoneCalls == 3);
-            because.ItsTrue($"a key the aliases list but the lookup won't return is a platform failure, not an absence ({outcome.ListedFailure})", outcome.ListedFailure == NativeKeyFailure.Other);
+            because.ItsTrue("a noted key is absent after the second lookup and a keystore that lists its aliases", outcome.Absent is null && outcome.GoneCalls == 3);
+            because.ItsTrue("a listed alias with no key is absent too: Android 11's invalidated key", outcome.Invalidated is null && outcome.ListedCalls == 3);
             because.ItsTrue("and so is a keystore that can't list its aliases", outcome.ListingThrows);
         })
         .SoBeHappy()
@@ -95,5 +95,5 @@ public class LegacyKeyLookupShould : UnitTestMenuContainer
     }
 
     private sealed record LookupOutcome(string? Kept, int FoundCalls, string? OnTwelve, int ReliableCalls, string? NeverMade, int UnnotedCalls,
-        string? Second, int RecoveredCalls, string? Absent, int GoneCalls, NativeKeyFailure? ListedFailure, bool ListingThrows);
+        string? Second, int RecoveredCalls, string? Absent, int GoneCalls, string? Invalidated, int ListedCalls, bool ListingThrows);
 }

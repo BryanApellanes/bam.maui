@@ -3,9 +3,10 @@ namespace Bam.Maui.DeviceKeys;
 /// <summary>
 /// Decides what a "no key" answer from the Android Keystore means before Android 12 (bam.maui#49). There,
 /// <c>KeyStore.getKey</c> answers null when the Keystore service can't be reached, so a healthy key the store made
-/// would read as removed, and so as <c>KeyInvalidated</c>. A null counts as a real absence only when the store never
-/// made the key, or when a second lookup on a freshly loaded keystore also finds nothing and the aliases, listed
-/// successfully, don't include it. A key the aliases list but the lookup won't return is a platform failure.
+/// would read as removed, and so as <c>KeyInvalidated</c>. For a key the store made, a null is checked again: a second
+/// lookup runs on a freshly loaded keystore, and the keystore must then list its aliases. A keystore that can't list
+/// them is a platform failure. A listed alias with no key is not one: it is how Android 11 reports a key it invalidated
+/// when the lock screen was cleared (seen on the API 30 emulator), so it reads as absent like an unlisted one.
 /// </summary>
 internal static class LegacyKeyLookup
 {
@@ -19,8 +20,8 @@ internal static class LegacyKeyLookup
     /// <param name="noted">Whether the store noted that it made this key.</param>
     /// <param name="lookAgain">A second lookup, on a freshly loaded keystore.</param>
     /// <param name="aliases">Lists the keystore's aliases; throws when it can't.</param>
-    /// <returns>The key, or null when it really isn't there.</returns>
-    /// <exception cref="NativeKeyException">The keystore lists the key but won't return it.</exception>
+    /// <returns>The key, or null when it isn't there or the OS invalidated it.</returns>
+    /// <exception cref="NativeKeyException">The keystore can't list its aliases.</exception>
     public static TKey? Confirm<TKey>(TKey? first, string name, bool answersReliably, Func<bool> noted, Func<TKey?> lookAgain, Func<IEnumerable<string>> aliases)
         where TKey : class
     {
@@ -35,9 +36,10 @@ internal static class LegacyKeyLookup
             return second;
         }
 
-        if (aliases().Contains(name, StringComparer.Ordinal))
+        // Asked only to learn that the keystore answers: listed or not, a key it won't return isn't usable.
+        if (aliases() is null)
         {
-            throw new NativeKeyException(NativeKeyFailure.Other, "The Keystore lists the key but didn't return it.");
+            throw new NativeKeyException(NativeKeyFailure.Other, "The Keystore didn't list its keys.");
         }
 
         return null;

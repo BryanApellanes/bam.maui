@@ -24,7 +24,7 @@ namespace Bam.Maui.DeviceKeys;
 /// is decided by <c>KeyStore.getKey</c>, which from Android 12 (keystore2) returns null only when there is none and
 /// throws on a keystore error, where <c>containsAlias</c> answers false for both.  On Android 6-11 <c>getKey</c> also
 /// answers null when the keystore service can't be reached, so there a null for a noted key is checked again on a
-/// freshly loaded keystore and against the alias list before it reads as invalidated (<see cref="LegacyKeyLookup"/>,
+/// freshly loaded keystore, and the keystore must list its keys, before it reads as invalidated (<see cref="LegacyKeyLookup"/>,
 /// bam.maui#49).  The store's notes live under <c>Context.NoBackupFilesDir</c>, which Auto
 /// Backup never copies, so a restore onto another phone can't bring back a note without its key.
 /// Hardware-backed keys with a purpose and digest need Android 6 (API 23); <see cref="NativeDeviceKeyStore.ForThisDevice"/>
