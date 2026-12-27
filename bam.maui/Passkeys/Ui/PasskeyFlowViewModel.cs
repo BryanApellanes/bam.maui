@@ -512,6 +512,19 @@ public abstract class PasskeyFlowViewModel : INotifyPropertyChanged
         Fail(error, replacesForm, failed);
     }
 
+    /// <summary>
+    /// Shows a refusal of what the person chose, as a refusal of typed input reads: the same call would fail the same way,
+    /// so <see cref="TryAgainCommand"/> isn't offered and the last attempt is forgotten.
+    /// </summary>
+    /// <param name="error">The refusal.</param>
+    protected void Refuse(PasskeyError error)
+    {
+        _lastAttempt = null;
+        _typedInput = true;
+        Fail(error, false, Flow);
+        _typedInput = false;
+    }
+
     private void Fail(PasskeyError error, bool replacesForm, PasskeyFlow flow)
     {
         PasskeyRecoveryPlan plan = PasskeyRecovery.For(error, flow, Configuration, _typedInput, replacesForm);

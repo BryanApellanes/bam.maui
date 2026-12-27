@@ -190,6 +190,8 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
         {
             if (Set(ref _pendingHandover, value))
             {
+                OnPropertyChanged(nameof(HandoverWarning));
+                OnPropertyChanged(nameof(HasHandoverWarning));
                 RaiseShows();
                 RaiseCommands();
             }
@@ -198,6 +200,15 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
 
     /// <summary>Whether the move panel shows.</summary>
     public bool ShowsHandover => IsReady && _pendingHandover is not null;
+
+    /// <summary>
+    /// The move panel's extra line when its passkey is the one this session was opened with, or empty: moving the key and
+    /// removing without moving both remove it, which signs the person out here.
+    /// </summary>
+    public string HandoverWarning => _pendingHandover is { IsCurrent: true } ? Text.RemoveCurrentMessage : string.Empty;
+
+    /// <summary>Whether <see cref="HandoverWarning"/> has text.</summary>
+    public bool HasHandoverWarning => HandoverWarning.Length > 0;
 
     /// <summary>The passkeys the account key can move to, in the move panel or the recovery panel: every listed one except the one being removed.</summary>
     public ObservableCollection<PasskeyItem> HeirChoices { get; } = new ObservableCollection<PasskeyItem>();
@@ -460,7 +471,18 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
         _listStale = false;
         string? asking = _pendingRemoval?.CredentialId;
         string? lost = _recoveryOpen ? _recoveryRemoves?.CredentialId : null;
+        string? moving = _pendingHandover?.CredentialId;
         FillPasskeys(list.Value.Passkeys);
+        if (moving is not null)
+        {
+            // An open move panel follows its row too, so its warning matches the refreshed session.
+            // A gone row is handled by the gone check below, as the panel is only open during its own removal.
+            if (Find(moving) is { } freshMoving)
+            {
+                PendingHandover = freshMoving;
+                RefillHeirs(freshMoving);
+            }
+        }
         if (asking is not null)
         {
             // An open removal question follows its row, so its warning matches the refreshed session.
@@ -473,6 +495,7 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
             {
                 _recoveryRemoves = fresh;
                 RaiseRecoveryRemoves();
+                RefillHeirs(fresh);
             }
             else
             {
@@ -485,6 +508,18 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
         OnPropertyChanged(nameof(PendingRecovery));
         OnPropertyChanged(nameof(PendingRecoveryText));
         RaiseShows();
+        if (removingCredentialId is not null && Find(removingCredentialId) is null)
+        {
+            // Gone from the refreshed list (changed elsewhere meanwhile): making the call again would only be refused.  Say so,
+            // as the server's own "changed" refusals do, since a move or a recovery the person asked for didn't happen; Back
+            // goes to the list, which is already the refreshed one.
+            CloseHandover();
+            CloseRecovery();
+            PendingRemoval = null;
+            _reloadOnBack = false;
+            Refuse(new PasskeyError(PasskeyErrorCategory.InvalidOptions, Text.PasskeysChangedMessage));
+            return false;
+        }
         if (removingCredentialId is not null && !wasCurrent && Find(removingCredentialId) is { IsCurrent: true } removing)
         {
             OpenRemoval(removing);
@@ -571,6 +606,8 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
 
     private Task OpenHandoverAsync(PasskeyItem item)
     {
+        // The row as the list has it now, which a recent sign-in may have refreshed after the removal began.
+        item = Find(item.CredentialId) ?? item;
         Editing = null;
         CloseRecovery();
         FillHeirs(item);
@@ -594,6 +631,18 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
             }
         }
         SelectedHeir = HeirChoices.FirstOrDefault(passkey => passkey.IsCurrent) ?? (HeirChoices.Count == 1 ? HeirChoices[0] : null);
+    }
+
+    // The heirs as the refreshed list has them, keeping the person's choice when it is still there.  A call already running
+    // keeps the heir it was started with, so a choice that is gone is refused by the server (HeirGone), never moved to.
+    private void RefillHeirs(PasskeyItem except)
+    {
+        string? chosen = _selectedHeir?.CredentialId;
+        FillHeirs(except);
+        if (chosen is not null && HeirChoices.FirstOrDefault(passkey => string.Equals(passkey.CredentialId, chosen, StringComparison.Ordinal)) is { } kept)
+        {
+            SelectedHeir = kept;
+        }
     }
 
     private void BeginLost(PasskeyItem item)

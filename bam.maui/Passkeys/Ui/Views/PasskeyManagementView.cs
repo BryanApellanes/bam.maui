@@ -147,6 +147,8 @@ public sealed class PasskeyManagementView : PasskeyScreenLayout
         Label moveTitle = PasskeyViewParts.Fixed(text.MoveAccountKeyTitle, 20, PasskeyResourceKeys.Text);
         SemanticProperties.SetHeadingLevel(moveTitle, SemanticHeadingLevel.Level2);
         Picker heir = HeirPicker(text);
+        Label handoverWarning = PasskeyViewParts.Body(nameof(PasskeyManagementViewModel.HandoverWarning), PasskeyResourceKeys.Text);
+        PasskeyViewParts.ShowWhen(handoverWarning, nameof(PasskeyManagementViewModel.HasHandoverWarning));
         VerticalStackLayout handover = new VerticalStackLayout
         {
             Spacing = 12,
@@ -154,6 +156,7 @@ public sealed class PasskeyManagementView : PasskeyScreenLayout
             {
                 moveTitle,
                 PasskeyViewParts.Fixed(text.MoveAccountKeyMessage),
+                handoverWarning,
                 PasskeyViewParts.Fixed(text.MoveAccountKeyTo, 14, PasskeyResourceKeys.Text),
                 heir,
                 PasskeyViewParts.Primary(text.MoveAccountKey, nameof(PasskeyManagementViewModel.MoveAccountKeyCommand)),
