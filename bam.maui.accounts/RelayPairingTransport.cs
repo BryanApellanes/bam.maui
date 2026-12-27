@@ -84,11 +84,25 @@ public sealed class RelayPairingTransport : IInviteTransport, IJoinTransport
     /// <param name="link">The link: <see cref="RelayPairingLink.ForApprover"/> or <see cref="RelayPairingLink.ForRequester"/>.</param>
     /// <param name="options">Timing; the defaults when null.</param>
     /// <param name="time">The clock for waiting; the system's when null.</param>
+    /// <exception cref="ArgumentOutOfRangeException">An interval, timeout or size in <paramref name="options"/> isn't positive.</exception>
     public RelayPairingTransport(HttpClient http, RelayPairingLink link, RelayPairingOptions? options = null, TimeProvider? time = null)
     {
         _http = http ?? throw new ArgumentNullException(nameof(http));
         _link = link ?? throw new ArgumentNullException(nameof(link));
         _options = options ?? new RelayPairingOptions();
+        // A zero interval reads in a hot loop, a zero timeout makes every call Unreachable, and a negative one has no bound.
+        if (_options.PollInterval <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), "The poll interval must be positive.");
+        }
+        if (_options.Timeout <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), "The timeout must be positive.");
+        }
+        if (_options.MaxResponseBytes <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), "The largest response must be positive.");
+        }
         _time = time ?? TimeProvider.System;
         string root = link.Endpoint.AbsoluteUri.EndsWith('/') ? link.Endpoint.AbsoluteUri : link.Endpoint.AbsoluteUri + "/";
         _base = new Uri(new Uri(root), RoutePrefix);
@@ -295,13 +309,18 @@ public sealed class RelayPairingTransport : IInviteTransport, IJoinTransport
         int statusCode = (int)status;
         if (statusCode is < 200 or > 299)
         {
-            string code = CodeOf(payload) ?? CodeForStatus(status);
+            // The transport's own codes decide whether a wait reads again, so a refusal can't claim one: the status decides.
+            string? named = CodeOf(payload);
+            string code = named is null or Unreachable or InvalidResponse or AlreadyPaired ? CodeForStatus(status) : named;
             throw new PairingTransportException(code, "The account server refused pairing " + route + ": HTTP " + statusCode.ToString(CultureInfo.InvariantCulture) + ", code " + code + ".");
         }
         PairingState state = ReadState(payload, route);
-        if (state.AddedUtc is not null)
+        bool addedSlot = slot is PairingSlot.Added or PairingSlot.Chain;
+        if (state.AddedUtc is not null || (addedSlot && state.Text is not null) || (addedSlot && text is not null))
         {
-            // Kept once seen: a later answer without it doesn't make the new device's keys deletable again.
+            // Kept once seen: a later answer without it doesn't make the new device's keys deletable again. The Added and
+            // Chain slots are written only after the new device is added, so reading or writing either counts, as in
+            // TextPairingTransport, even when the answer leaves addedUtc out.
             _addedSeen = true;
         }
         if (state.Phase == PairingPhase.Ended && Ended is null)

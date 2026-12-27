@@ -5,6 +5,12 @@ namespace Bam.Maui.Accounts;
 /// or text shown and typed face to face (<see cref="TextPairingTransport"/>). It carries message text and ends; it
 /// doesn't parse or check messages, which the conversation does. A send throws <see cref="PairingTransportException"/>
 /// when the message couldn't be carried, and answers how the pairing ended when the other side ended it first.
+/// <para>
+/// A send that throws <c>Unreachable</c> may still have been written: a timeout or a gateway error can arrive after the
+/// server stored the text. Send the same text again. The account server answers a re-post of identical text to one's own
+/// slot as sent (bam.useraccounts#213), so the caller keeps each message it sent and re-sends it unchanged, never a new
+/// one. <c>PairingSlotTaken</c> means the slot holds different text, a real refusal.
+/// </para>
 /// </summary>
 public interface IInviteTransport
 {

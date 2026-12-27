@@ -527,6 +527,129 @@ public class PairingTransportShould : UnitTestMenuContainer
         .UnlessItFailed();
     }
 
+    [UnitTest]
+    public void StopAsACancellationWhenTheCallerCancelsMidCall()
+    {
+        After.Setup(reg => reg.Set(new FakeAccountEndpoints()))
+        .When<FakeAccountEndpoints>("cancels a post while its body stalls, and while its body fails on the cancel", (endpoints, reg) =>
+        {
+            endpoints.Respond(new FakeResponse { StallBody = true });
+            endpoints.Respond(new FakeResponse { IoErrorOnCancel = true });
+            RelayPairingTransport approver = Transport(endpoints, RelayPairingLink.ForApprover(Server, "link-30"));
+            using CancellationTokenSource stalled = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+            string stalledPost = Outcome(() => approver.SendInviteAsync("bam-invite.1.i", stalled.Token));
+            using CancellationTokenSource failing = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+            string failingPost = Outcome(() => approver.SendChallengeAsync("bam-challenge.1.c", failing.Token));
+            return new MidCallOutcome(stalledPost, failingPost, endpoints.Requests.Count, approver.Ended);
+        })
+        .TheTest
+        .ShouldPass<MidCallOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("a cancel while the body stalls is a cancellation, not an unreachable server: " + outcome.Stalled, outcome.Stalled == "cancelled");
+            because.ItsTrue("a body that fails with an IOException on the cancel is a cancellation too: " + outcome.Failing, outcome.Failing == "cancelled");
+            because.ItsTrue("neither is sent again, and the pairing hasn't ended", outcome.Calls == 2 && outcome.Ended is null);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void FinishAConfirmationThatReachedTheServerBeforeTheAppStopped()
+    {
+        After.Setup(reg => reg.Set(new FakeAccountEndpoints()))
+        .When<FakeAccountEndpoints>("confirms on a fresh transport whose first read finds the pairing confirmed", (endpoints, reg) =>
+        {
+            endpoints.Respond(HttpStatusCode.OK, State("Paired", added: "2026-12-27T10:00:00Z"));
+            RelayPairingTransport resumed = Transport(endpoints, RelayPairingLink.ForRequester(Server, "link-31", Secret));
+            PairingEnd? confirmed = Wait(resumed.ConfirmAsync());
+            return new ResumeOutcome(confirmed, string.Join(",", endpoints.Requests.Select(Route)), resumed.Ended);
+        })
+        .TheTest
+        .ShouldPass<ResumeOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("an earlier confirmation that landed counts as confirmed", outcome.Confirmed is null && outcome.Ended is null);
+            because.ItsTrue("one read, and no second confirmation: " + outcome.Routes, outcome.Routes == "requester/read");
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void CountTheAddedAndChainTextAsAddedWhenTheAnswerLeavesTheTimeOut()
+    {
+        After.Setup(reg => reg.Set(new FakeAccountEndpoints()))
+        .When<FakeAccountEndpoints>("reads the chain, reads Added, posts Added and reads the invite, each without addedUtc, then gets an end", (endpoints, reg) =>
+        {
+            endpoints.Respond(HttpStatusCode.OK, State("Open", text: "bam-chain.1.c"));
+            endpoints.Respond(HttpStatusCode.OK, State("Ended", reason: "Cancelled", by: "Approver"));
+            RelayPairingTransport chained = Transport(endpoints, RelayPairingLink.ForRequester(Server, "link-32", Secret));
+            Wait(chained.ReceiveChainAsync());
+            PairingEnd? afterChain = Wait(chained.ConfirmAsync());
+
+            endpoints.Respond(HttpStatusCode.OK, State("Open", text: RelayPairingTransport.AddedText));
+            endpoints.Respond(HttpStatusCode.OK, State("Ended", reason: "Cancelled", by: "Approver"));
+            RelayPairingTransport confirming = Transport(endpoints, RelayPairingLink.ForRequester(Server, "link-33", Secret));
+            PairingEnd? afterAdded = Wait(confirming.ConfirmAsync());
+
+            endpoints.Respond(HttpStatusCode.OK, State("Open"));
+            endpoints.Respond(HttpStatusCode.OK, State("Ended", reason: "Cancelled", by: "Approver"));
+            RelayPairingTransport adding = Transport(endpoints, RelayPairingLink.ForApprover(Server, "link-34"));
+            Wait(adding.SendAddedAsync());
+            PairingEnd afterPost = Wait(adding.EndAsync(PairingEndReason.Cancelled));
+
+            endpoints.Respond(HttpStatusCode.OK, State("Open", text: "bam-invite.1.i"));
+            endpoints.Respond(HttpStatusCode.OK, State("Ended", reason: "Cancelled", by: "Approver"));
+            RelayPairingTransport early = Transport(endpoints, RelayPairingLink.ForRequester(Server, "link-35", Secret));
+            Wait(early.ReceiveInviteAsync());
+            PairingReceipt beforeAdded = Wait(early.ReceiveChallengeAsync());
+            return new AddedTextOutcome(afterChain, afterAdded, afterPost, beforeAdded.End);
+        })
+        .TheTest
+        .ShouldPass<AddedTextOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("an end after the chain was read counts as after Added: " + outcome.AfterChain, outcome.AfterChain?.AfterAdded == true);
+            because.ItsTrue("an end after the Added text was read counts as after Added: " + outcome.AfterAdded, outcome.AfterAdded?.AfterAdded == true);
+            because.ItsTrue("the existing device's end after posting Added counts as after Added: " + outcome.AfterPost, outcome.AfterPost.AfterAdded && outcome.AfterPost.BySelf);
+            because.ItsTrue("an end after only the invite doesn't: " + outcome.BeforeAdded, outcome.BeforeAdded is not null && !outcome.BeforeAdded.AfterAdded);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void RefuseTimingThatIsntPositiveAndRefusalsThatClaimTheTransportsOwnCodes()
+    {
+        After.Setup(reg => reg.Set(new FakeAccountEndpoints()))
+        .When<FakeAccountEndpoints>("makes transports with zero or negative timing, and gets refusals that name the transport's own codes", (endpoints, reg) =>
+        {
+            RelayPairingLink link = RelayPairingLink.ForApprover(Server, "link-36");
+            bool zeroInterval = Throws(() => new RelayPairingTransport(new HttpClient(endpoints, false), link, new RelayPairingOptions { PollInterval = TimeSpan.Zero }));
+            bool zeroTimeout = Throws(() => new RelayPairingTransport(new HttpClient(endpoints, false), link, new RelayPairingOptions { Timeout = TimeSpan.Zero }));
+            bool infiniteTimeout = Throws(() => new RelayPairingTransport(new HttpClient(endpoints, false), link, new RelayPairingOptions { Timeout = Timeout.InfiniteTimeSpan }));
+            bool zeroSize = Throws(() => new RelayPairingTransport(new HttpClient(endpoints, false), link, new RelayPairingOptions { MaxResponseBytes = 0 }));
+
+            endpoints.Respond(HttpStatusCode.BadRequest, "{\"error\":\"Unreachable\"}");
+            endpoints.Respond(HttpStatusCode.Conflict, "{\"error\":\"PairingAlreadyPaired\"}");
+            endpoints.Respond(HttpStatusCode.BadRequest, "{\"error\":\"InvalidResponse\"}");
+            RelayPairingTransport approver = Transport(endpoints, link);
+            List<string> messages = new List<string>();
+            string unreachable = Code(() => approver.ReceiveCommitmentAsync(), messages);
+            string paired = Code(() => approver.SendInviteAsync("bam-invite.1.i"), messages);
+            string invalid = Code(() => approver.SendChallengeAsync("bam-challenge.1.c"), messages);
+            return new OwnCodeOutcome(zeroInterval && zeroTimeout && infiniteTimeout && zeroSize, unreachable, paired, invalid, endpoints.Requests.Count);
+        })
+        .TheTest
+        .ShouldPass<OwnCodeOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("a zero interval, a zero or unbounded timeout and a zero size are refused", outcome.TimingRefused);
+            because.ItsTrue("a refusal naming Unreachable stops the wait with its status: " + outcome.Unreachable + " after " + outcome.Calls,
+                outcome.Unreachable == "Http400" && outcome.Calls == 3);
+            because.ItsTrue("the other own codes go by the status too: " + outcome.Paired + ", " + outcome.Invalid, outcome.Paired == "Http409" && outcome.Invalid == "Http400");
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
     private static RelayPairingTransport Transport(FakeAccountEndpoints endpoints, RelayPairingLink link, TimeSpan? interval = null, TimeSpan? timeout = null, int? maxBytes = null)
     {
         RelayPairingOptions options = new RelayPairingOptions { PollInterval = interval ?? TimeSpan.FromMilliseconds(1) };
@@ -580,6 +703,23 @@ public class PairingTransportShould : UnitTestMenuContainer
         }
     }
 
+    private static string Outcome(Func<Task> call)
+    {
+        try
+        {
+            call().GetAwaiter().GetResult();
+            return "none";
+        }
+        catch (PairingTransportException refused)
+        {
+            return refused.Code;
+        }
+        catch (OperationCanceledException)
+        {
+            return "cancelled";
+        }
+    }
+
     private static bool Throws(Action call)
     {
         try
@@ -624,4 +764,12 @@ public class PairingTransportShould : UnitTestMenuContainer
     private sealed record ConfirmOutcome(PairingEnd? Confirmed, string Routes, string ConfirmSlot, string DeniedCode, PairingEnd? DeniedEnded);
 
     private sealed record TextOutcome(string Shown, string? Invite, string? Challenge, string? Chain, bool SendsWent, PairingEnd? Cancelled, PairingEnd? AfterEnd, PairingEnd? NoCommitment, bool LinkSideRefused);
+
+    private sealed record MidCallOutcome(string Stalled, string Failing, int Calls, PairingEnd? Ended);
+
+    private sealed record ResumeOutcome(PairingEnd? Confirmed, string Routes, PairingEnd? Ended);
+
+    private sealed record AddedTextOutcome(PairingEnd? AfterChain, PairingEnd? AfterAdded, PairingEnd AfterPost, PairingEnd? BeforeAdded);
+
+    private sealed record OwnCodeOutcome(bool TimingRefused, string Unreachable, string Paired, string Invalid, int Calls);
 }

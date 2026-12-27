@@ -95,7 +95,8 @@ public sealed record PairingReceipt(string? Text, PairingEnd? End)
 /// <summary>
 /// A transport couldn't carry a message: the server refused it, couldn't be reached, or the text didn't fit. The
 /// pairing hasn't necessarily ended; <see cref="Code"/> says why, and the caller decides (a chain that can't be posted is
-/// offered as text).
+/// offered as text). <c>Unreachable</c> on a send means the outcome is unknown: the text may have been written, and
+/// re-sending the same text is safe.
 /// </summary>
 public sealed class PairingTransportException : Exception
 {
