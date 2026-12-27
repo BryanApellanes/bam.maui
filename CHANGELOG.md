@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### The recovery panel warns when the lost passkey is this session's (bam.maui#151)
+- When "This device is lost" names the passkey this session signed in with, the recovery panel says removing it signs you out here, as the removal question does. Starting the recovery and "Remove without moving" both take that passkey out of sign-in.
+- New on `PasskeyManagementViewModel`: `RecoveryWarning` and `HasRecoveryWarning`. The panel's text is `PasskeyText.RemoveCurrentMessage`, so an app that changed it changes both places.
+- After a recent sign-in, an open recovery panel follows its refreshed row, so the warning matches the session.
+
 ### A recent sign-in before removing a passkey can't use that passkey (bam.maui#148)
 
 - When a server asks for a recent sign-in before a removal, the confirmation names the passkey being removed (`{"removingCredentialId":"<id>"}` on `passkey/reauthentication/begin`), and the server leaves it out of the prompt (bam.useraccounts#205). Before, the person could confirm with the very passkey they were removing, and the retried removal then signed them out with no warning.

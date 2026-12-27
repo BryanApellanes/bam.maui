@@ -501,6 +501,38 @@ public class RecentSignInShould : UnitTestMenuContainer
     }
 
     [UnitTest]
+    public void KeepTheRecoveryWarningTrueToTheSessionAfterAConfirmation()
+    {
+        After.Setup(reg => reg.Set(new ScriptedPasskeyClient()))
+        .When<ScriptedPasskeyClient>("marks this session's passkey lost, removes it without moving, confirms with the tablet, and the removal then fails", (client, reg) =>
+        {
+            PasskeyCredential keyPhone = new PasskeyCredential { CredentialId = "phone", Name = "Phone", IsCurrent = true, IsRegisteredKeySet = true };
+            client.ListResults.Enqueue(ScriptedPasskeyClient.Listed(keyPhone, Tablet));
+            PasskeyManagementViewModel screen = new PasskeyManagementViewModel(client, PasskeyClientFixture.ValidConfiguration(), new FakePasskeyNavigator());
+            Wait(screen.LoadAsync());
+            Wait(screen.Passkeys[0].LostCommand.ExecuteAsync());
+            bool warnedBefore = screen.HasRecoveryWarning;
+
+            client.DeleteResults.Enqueue(Refused<PasskeySignOut>());
+            client.DeleteResults.Enqueue(PasskeyResult<PasskeySignOut>.Failure(ScriptedPasskeyClient.Error(PasskeyErrorCategory.NetworkFailure)));
+            client.ListResults.Clear();
+            client.ListResults.Enqueue(ScriptedPasskeyClient.Listed(Current(keyPhone, false), Current(Tablet, true)));
+            Wait(screen.RemoveLostWithoutMovingCommand.ExecuteAsync());
+            PasskeyItem? lost = screen.RecoveryRemoves;
+            return new RecoveryWarningOutcome(warnedBefore, lost?.CredentialId, lost?.IsCurrent, screen.RecoveryWarning);
+        })
+        .TheTest
+        .ShouldPass<RecoveryWarningOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("the panel warns while the lost passkey is this session's", outcome.WarnedBefore);
+            because.ItsTrue("after the confirmation the panel's lost passkey is the refreshed row: " + outcome.LostId + " " + outcome.LostIsCurrent, outcome.LostId == "phone" && outcome.LostIsCurrent == false);
+            because.ItsTrue("so it no longer warns: " + outcome.Warning, outcome.Warning.Length == 0);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
     public void ShowTheRefusalWhenTheClientCantConfirm()
     {
         After.Setup(reg => reg.Set(new ScriptedPasskeyClient()))
@@ -686,6 +718,8 @@ public class RecentSignInShould : UnitTestMenuContainer
     private sealed record AskedAgain(string Calls, PasskeyViewState State, bool Failed, string? Pending, string Warning, bool TryAgain);
 
     private sealed record WarnedOutcome(AskedAgain Asked, string LastCalls, string LastMessage, string AfterBack);
+
+    private sealed record RecoveryWarningOutcome(bool WarnedBefore, string? LostId, bool? LostIsCurrent, string Warning);
 
     private sealed record ForgottenOutcome(string? AfterCancel, string Calls, string? AfterRefresh, bool Failed, string? AfterFailedThenRefresh);
 
