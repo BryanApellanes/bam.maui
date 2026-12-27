@@ -433,6 +433,60 @@ public class RecentSignInShould : UnitTestMenuContainer
     }
 
     [UnitTest]
+    public void ForgetARemovalWhoseLoadWasCancelled()
+    {
+        After.Setup(reg => reg.Set(new ScriptedPasskeyClient()))
+        .When<ScriptedPasskeyClient>("leaves the list stale, taps Remove on the laptop, cancels the load, then refreshes", (client, reg) =>
+        {
+            PasskeyManagementViewModel screen = StaleThreeRows(client);
+            CancelDuringList(client, screen, () => screen.Passkeys[1].RemoveCommand.ExecuteAsync(), false);
+            string? afterCancel = screen.PendingRemoval?.CredentialId;
+            client.Calls.Clear();
+            Wait(screen.RefreshCommand.ExecuteAsync());
+            return new ForgottenOutcome(afterCancel, string.Join(",", client.Calls), screen.PendingRemoval?.CredentialId);
+        })
+        .TheTest
+        .ShouldPass<ForgottenOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("nothing is asked after the cancel: " + outcome.AfterCancel, outcome.AfterCancel is null);
+            because.ItsTrue("the refresh loads: " + outcome.Calls, outcome.Calls == "list");
+            because.ItsTrue("and asks about nothing: " + outcome.AfterRefresh, outcome.AfterRefresh is null);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void OnlyLoadTheListFromTheRecoveryPanelWhenItsStale()
+    {
+        After.Setup(reg => reg.Set(new ScriptedPasskeyClient()))
+        .When<ScriptedPasskeyClient>("opens the recovery panel from stale rows, then starts the recovery; again, then removes without moving", (client, reg) =>
+        {
+            PasskeyManagementViewModel screen = StaleThreeRows(client);
+            Wait(screen.Passkeys[0].LostCommand.ExecuteAsync());
+            screen.SelectedHeir = screen.HeirChoices[0];
+            client.Calls.Clear();
+            Wait(screen.StartRecoveryCommand.ExecuteAsync());
+            string recover = string.Join(",", client.Calls) + "|" + screen.ShowsRecovery;
+
+            screen = StaleThreeRows(client);
+            Wait(screen.Passkeys[0].LostCommand.ExecuteAsync());
+            client.Calls.Clear();
+            Wait(screen.RemoveLostWithoutMovingCommand.ExecuteAsync());
+            string remove = string.Join(",", client.Calls) + "|" + screen.ShowsRecovery;
+            return new PanelStaleOutcome(recover, remove);
+        })
+        .TheTest
+        .ShouldPass<PanelStaleOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("Recover only loads the list, and the panel closes: " + outcome.Recover, outcome.Recover == "list|False");
+            because.ItsTrue("so does Remove without moving: " + outcome.Remove, outcome.Remove == "list|False");
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
     public void ShowTheRefusalWhenTheClientCantConfirm()
     {
         After.Setup(reg => reg.Set(new ScriptedPasskeyClient()))
@@ -523,6 +577,19 @@ public class RecentSignInShould : UnitTestMenuContainer
         return screen;
     }
 
+    // Three rows, left stale by an add whose list fetch after the confirmation failed; the next fetch succeeds.
+    private static PasskeyManagementViewModel StaleThreeRows(ScriptedPasskeyClient client)
+    {
+        PasskeyManagementViewModel screen = ThreeRows(client);
+        FailNextList(client);
+        client.AddResults.Enqueue(Refused<string>());
+        client.AddResults.Enqueue(PasskeyResult<string>.Failure(ScriptedPasskeyClient.Error(PasskeyErrorCategory.UserCancelled)));
+        Wait(screen.AddCommand.ExecuteAsync());
+        client.ListResults.Clear();
+        client.ListResults.Enqueue(ScriptedPasskeyClient.Listed(ScriptedPasskeyClient.Phone, ScriptedPasskeyClient.Laptop, Tablet));
+        return screen;
+    }
+
     private static void FailNextList(ScriptedPasskeyClient client)
     {
         client.ListResults.Clear();
@@ -605,6 +672,10 @@ public class RecentSignInShould : UnitTestMenuContainer
     private sealed record AskedAgain(string Calls, PasskeyViewState State, bool Failed, string? Pending, string Warning, bool TryAgain);
 
     private sealed record WarnedOutcome(AskedAgain Asked, string LastCalls, string LastMessage, string AfterBack);
+
+    private sealed record ForgottenOutcome(string? AfterCancel, string Calls, string? AfterRefresh);
+
+    private sealed record PanelStaleOutcome(string Recover, string Remove);
 
     private sealed record StaleShot(string Calls, string? Pending, string Warning, bool QuietBefore);
 

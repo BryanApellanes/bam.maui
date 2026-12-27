@@ -449,7 +449,13 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
             return false;
         }
         _listStale = false;
+        string? asking = _pendingRemoval?.CredentialId;
         FillPasskeys(list.Value.Passkeys);
+        if (asking is not null)
+        {
+            // An open removal question follows its row, so its warning matches the refreshed session.
+            PendingRemoval = Find(asking);
+        }
         _pendingRecovery = list.Value.PendingRecovery;
         _keySetRecoverable = list.Value.KeySetRecoverable;
         _keySetUnrecoverable = list.Value.KeySetUnrecoverable;
@@ -786,6 +792,7 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
     /// <inheritdoc />
     protected override Task AfterBackAsync()
     {
+        _removeAfterLoad = null;
         if (!_reloadOnBack)
         {
             return Task.CompletedTask;
@@ -873,6 +880,7 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
 
     private void ClearAccount()
     {
+        _removeAfterLoad = null;
         Passkeys.Clear();
         NewPasskeyName = string.Empty;
         EditName = string.Empty;
@@ -901,16 +909,22 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
         Editing = item;
     }
 
-    // From rows that may be out of date, the list loads first, and the removal is asked about from the fresh rows.
-    private Task BeginRemoval(PasskeyItem item)
+    // From rows that may be out of date, the list loads first, and the removal is asked about from the fresh rows.  The
+    // held removal belongs to that load: a cancelled load drops it, so a later, unrelated load never asks about it.  Only a
+    // failed load keeps it, for its own try again.
+    private async Task BeginRemoval(PasskeyItem item)
     {
-        if (_listStale)
+        if (!_listStale)
         {
-            _removeAfterLoad = item.CredentialId;
-            return ReloadStaleAsync();
+            OpenRemoval(item);
+            return;
         }
-        OpenRemoval(item);
-        return Task.CompletedTask;
+        _removeAfterLoad = item.CredentialId;
+        await ReloadStaleAsync();
+        if (State != PasskeyViewState.Failed)
+        {
+            _removeAfterLoad = null;
+        }
     }
 
     private Task ReloadStaleAsync()
