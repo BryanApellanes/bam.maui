@@ -476,13 +476,11 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
         if (moving is not null)
         {
             // An open move panel follows its row too, so its warning matches the refreshed session.
+            // A gone row is handled by the gone check below, as the panel is only open during its own removal.
             if (Find(moving) is { } freshMoving)
             {
                 PendingHandover = freshMoving;
-            }
-            else
-            {
-                CloseHandover();
+                RefillHeirs(freshMoving);
             }
         }
         if (asking is not null)
@@ -497,6 +495,7 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
             {
                 _recoveryRemoves = fresh;
                 RaiseRecoveryRemoves();
+                RefillHeirs(fresh);
             }
             else
             {
@@ -511,11 +510,14 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
         RaiseShows();
         if (removingCredentialId is not null && Find(removingCredentialId) is null)
         {
-            // Gone from the refreshed list (removed elsewhere meanwhile): the list already shows the outcome, and making the
-            // call again would only be refused.
+            // Gone from the refreshed list (changed elsewhere meanwhile): making the call again would only be refused.  Say so,
+            // as the server's own "changed" refusals do, since a move or a recovery the person asked for didn't happen; Back
+            // goes to the list, which is already the refreshed one.
             CloseHandover();
             CloseRecovery();
             PendingRemoval = null;
+            _reloadOnBack = false;
+            Refuse(new PasskeyError(PasskeyErrorCategory.InvalidOptions, Text.PasskeysChangedMessage));
             return false;
         }
         if (removingCredentialId is not null && !wasCurrent && Find(removingCredentialId) is { IsCurrent: true } removing)
@@ -629,6 +631,17 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
             }
         }
         SelectedHeir = HeirChoices.FirstOrDefault(passkey => passkey.IsCurrent) ?? (HeirChoices.Count == 1 ? HeirChoices[0] : null);
+    }
+
+    // The heirs as the refreshed list has them, keeping the person's choice when it is still there.
+    private void RefillHeirs(PasskeyItem except)
+    {
+        string? chosen = _selectedHeir?.CredentialId;
+        FillHeirs(except);
+        if (chosen is not null && HeirChoices.FirstOrDefault(passkey => string.Equals(passkey.CredentialId, chosen, StringComparison.Ordinal)) is { } kept)
+        {
+            SelectedHeir = kept;
+        }
     }
 
     private void BeginLost(PasskeyItem item)

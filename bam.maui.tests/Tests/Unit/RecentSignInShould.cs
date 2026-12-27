@@ -579,7 +579,12 @@ public class RecentSignInShould : UnitTestMenuContainer
             client.ListResults.Enqueue(ScriptedPasskeyClient.Listed(Current(Tablet, true)));
             client.Calls.Clear();
             Wait(screen.RemoveLostWithoutMovingCommand.ExecuteAsync());
-            return new GoneLostOutcome(screen.RecoveryRemoves?.CredentialId, screen.HeirChoices.Count, screen.RecoveryWarning, string.Join(",", client.Calls), screen.State == PasskeyViewState.Ready && !screen.HasFailed);
+            string calls = string.Join(",", client.Calls);
+            string said = screen.HasFailed + "|" + screen.ErrorMessage + "|" + screen.OffersTryAgain + "|" + screen.OffersBack;
+            client.Calls.Clear();
+            Wait(screen.BackCommand.ExecuteAsync());
+            string back = string.Join(",", client.Calls) + "|" + screen.IsReady + "|" + screen.Passkeys.Count;
+            return new GoneLostOutcome(screen.RecoveryRemoves?.CredentialId, screen.HeirChoices.Count, screen.RecoveryWarning, calls, said, back);
         })
         .TheTest
         .ShouldPass<GoneLostOutcome>((because, outcome) =>
@@ -587,7 +592,9 @@ public class RecentSignInShould : UnitTestMenuContainer
             because.ItsTrue("the panel closed, naming nothing: " + outcome.Removes, outcome.Removes is null && outcome.Heirs == 0);
             because.ItsTrue("and warns about nothing", outcome.Warning.Length == 0);
             because.ItsTrue("the removal isn't made again for a passkey already gone: " + outcome.Calls, outcome.Calls == "deleteKeepingKeySet,confirm,list");
-            because.ItsTrue("and the screen is left ready on the refreshed list", outcome.Ready);
+            because.ItsTrue("the recovery the person asked for didn't happen, so the screen says the passkeys changed: " + outcome.Said, outcome.Said == "True|" + new PasskeyText().PasskeysChangedMessage + "|False|True");
+            because.ItsTrue("with no try again, since the same call would be refused", outcome.Said.Contains("|False|"));
+            because.ItsTrue("and Back shows the refreshed list without loading it again: " + outcome.Back, outcome.Back == "|True|1");
         })
         .SoBeHappy()
         .UnlessItFailed();
@@ -638,6 +645,36 @@ public class RecentSignInShould : UnitTestMenuContainer
             because.ItsTrue("and the view hears both change: " + outcome.RaisedOnOpen, outcome.RaisedOnOpen == "True|True");
             because.ItsTrue("after the confirmation the panel holds the refreshed row: " + outcome.MovingIsCurrent, outcome.MovingIsCurrent == false);
             because.ItsTrue("so it no longer warns: " + outcome.WarningAfter, outcome.WarningAfter.Length == 0);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void OpenTheMovePanelOnTheRefreshedRowAfterAConfirmation()
+    {
+        After.Setup(reg => reg.Set(new ScriptedPasskeyClient()))
+        .When<ScriptedPasskeyClient>("removes this session's key passkey, confirms with the tablet, and the retried removal asks to move the key", (client, reg) =>
+        {
+            PasskeyCredential keyPhone = new PasskeyCredential { CredentialId = "phone", Name = "Phone", IsCurrent = true, IsRegisteredKeySet = true };
+            client.ListResults.Enqueue(ScriptedPasskeyClient.Listed(keyPhone, ScriptedPasskeyClient.Laptop, Tablet));
+            PasskeyManagementViewModel screen = new PasskeyManagementViewModel(client, PasskeyClientFixture.ValidConfiguration(), new FakePasskeyNavigator());
+            Wait(screen.LoadAsync());
+            client.DeleteResults.Enqueue(Refused<PasskeySignOut>());
+            client.DeleteResults.Enqueue(PasskeyResult<PasskeySignOut>.Failure(ScriptedPasskeyClient.Error(PasskeyErrorCategory.InvalidOptions, "KeySetHandoverRequired")));
+            client.ListResults.Clear();
+            client.ListResults.Enqueue(ScriptedPasskeyClient.Listed(Current(keyPhone, false), Current(ScriptedPasskeyClient.Laptop, false), Current(Tablet, true)));
+            Remove(screen, 0);
+            string heirs = string.Join(",", screen.HeirChoices.Select(item => item.CredentialId + ":" + item.IsCurrent));
+            return new HandoverRowOutcome(screen.ShowsHandover, screen.PendingHandover?.IsCurrent, screen.HandoverWarning, heirs, screen.SelectedHeir?.CredentialId);
+        })
+        .TheTest
+        .ShouldPass<HandoverRowOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("the retried removal opens the move panel", outcome.Moving);
+            because.ItsTrue("on the phone's refreshed row: " + outcome.MovingIsCurrent, outcome.MovingIsCurrent == false);
+            because.ItsTrue("so it doesn't warn about signing out: " + outcome.Warning, outcome.Warning.Length == 0);
+            because.ItsTrue("its heirs are the refreshed rows, with the session's passkey chosen: " + outcome.Heirs + " " + outcome.Selected, outcome.Heirs == "laptop:False,tablet:True" && outcome.Selected == "tablet");
         })
         .SoBeHappy()
         .UnlessItFailed();
@@ -832,7 +869,9 @@ public class RecentSignInShould : UnitTestMenuContainer
 
     private sealed record MoveThenLostOutcome(bool Moving, bool ShowsRecovery, bool? LostIsCurrent, string Warning);
 
-    private sealed record GoneLostOutcome(string? Removes, int Heirs, string Warning, string Calls, bool Ready);
+    private sealed record GoneLostOutcome(string? Removes, int Heirs, string Warning, string Calls, string Said, string Back);
+
+    private sealed record HandoverRowOutcome(bool Moving, bool? MovingIsCurrent, string Warning, string Heirs, string? Selected);
 
     private sealed record HandoverWarningOutcome(bool Moving, string WarningBefore, string RaisedOnOpen, string OtherWarning, bool? MovingIsCurrent, string WarningAfter);
 

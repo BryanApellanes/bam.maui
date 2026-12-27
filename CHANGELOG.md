@@ -5,7 +5,8 @@
 ### The move panel warns when its passkey is this session's; a removal of a passkey already gone isn't made again (bam.maui#153)
 - When the passkey the move panel would remove is the one this session signed in with, the panel says removing it signs you out here. New on `PasskeyManagementViewModel`: `HandoverWarning` and `HasHandoverWarning`, with the text `PasskeyText.RemoveCurrentMessage`.
 - After a recent sign-in, an open move panel follows its refreshed row, and the move panel and recovery panel open on the row as the list has it now.
-- If the list refreshed after a recent sign-in no longer has the passkey being removed, the removal isn't made again; the screen shows the refreshed list.
+- If the list refreshed after a recent sign-in no longer has the passkey being removed, the removal isn't made again; the screen says the passkeys changed while it was open, and Back shows the refreshed list. An open move or recovery panel's heirs are refreshed too, keeping the person's choice.
+- New on `PasskeyFlowViewModel`: protected `Refuse(PasskeyError)`, which shows a refusal without Try again, as a refusal of typed input does.
 
 ### The recovery panel warns when the lost passkey is this session's (bam.maui#151)
 - When "This device is lost" names the passkey this session signed in with, the recovery panel says removing it signs you out here, as the removal question does. Starting the recovery and "Remove without moving" both take that passkey out of sign-in.
