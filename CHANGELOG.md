@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Android 6-11: a Keystore outage no longer reads as a removed key (bam.maui#49)
+
+- Before Android 12, `KeyStore.getKey` answers null when the Keystore service can't be reached, as well as when there is no key, so a healthy key the store made could read as `KeyInvalidated`. A null for a noted key is now checked again on a freshly loaded keystore and against the alias list (`LegacyKeyLookup`). A key the list has but the lookup won't return is `PlatformFailure`. A service that is down for both lookups and lists nothing still reads as `KeyInvalidated`.
+- The `currentset.` note is cleared before a key is made, so a crash mid-create leaves the weaker answer (`Biometry`).
+- The emulator job also runs the device-key probe on API 30.
+
 ### CI checks fingerprint-gated keys on the emulator (bam.maui#49)
 
 - The sample's probe steps can name a fingerprint key: `create:biometry` (any enrolled fingerprint) or `create:currentset` (the fingerprints enrolled when it was made), and likewise for `status`, `sign` and `delete`.

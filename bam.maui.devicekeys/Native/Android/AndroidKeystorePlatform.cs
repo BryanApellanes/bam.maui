@@ -23,8 +23,9 @@ namespace Bam.Maui.DeviceKeys;
 /// exception is translated into a <see cref="NativeKeyException"/> here, so none reaches the app.  Whether a key exists
 /// is decided by <c>KeyStore.getKey</c>, which from Android 12 (keystore2) returns null only when there is none and
 /// throws on a keystore error, where <c>containsAlias</c> answers false for both.  On Android 6-11 <c>getKey</c> also
-/// answers null when the keystore service can't be reached, so a noted key can read as invalidated there
-/// (bam.maui#49).  The store's notes live under <c>Context.NoBackupFilesDir</c>, which Auto
+/// answers null when the keystore service can't be reached, so there a null for a noted key is checked again on a
+/// freshly loaded keystore and against the alias list before it reads as invalidated (<see cref="LegacyKeyLookup"/>,
+/// bam.maui#49).  The store's notes live under <c>Context.NoBackupFilesDir</c>, which Auto
 /// Backup never copies, so a restore onto another phone can't bring back a note without its key.
 /// Hardware-backed keys with a purpose and digest need Android 6 (API 23); <see cref="NativeDeviceKeyStore.ForThisDevice"/>
 /// gives no store below that.
@@ -93,6 +94,8 @@ internal sealed class AndroidKeystorePlatform : INativeKeyPlatform
                 }
                 builder.SetAttestationChallenge(attestationChallenge);
             }
+            // Cleared before the key exists, so a crash between here and the note below leaves the weaker answer (Biometry).
+            Note(CurrentSetNote + name, false);
             try
             {
                 KeyPairGenerator generator = KeyPairGenerator.GetInstance(KeyProperties.KeyAlgorithmEc, Provider)!;
@@ -279,11 +282,38 @@ internal sealed class AndroidKeystorePlatform : INativeKeyPlatform
         return store;
     }
 
-    // KeyStore.getKey hands back a generic Java object: cast it on the Java side (as MAUI's SecureStorage does).
+    // KeyStore.getKey hands back a generic Java object: cast it on the Java side (as MAUI's SecureStorage does). Before
+    // Android 12 a null can mean the Keystore service didn't answer, so a null for a key this store made is checked again
+    // (LegacyKeyLookup, bam.maui#49).
     private static IPrivateKey? PrivateKey(KeyStore store, string name)
+    {
+        return LegacyKeyLookup.Confirm(
+            LookUp(store, name),
+            name,
+            OperatingSystem.IsAndroidVersionAtLeast(31),
+            () => Notes().Has(MadeNote + name),
+            () => LookUp(Open(), name),
+            () => Aliases(Open()));
+    }
+
+    private static IPrivateKey? LookUp(KeyStore store, string name)
     {
         IKey? key = store.GetKey(name, null);
         return key?.JavaCast<IPrivateKey>();
+    }
+
+    private static List<string> Aliases(KeyStore store)
+    {
+        List<string> aliases = new List<string>();
+        Java.Util.IEnumeration enumeration = store.Aliases() ?? throw new NativeKeyException(NativeKeyFailure.Other, "The Keystore didn't list its keys.");
+        while (enumeration.HasMoreElements)
+        {
+            if (enumeration.NextElement()?.ToString() is { } alias)
+            {
+                aliases.Add(alias);
+            }
+        }
+        return aliases;
     }
 
     private static KeyInfo? InfoOf(IPrivateKey? key)
