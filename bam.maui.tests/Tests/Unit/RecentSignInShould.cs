@@ -436,14 +436,26 @@ public class RecentSignInShould : UnitTestMenuContainer
     public void ForgetARemovalWhoseLoadWasCancelled()
     {
         After.Setup(reg => reg.Set(new ScriptedPasskeyClient()))
-        .When<ScriptedPasskeyClient>("leaves the list stale, taps Remove on the laptop, cancels the load, then refreshes", (client, reg) =>
+        .When<ScriptedPasskeyClient>("leaves the list stale, taps Remove on the laptop, cancels the load, then refreshes; again with the load failing and its try again cancelled", (client, reg) =>
         {
             PasskeyManagementViewModel screen = StaleThreeRows(client);
             CancelDuringList(client, screen, () => screen.Passkeys[1].RemoveCommand.ExecuteAsync(), false);
             string? afterCancel = screen.PendingRemoval?.CredentialId;
             client.Calls.Clear();
             Wait(screen.RefreshCommand.ExecuteAsync());
-            return new ForgottenOutcome(afterCancel, string.Join(",", client.Calls), screen.PendingRemoval?.CredentialId);
+            string calls = string.Join(",", client.Calls);
+            string? afterRefresh = screen.PendingRemoval?.CredentialId;
+
+            // The load Remove started fails; its try again is cancelled; then a refresh.
+            screen = StaleThreeRows(client);
+            FailNextList(client);
+            Wait(screen.Passkeys[1].RemoveCommand.ExecuteAsync());
+            bool failed = screen.HasFailed;
+            client.ListResults.Clear();
+            client.ListResults.Enqueue(ScriptedPasskeyClient.Listed(ScriptedPasskeyClient.Phone, ScriptedPasskeyClient.Laptop, Tablet));
+            CancelDuringList(client, screen, () => screen.TryAgainCommand.ExecuteAsync(), false);
+            Wait(screen.RefreshCommand.ExecuteAsync());
+            return new ForgottenOutcome(afterCancel, calls, afterRefresh, failed, screen.PendingRemoval?.CredentialId);
         })
         .TheTest
         .ShouldPass<ForgottenOutcome>((because, outcome) =>
@@ -451,6 +463,8 @@ public class RecentSignInShould : UnitTestMenuContainer
             because.ItsTrue("nothing is asked after the cancel: " + outcome.AfterCancel, outcome.AfterCancel is null);
             because.ItsTrue("the refresh loads: " + outcome.Calls, outcome.Calls == "list");
             because.ItsTrue("and asks about nothing: " + outcome.AfterRefresh, outcome.AfterRefresh is null);
+            because.ItsTrue("a failed load shows its failure", outcome.Failed);
+            because.ItsTrue("and after its try again is cancelled, a refresh asks about nothing: " + outcome.AfterFailedThenRefresh, outcome.AfterFailedThenRefresh is null);
         })
         .SoBeHappy()
         .UnlessItFailed();
@@ -673,7 +687,7 @@ public class RecentSignInShould : UnitTestMenuContainer
 
     private sealed record WarnedOutcome(AskedAgain Asked, string LastCalls, string LastMessage, string AfterBack);
 
-    private sealed record ForgottenOutcome(string? AfterCancel, string Calls, string? AfterRefresh);
+    private sealed record ForgottenOutcome(string? AfterCancel, string Calls, string? AfterRefresh, bool Failed, string? AfterFailedThenRefresh);
 
     private sealed record PanelStaleOutcome(string Recover, string Remove);
 

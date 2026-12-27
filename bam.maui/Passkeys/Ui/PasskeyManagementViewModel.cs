@@ -910,8 +910,8 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
     }
 
     // From rows that may be out of date, the list loads first, and the removal is asked about from the fresh rows.  The
-    // held removal belongs to that load: a cancelled load drops it, so a later, unrelated load never asks about it.  Only a
-    // failed load keeps it, for its own try again.
+    // held removal belongs to that one load and is dropped when it ends, however it ends, so a later load (a try again, a
+    // refresh, an add) never asks about it; after a failed load the person taps Remove again.
     private async Task BeginRemoval(PasskeyItem item)
     {
         if (!_listStale)
@@ -921,10 +921,7 @@ public sealed class PasskeyManagementViewModel : PasskeyFlowViewModel
         }
         _removeAfterLoad = item.CredentialId;
         await ReloadStaleAsync();
-        if (State != PasskeyViewState.Failed)
-        {
-            _removeAfterLoad = null;
-        }
+        _removeAfterLoad = null;
     }
 
     private Task ReloadStaleAsync()
