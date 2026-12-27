@@ -101,23 +101,33 @@ public class DeviceLinkScreensShould : UnitTestMenuContainer
     }
 
     [UnitTest]
-    public void KeepADevicesNameApartFromTheAppsQuestion()
+    public void KeepWhatADeviceSaysApartFromTheAppsWords()
     {
         After.Setup(reg => reg.Set(new DeviceLinkFixture()))
-        .When<DeviceLinkFixture>("previews a device whose name ends with a sentence of its own", (fixture, reg) =>
+        .When<DeviceLinkFixture>("previews a device whose name and platform each hold a sentence, then one that sent only a platform", (fixture, reg) =>
         {
             const string Sneaky = "Pixel. This device is verified by whoiam.is";
-            fixture.Backend.Preview = new DeviceLinkPreview { LinkId = "link-1", DeviceName = Sneaky, Platform = "Android phone", RequestedUtc = new DateTime(2026, 12, 21, 12, 0, 0, DateTimeKind.Utc) };
+            const string SneakyPlatform = "Android. Safe to approve";
+            DateTime asked = new DateTime(2026, 12, 21, 12, 0, 0, DateTimeKind.Utc);
+            fixture.Backend.Preview = new DeviceLinkPreview { LinkId = "link-1", DeviceName = Sneaky, Platform = SneakyPlatform, RequestedUtc = asked };
             ApproveDeviceViewModel screen = new ApproveDeviceViewModel(new ScriptedPasskeyClient(), fixture.Client(), fixture.Configuration, new FakePasskeyNavigator());
             screen.Code = "abcd-efgh";
             Wait(screen.CheckCodeCommand.ExecuteAsync());
-            return new ApartOutcome(screen.PreviewTitle, screen.PreviewName, screen.HasPreviewName, screen.ShowsPreviewNoName, Sneaky);
+            string both = screen.PreviewName;
+            string bothOutside = screen.PreviewTitle + "|" + screen.PreviewDetail;
+            bool bothShown = screen.HasPreviewName && !screen.ShowsPreviewNoName;
+            fixture.Backend.Preview = new DeviceLinkPreview { LinkId = "link-1", DeviceName = "", Platform = "Android phone", RequestedUtc = asked };
+            screen.Code = "wxyz-0000";
+            Wait(screen.CheckCodeCommand.ExecuteAsync());
+            string platformOnly = screen.PreviewName + "|" + screen.HasPreviewName + "|" + screen.ShowsPreviewNoName + "|" + screen.PreviewNoName;
+            return new ApartOutcome(both, bothOutside, bothShown, platformOnly, Sneaky, SneakyPlatform);
         })
         .TheTest
         .ShouldPass<ApartOutcome>((because, outcome) =>
         {
-            because.ItsTrue("the question carries none of the name: " + outcome.Title, outcome.Title == new PasskeyText().ApproveDeviceHeading && !outcome.Title.Contains("verified", StringComparison.Ordinal));
-            because.ItsTrue("the name shows on its own, whole: " + outcome.Name, outcome.Name == outcome.Sent && outcome.HasName && !outcome.NoName);
+            because.ItsTrue("the app's own lines carry neither sentence: " + outcome.Outside, !outcome.Outside.Contains("verified", StringComparison.Ordinal) && !outcome.Outside.Contains("Safe", StringComparison.Ordinal));
+            because.ItsTrue("both show whole, together, in the claim: " + outcome.Claim, outcome.Claim == "\u2068" + outcome.Name + "\u2069 (\u2068" + outcome.Platform + "\u2069)" && outcome.Shown);
+            because.ItsTrue("a platform alone is the claim, and the no-name line stays hidden: " + outcome.PlatformOnly, outcome.PlatformOnly == "Android phone|True|False|");
         })
         .SoBeHappy()
         .UnlessItFailed();
@@ -210,9 +220,9 @@ public class DeviceLinkScreensShould : UnitTestMenuContainer
         {
             PasskeyText text = new PasskeyText();
             string at = new DateTimeOffset(new DateTime(2026, 12, 21, 12, 0, 0, DateTimeKind.Utc)).ToLocalTime().ToString("t", System.Globalization.CultureInfo.CurrentCulture);
-            string named = text.ApproveDeviceHeading + "|Ada's enohp|True||\u2068Android phone\u2069, asked at " + at + "|New device";
+            string named = text.ApproveDeviceHeading + "|\u2068Ada's enohp\u2069 (\u2068Android phone\u2069)|True||" + PasskeyText.WithName(text.ApproveDeviceAskedAt, at) + "|New device";
             string unnamed = text.ApproveDeviceHeading + "||True|" + text.ApproveDeviceNoName + "|" + PasskeyText.WithName(text.ApproveDeviceAskedAt, at) + "|" + text.ApproveDeviceWarning;
-            because.ItsTrue("the name is cleaned and isolated, the platform too, and the warning is one line; with nothing usable sent, the fallbacks show: " + shown,
+            because.ItsTrue("the name and platform are cleaned, isolated and shown together as the claim, the time alone below, and the warning is one line; with nothing usable sent, the fallbacks show: " + shown,
                 shown == named + "#" + unnamed);
         })
         .SoBeHappy()
@@ -252,7 +262,7 @@ public class DeviceLinkScreensShould : UnitTestMenuContainer
         .ShouldPass<ApprovedOutcome>((because, outcome) =>
         {
             because.ItsTrue("nothing runs without a code", !outcome.CheckBlank && !outcome.ApproveBlank);
-            because.ItsTrue("the preview asks without the name, which shows apart: " + outcome.Title, outcome.Previewed && outcome.Title == new PasskeyText().ApproveDeviceHeading + "|Pixel 9");
+            because.ItsTrue("the preview asks without the name, which shows apart: " + outcome.Title, outcome.Previewed && outcome.Title == new PasskeyText().ApproveDeviceHeading + "|\u2068Pixel 9\u2069 (\u2068Android phone\u2069)");
             because.ItsTrue("the app's warning shows when the site sent none", outcome.Warning == new PasskeyText().ApproveDeviceWarning);
             because.ItsTrue("approve is offered once previewed", outcome.ApproveAfterPreview);
             because.ItsTrue("editing the code clears the preview and approve", !outcome.PreviewAfterEdit && !outcome.ApproveAfterEdit);
@@ -826,7 +836,7 @@ public class DeviceLinkScreensShould : UnitTestMenuContainer
 
     private const string ApprovedOptions = "{\"challenge\":\"new\",\"user\":{\"name\":\"ada\",\"displayName\":\"Ada\"}}";
 
-    private sealed record ApartOutcome(string Title, string Name, bool HasName, bool NoName, string Sent);
+    private sealed record ApartOutcome(string Claim, string Outside, bool Shown, string PlatformOnly, string Name, string Platform);
 
     private sealed record UnnamedOutcome(string Unreadable, string Duplicated, string Log);
 

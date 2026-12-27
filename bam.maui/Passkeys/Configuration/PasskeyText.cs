@@ -412,13 +412,14 @@ public sealed class PasskeyText
     /// <summary>Beside the device's name in the preview, presenting it as the device's own claim.</summary>
     public string ApproveDeviceCallsItself { get; set; } = "It calls itself";
 
-    /// <summary>In the preview in place of the name, when the new device sent none.</summary>
+    /// <summary>In the preview in place of the claim, when the new device sent neither a name nor a platform.</summary>
     public string ApproveDeviceNoName { get; set; } = "It didn't say what it is.";
 
-    /// <summary>Under the preview's heading.  <c>{0}</c> is the platform, <c>{1}</c> when it asked, in local time.</summary>
+    /// <summary>Not shown since bam.maui#145: the platform is the device's own claim, so it shows with the name (see <see cref="ApproveDeviceCallsItself"/>).</summary>
+    [Obsolete("The platform now shows with the device's name, apart from the app's words. Set ApproveDeviceAskedAt instead.")]
     public string ApproveDeviceDetail { get; set; } = "{0}, asked at {1}";
 
-    /// <summary>Under the preview's heading when the new device sent no platform.  <c>{0}</c> is when it asked, in local time.</summary>
+    /// <summary>Under the preview's claim.  <c>{0}</c> is when the device asked, in local time.</summary>
     public string ApproveDeviceAskedAt { get; set; } = "Asked at {0}";
 
     /// <summary>What the preview calls a device that sent no name.</summary>

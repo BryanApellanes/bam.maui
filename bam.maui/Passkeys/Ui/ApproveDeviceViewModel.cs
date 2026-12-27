@@ -73,10 +73,12 @@ public sealed class ApproveDeviceViewModel : PasskeyFlowViewModel
     public string PreviewTitle => _preview is null ? string.Empty : Text.ApproveDeviceHeading;
 
     /// <summary>
-    /// The name the device gave itself, cleaned, for the screen to show apart from its own words, after
-    /// <see cref="PasskeyText.ApproveDeviceCallsItself"/>.  Empty when it sent none (see <see cref="PreviewNoName"/>).
+    /// What the device says it is, cleaned, for the screen to show apart from its own words, after
+    /// <see cref="PasskeyText.ApproveDeviceCallsItself"/>: its name and platform, "name (platform)", as the web page
+    /// shows them, or whichever it sent.  Both are the requester's own text, so neither goes in the app's sentences.
+    /// Empty when it sent neither (see <see cref="PreviewNoName"/>).
     /// </summary>
-    public string PreviewName => DisplayText.Clean(_preview?.DeviceName) ?? string.Empty;
+    public string PreviewName => ClaimOf(_preview);
 
     /// <summary>True while a preview shows a device that gave a name.</summary>
     public bool HasPreviewName => ShowsPreview && PreviewName.Length > 0;
@@ -88,12 +90,20 @@ public sealed class ApproveDeviceViewModel : PasskeyFlowViewModel
     public bool ShowsPreviewNoName => ShowsPreview && PreviewName.Length == 0;
 
     /// <summary>The preview's platform and when it asked.</summary>
-    public string PreviewDetail => _preview is null
-        ? string.Empty
-        // The time goes in first: the platform is the new device's own text, so nothing is substituted into it.
-        : DisplayText.Clean(_preview.Platform) is string platform
-            ? PasskeyText.WithIsolatedName(Text.ApproveDeviceDetail.Replace("{1}", AskedAt(_preview), StringComparison.Ordinal), platform)
-            : PasskeyText.WithName(Text.ApproveDeviceAskedAt, AskedAt(_preview));
+    public string PreviewDetail => _preview is null ? string.Empty : PasskeyText.WithName(Text.ApproveDeviceAskedAt, AskedAt(_preview));
+
+    // Name and platform together, each isolated so a right-to-left one can't reorder the other; just one when the other
+    // is missing or the same.
+    private static string ClaimOf(DeviceLinkPreview? preview)
+    {
+        string? name = DisplayText.Clean(preview?.DeviceName);
+        string? platform = DisplayText.Clean(preview?.Platform);
+        if (name is not null && platform is not null && !string.Equals(name, platform, StringComparison.Ordinal))
+        {
+            return "\u2068" + name + "\u2069 (\u2068" + platform + "\u2069)";
+        }
+        return name ?? platform ?? string.Empty;
+    }
 
     /// <summary>The site's warning, or the app's own when the site sent none.</summary>
     public string PreviewWarning => DisplayText.Clean(_preview?.Warning) ?? Text.ApproveDeviceWarning;

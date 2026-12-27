@@ -101,7 +101,7 @@ public class SampleFixturesShould : UnitTestMenuContainer
             because.ItsTrue($"so the 127-mark name shows Z and 8 marks: {outcome.Titles[2].Length}", outcome.Titles[2].Length == 1 + DisplayText.MaxMarksPerCharacter);
             because.ItsTrue($"and the spacing-mark name too: {outcome.Titles[3].Length}", outcome.Titles[3].Length == 1 + DisplayText.MaxMarksPerCharacter);
             because.ItsTrue("and the other scripts are whole", outcome.Titles.Skip(4).SequenceEqual(outcome.Names.Skip(4)));
-            because.ItsTrue($"the preview shows the device name whole, on its own: {outcome.Question}", outcome.Question == outcome.Hebrew);
+            because.ItsTrue($"the preview shows the device name whole and isolated, with its platform: {outcome.Question}", outcome.Question == "\u2068" + outcome.Hebrew + "\u2069 (\u2068Android\u2069)");
             because.ItsTrue($"and so does the approved title: {outcome.Approved}", outcome.Approved.Contains("\u2068" + outcome.Hebrew + "\u2069", StringComparison.Ordinal));
             because.ItsTrue("approve-<key> asks about that name", outcome.ApprovalNameMatches);
         })
