@@ -36,8 +36,9 @@ internal sealed class AndroidKeystorePlatform : INativeKeyPlatform
     private const string MadeNote = "made.";
     private const string StrongBoxNote = "strongbox.";
     // KeyInfo.isInvalidatedByBiometricEnrollment answers true for a key made with setInvalidatedByBiometricEnrollment(false)
-    // (seen on the API 35 emulator, bam.maui#49), though the key survives a new enrolment; so the store notes it itself.
-    private const string AnyBiometricNote = "anybiometric.";
+    // (seen on the API 35 emulator, bam.maui#49), though the key survives a new enrolment; so the store notes the keys it
+    // binds to the enrolled set itself. A missing note reads as Biometry, the weaker claim, never the stronger one.
+    private const string CurrentSetNote = "currentset.";
 
     // KeyProperties.AUTH_DEVICE_CREDENTIAL and AUTH_BIOMETRIC_STRONG.
     private const int AuthDeviceCredential = 1;
@@ -111,7 +112,7 @@ internal sealed class AndroidKeystorePlatform : INativeKeyPlatform
             // Android 9-11 can only say "secure hardware"; a generation that asked for StrongBox and succeeded is the
             // evidence that the key is in StrongBox (Android throws StrongBoxUnavailableException otherwise).
             Note(StrongBoxNote + name, strongBox);
-            Note(AnyBiometricNote + name, policy.RequiresUserAuthentication && policy.AllowsBiometry && !policy.AllowsDevicePasscode && !policy.BoundToBiometricSet);
+            Note(CurrentSetNote + name, policy.RequiresUserAuthentication && policy.AllowsBiometry && !policy.AllowsDevicePasscode && policy.BoundToBiometricSet);
             NativeKeyMaterial material = Find(name) ?? throw new NativeKeyException(NativeKeyFailure.Other, "The new key can't be read back.");
             return material with { AttestationCertificates = attestationChallenge is null ? null : Chain(name) };
         });
@@ -211,7 +212,7 @@ internal sealed class AndroidKeystorePlatform : INativeKeyPlatform
             // leaving a live key behind a "deleted" answer.
             store.DeleteEntry(name);
             Note(StrongBoxNote + name, false);
-            Note(AnyBiometricNote + name, false);
+            Note(CurrentSetNote + name, false);
             return held;
         });
     }
@@ -321,7 +322,7 @@ internal sealed class AndroidKeystorePlatform : INativeKeyPlatform
     }
 
     // The policy as the key itself records it; every policy this store makes is told apart by these three answers, and
-    // for a biometric-only key the store's own note says whether a new enrolment leaves it usable (see AnyBiometricNote).
+    // for a biometric-only key the store's own note says whether a new enrolment invalidates it (see CurrentSetNote).
     private static DeviceKeyAccess AccessOf(KeyInfo? info, string name)
     {
         if (info is null || !info.IsUserAuthenticationRequired)
@@ -342,11 +343,7 @@ internal sealed class AndroidKeystorePlatform : INativeKeyPlatform
         }
         if (biometric)
         {
-            if (Notes().Has(AnyBiometricNote + name))
-            {
-                return DeviceKeyAccess.Biometry;
-            }
-            return info.IsInvalidatedByBiometricEnrollment ? DeviceKeyAccess.BiometryCurrentSet : DeviceKeyAccess.Biometry;
+            return Notes().Has(CurrentSetNote + name) ? DeviceKeyAccess.BiometryCurrentSet : DeviceKeyAccess.Biometry;
         }
         return DeviceKeyAccess.DevicePasscode;
     }
