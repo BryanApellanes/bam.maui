@@ -213,7 +213,15 @@ internal sealed class AndroidKeystorePlatform : INativeKeyPlatform
             }
             // Always asked: deleting an alias that isn't there is a no-op, and a keystore error throws rather than
             // leaving a live key behind a "deleted" answer.
-            store.DeleteEntry(name);
+            try
+            {
+                store.DeleteEntry(name);
+            }
+            catch (KeyStoreException) when (!OperatingSystem.IsAndroidVersionAtLeast(31) && !Aliases(Open()).Contains(name, StringComparer.Ordinal))
+            {
+                // Android 11 throws here for a key it invalidated, whose private half is already gone, though the entry
+                // is removed (seen on the API 30 emulator). Gone from a fresh listing is gone; still listed, it throws.
+            }
             Note(StrongBoxNote + name, false);
             Note(CurrentSetNote + name, false);
             return held;

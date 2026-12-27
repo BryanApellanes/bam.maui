@@ -5,6 +5,7 @@
 ### Android 6-11: a Keystore outage no longer reads as a removed key (bam.maui#49)
 
 - Before Android 12, `KeyStore.getKey` answers null when the Keystore service can't be reached, as well as when there is no key, so a healthy key the store made could read as `KeyInvalidated`. A null for a noted key is now checked again with a second lookup on a freshly loaded keystore, and the keystore must then list its keys (`LegacyKeyLookup`); one that can't is `PlatformFailure`. Android 11 reports a key it invalidated as an `UnrecoverableKeyException` with no invalidation cause, which used to read as `PlatformFailure`; before Android 12 that now gets the same checks. Android 11 also keeps listing such a key, so the list can't tell an outage from a removal, and an outage that lasts through both lookups still reads as `KeyInvalidated`.
+- Android 11 also throws `KeyStoreException` when deleting such a key, though the entry goes. Below Android 12 the delete now counts as done when a fresh listing no longer has the key, and still throws when it does.
 - The `currentset.` note is cleared before a key is made, so a crash mid-create leaves the weaker answer (`Biometry`).
 - The emulator job also runs the device-key probe on API 30.
 
