@@ -4,22 +4,27 @@ using Bam.Protocol.Accounts;
 namespace Bam.Maui.Accounts;
 
 /// <summary>
-/// Signs the chain's <c>remove-device</c> for a listed device (bam.maui#157, relay device pairing): a device that was
+/// Signs the chain's <c>remove-device</c> for another listed device (bam.maui#157, relay device pairing): a device that was
 /// added but never set up, or that the person no longer wants. This device's key signs it, with a prompt, as an add does.
-/// Save the returned profile and push the new head afterwards, as after an add.
+/// It never removes this device itself, and refuses before the prompt when it can't tell which device that is. Save the
+/// returned profile and push the new head afterwards, as after an add.
 /// </summary>
 public sealed class AccountDeviceRemoval
 {
+    private readonly IDeviceKeyStore _keys;
     private readonly AccountKeyChainAppender _appender;
     private readonly AccountKeyChainVerifier _verifier;
 
     /// <summary>Makes the removal.</summary>
+    /// <param name="keys">This device's key store, to tell this device's key from the one being removed.</param>
     /// <param name="appender">The appender that signs with this device's key.</param>
     /// <param name="verifier">The verifier for this level's chains.</param>
-    public AccountDeviceRemoval(AccountKeyChainAppender appender, AccountKeyChainVerifier verifier)
+    public AccountDeviceRemoval(IDeviceKeyStore keys, AccountKeyChainAppender appender, AccountKeyChainVerifier verifier)
     {
+        ArgumentNullException.ThrowIfNull(keys);
         ArgumentNullException.ThrowIfNull(appender);
         ArgumentNullException.ThrowIfNull(verifier);
+        _keys = keys;
         _appender = appender;
         _verifier = verifier;
     }
@@ -48,6 +53,16 @@ public sealed class AccountDeviceRemoval
         {
             return new DeviceRemoval.Rejected("This device's saved chain doesn't verify; load the profile again.");
         }
+        string? self = await ThisDeviceAsync(profile).ConfigureAwait(false);
+        if (self is null)
+        {
+            return new DeviceRemoval.Rejected("This device's key can't be read, so the removal can't be checked; nothing was signed.");
+        }
+        if (string.Equals(self, deviceFingerprint, StringComparison.Ordinal))
+        {
+            // The chain allows a key to remove itself; this flow never does: it is for another device.
+            return new DeviceRemoval.Rejected("This is the device you're using; it can't remove itself here.");
+        }
         if (!verified.State.Devices.ContainsKey(deviceFingerprint))
         {
             // Already removed, or never added: the add can be settled without signing anything.
@@ -75,6 +90,20 @@ public sealed class AccountDeviceRemoval
             AccountKeyAppendResult.DeviceKeyFailed failed => new DeviceRemoval.DeviceKeyFailed(failed.Error),
             _ => new DeviceRemoval.DeviceKeyFailed(new DeviceKeyError(DeviceKeyErrorCategory.InvalidRequest, "The appender failed without saying why."))
         };
+    }
+
+    // This device's key fingerprint, or null when the key store can't give it.
+    private async Task<string?> ThisDeviceAsync(AccountProfile profile)
+    {
+        try
+        {
+            DeviceKeyResult<DeviceKeyInfo> device = await _keys.GetAsync(profile.DeviceKey).ConfigureAwait(false);
+            return device.Succeeded && device.Value is not null && !string.IsNullOrEmpty(device.Value.Fingerprint) ? device.Value.Fingerprint : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return null;
+        }
     }
 }
 

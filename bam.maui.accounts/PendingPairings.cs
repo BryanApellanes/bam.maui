@@ -13,6 +13,9 @@ public sealed record PendingJoinRecord
     /// <summary>The record's own id, so a second join never overwrites an unresolved first one.</summary>
     public string Id { get; init; } = string.Empty;
 
+    /// <summary>The record format; the store writes its own and won't read or overwrite a newer one.</summary>
+    public int Version { get; init; }
+
     /// <summary>The account server's base address; null for a face-to-face pairing.</summary>
     public string? Endpoint { get; init; }
 
@@ -31,7 +34,7 @@ public sealed record PendingJoinRecord
     /// <summary>What this device is.</summary>
     public DeviceKind Kind { get; init; }
 
-    /// <summary>The new device key's scope and alias.</summary>
+    /// <summary>The new device key's scope.</summary>
     public string DeviceKeyScope { get; init; } = string.Empty;
 
     /// <summary>The new device key's alias.</summary>
@@ -57,6 +60,12 @@ public sealed record PendingJoinRecord
 
     /// <summary>When the person said "yes". After it, no expiry, lock or refused confirmation leads to deleting the keys.</summary>
     public DateTimeOffset? SaidYesUtc { get; init; }
+
+    /// <summary>
+    /// When this device first saw that it was added (read <c>Added</c>, or a verified chain listing it). From then on its
+    /// keys are never offered for deletion, even if the server can no longer say so after a restart.
+    /// </summary>
+    public DateTimeOffset? SawAddedUtc { get; init; }
 
     /// <summary>When the record was first saved.</summary>
     public DateTimeOffset CreatedUtc { get; init; }
@@ -140,6 +149,9 @@ public sealed record PendingAddRecord
     /// <summary>The record's own id, so a second add never overwrites an unresolved first one.</summary>
     public string Id { get; init; } = string.Empty;
 
+    /// <summary>The record format; the store writes its own and won't read or overwrite a newer one.</summary>
+    public int Version { get; init; }
+
     /// <summary>The account the device was added to.</summary>
     public string AccountId { get; init; } = string.Empty;
 
@@ -163,6 +175,18 @@ public sealed record PendingAddRecord
 
     /// <summary>Whether the person said "It's working". It clears the mark, not the link id.</summary>
     public bool Working { get; init; }
+
+    /// <summary>
+    /// When the person tapped "Remove" for this device, while the deny or the removal is still owed. A resume with this set
+    /// finishes the removal and never sends <c>Added</c> or the chain.
+    /// </summary>
+    public DateTimeOffset? RemoveRequestedUtc { get; init; }
+
+    /// <summary>The stored chain's length, set by the store when it saves the chain; the chain file must match it.</summary>
+    public long ChainLength { get; init; }
+
+    /// <summary>The stored chain's head hash, set by the store when it saves the chain; the chain file must match it.</summary>
+    public string ChainHead { get; init; } = string.Empty;
 
     /// <summary>When the record was first saved.</summary>
     public DateTimeOffset CreatedUtc { get; init; }
