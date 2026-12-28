@@ -88,6 +88,9 @@ internal sealed class HardwareLikeStore : IDeviceKeyStore, IDisposable
 
     private readonly Dictionary<DeviceKeyId, DeviceKeyAttestation> _attestations = new Dictionary<DeviceKeyId, DeviceKeyAttestation>();
 
+    /// <summary>Every key this store made, deleted or not.</summary>
+    public IReadOnlyList<DeviceKeyId> Made => _access.Keys.ToList();
+
     public TaskCompletionSource<bool>? SignGate { get; set; }
 
     public TaskCompletionSource<bool> SignWaiting { get; } = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
