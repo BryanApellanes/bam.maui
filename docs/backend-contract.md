@@ -337,3 +337,26 @@ Device linking runs over `IDeviceLinkBackend`. With your own `IPasskeyBackend`, 
 
 - [HTTP backend](../bam.maui/README.md#http-backend) and [Errors](../bam.maui/README.md#errors) in the library reference.
 - [Troubleshooting](troubleshooting.md), for what each category looks like on screen.
+
+## The pairing mailbox (bam.maui#156)
+bam.maui.accounts' `RelayPairingTransport` uses these routes, all POST under `account/devices/link/pair/`, with JSON bodies, nothing in the URL, and the `X-Bam-Account` header. The server half is bam.useraccounts#213, which agreed this shape. Enum values go out as names.
+
+| Route | Who | Body |
+|---|---|---|
+| `approver/post`, `approver/read` | the signed-in existing device | `linkId`, `slot`, and `text` on a post |
+| `requester/post`, `requester/read` | the new device, anonymous | `linkId`, `secret`, `slot`, and `text` on a post |
+| `requester/confirm` | the new device | `linkId`, `secret` |
+| `approver/end`, `requester/end` | either side | `linkId` (and `secret` for the new device), `reason` |
+
+- **Slots,** in order: `Invite`, `Commitment`, `Challenge`, `Reveal`, `Added`, `Chain`.
+- **Every route returns the state:** `phase` (`Open`, `Paired` or `Ended`), `endReason`, `endedBy` (`Approver`, `Requester` or `Link`), `addedUtc`, `deniedUtc`, and `text` on reads.
+  - "Not yet" is `Open` with no `text`.
+  - The client accepts only names for `phase`, `endReason` and `endedBy`, and treats anything else as `InvalidResponse`.
+- **Refusals** carry `error`: `DeviceLinkCodeInvalid`, `PairingDisabled`, `PairingSlotTaken`, `PairingOutOfOrder`, `PairingTooLarge`, `PairingWindowClosed`, `PairingAlreadyAdded`, `DeviceLinkDenied` or `RateLimited`.
+  - The client reads again through `RateLimited` (a 429 without a code is read the same way), an unreachable server, a body that drops or stalls, a call over `RelayPairingOptions.Timeout` (30 s), and a 502, 503 or 504 without a code, which is what a gateway answers while the account server restarts.
+  - Any other refusal stops the call with its code. A refusal without a usable code stops with `Http<status>`.
+  - A read that finds the pairing `Paired` with no text stops with the client's own `PairingAlreadyPaired`: the slots are deleted at the confirmation, so the text can't arrive.
+  - The client ignores a refusal whose `error` is one of its own codes (`Unreachable`, `InvalidResponse`, `PairingAlreadyPaired`) and goes by the status, so a refusal can't make a wait read forever.
+- **A post that ends `Unreachable` has an unknown outcome.** A timeout or a 502/504 can arrive after the server stored the text. The client posts the same text again. The server answers a re-post of identical text to a slot it already holds as a success (agreed on bam.useraccounts#213). `PairingSlotTaken` means the slot holds different text. So bam.maui#157 keeps each message it sent and re-sends it unchanged, never a new one.
+- **Added is known** once an answer carries `addedUtc`, or once the new device reads the `Added` or `Chain` text, or once the existing device has posted either and the server took it (a post answered with an end wasn't stored and doesn't count). Either slot is written only after `add-device` is signed. An end after that reports `AfterAdded`, even when a later answer leaves `addedUtc` out.
+- **`RelayPairingOptions`** values must be positive. The transport refuses a zero or negative interval, timeout or size.
