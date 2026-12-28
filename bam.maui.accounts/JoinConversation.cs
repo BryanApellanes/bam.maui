@@ -8,6 +8,19 @@ namespace Bam.Maui.Accounts;
 /// <param name="Code">The code to compare with the one typed on the other device, once the reveal is ready; null before.</param>
 public sealed record JoinShown(string AccountName, string? Code);
 
+/// <summary>How long a <see cref="JoinConversation"/> waits, and how often it re-sends.</summary>
+public sealed class JoinConversationOptions
+{
+    /// <summary>
+    /// The longest any one wait or send may take, re-sends included: the pairing window by default (bam.maui#117). A wait
+    /// that reaches it answers as an unreachable server would, so the screen gets a step instead of waiting for ever.
+    /// </summary>
+    public TimeSpan WaitLimit { get; set; } = TimeSpan.FromMinutes(10);
+
+    /// <summary>How long to wait before sending the same text again after the server couldn't be reached or asked it to slow down.</summary>
+    public TimeSpan RetryInterval { get; set; } = TimeSpan.FromSeconds(3);
+}
+
 /// <summary>Where a <see cref="JoinConversation"/> stopped, and what the screen asks next.</summary>
 public abstract record JoinStep
 {
@@ -35,7 +48,10 @@ public abstract record JoinStep
     /// <param name="End">What the server said.</param>
     public sealed record FinishedWithoutPasskey(AccountProfile Profile, PairingEnd End) : JoinStep;
 
-    /// <summary>The profile is saved, but the confirmation couldn't be sent yet. <see cref="JoinConversation.ResumeAsync"/> sends it.</summary>
+    /// <summary>
+    /// The profile is saved, but the confirmation couldn't be sent yet. <see cref="JoinConversation.ResumeAsync"/> (or
+    /// <see cref="JoinConversation.ConfirmAsync"/> on the same conversation) sends it.
+    /// </summary>
     /// <param name="Profile">The saved profile.</param>
     /// <param name="Reason">Why it couldn't be sent.</param>
     public sealed record ConfirmOwed(AccountProfile Profile, string Reason) : JoinStep;
@@ -68,7 +84,10 @@ public abstract record JoinStep
     /// a link it doesn't know). Nothing was ended, and nothing kept was deleted; try <see cref="JoinConversation.ResumeAsync"/> later.
     /// </summary>
     /// <param name="Reason">Why.</param>
-    /// <param name="KeysDeleted">True only before the reveal was stored, when the keys can't be on any chain yet.</param>
+    /// <param name="KeysDeleted">
+    /// True only before the reveal was stored, when the keys can't be on any chain yet: nothing is left to resume, so start
+    /// a new join with a new conversation.
+    /// </param>
     public sealed record Unavailable(string Reason, bool KeysDeleted) : JoinStep;
 }
 
@@ -87,12 +106,19 @@ public abstract record JoinStep
 /// </summary>
 public sealed class JoinConversation
 {
+    /// <summary>The account server's code for a confirmation on a link the existing device denied: final, never retried.</summary>
+    public const string LinkDeniedCode = "DeviceLinkDenied";
+
+    /// <summary>The account server's code for a confirmation after the pairing window and its grace: final, never retried.</summary>
+    public const string WindowClosedCode = "PairingWindowClosed";
+
     private readonly DevicePairing _pairing;
     private readonly IJoinTransport _transport;
     private readonly IPendingJoinStore _joins;
     private readonly IProfileVault _vault;
     private readonly RelayPairingLink? _link;
     private readonly TimeProvider _time;
+    private readonly JoinConversationOptions _options;
     private readonly SemaphoreSlim _gate = new SemaphoreSlim(1, 1);
 
     private PendingJoin? _pending;
@@ -109,7 +135,9 @@ public sealed class JoinConversation
     /// <param name="vault">Where the profile is saved on "yes".</param>
     /// <param name="link">The relay link, kept in the stored join so a restart can reach the mailbox again; null face to face.</param>
     /// <param name="time">The clock; the system clock by default.</param>
-    public JoinConversation(DevicePairing pairing, IJoinTransport transport, IPendingJoinStore joins, IProfileVault vault, RelayPairingLink? link = null, TimeProvider? time = null)
+    /// <param name="options">How long to wait and how often to re-send; the defaults when null.</param>
+    public JoinConversation(DevicePairing pairing, IJoinTransport transport, IPendingJoinStore joins, IProfileVault vault, RelayPairingLink? link = null, TimeProvider? time = null,
+        JoinConversationOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(pairing);
         ArgumentNullException.ThrowIfNull(transport);
@@ -121,6 +149,11 @@ public sealed class JoinConversation
         _vault = vault;
         _link = link;
         _time = time ?? TimeProvider.System;
+        _options = options ?? new JoinConversationOptions();
+        if (_options.WaitLimit <= TimeSpan.Zero || _options.RetryInterval <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), "The wait limit and the retry interval must be positive.");
+        }
     }
 
     /// <summary>The stored join this conversation runs, once the reveal is ready; null before.</summary>
@@ -149,7 +182,11 @@ public sealed class JoinConversation
         return SerializedAsync(token => ResumeCoreAsync(record, shown, token), cancellationToken);
     }
 
-    /// <summary>The person's answer to "Does your other device say it added this one?". "Yes" is final; "no" asks once more before anything is deleted.</summary>
+    /// <summary>
+    /// The person's answer to "Does your other device say it added this one?", once a chain listing this device arrived.
+    /// "Yes" is final: it saves the profile, then marks the stored join, then sends the confirmation (after a "yes", this
+    /// only sends the confirmation again). "No" asks once more before anything is deleted.
+    /// </summary>
     /// <param name="yes">The answer.</param>
     /// <param name="cancellationToken">Stops waiting for the confirmation; the profile is already saved by then.</param>
     /// <returns>Where it stopped.</returns>
@@ -174,8 +211,37 @@ public sealed class JoinConversation
     /// <returns>Where it stopped.</returns>
     public Task<JoinStep> CancelAsync(CancellationToken cancellationToken = default)
     {
-        Volatile.Read(ref _running)?.Cancel();
+        try
+        {
+            Volatile.Read(ref _running)?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // The running call has just finished.
+        }
         return SerializedAsync(CancelCoreAsync, cancellationToken);
+    }
+
+    /// <summary>
+    /// The chain the other device showed as text, when the relay couldn't carry it (bam.maui#117). A wait still running
+    /// stops first. A chain that lists this device leads to <see cref="JoinStep.Ready"/>, and the confirmation still goes
+    /// over this conversation's transport; any other text changes nothing (<see cref="JoinStep.Failed"/>).
+    /// </summary>
+    /// <param name="text">The chain message text.</param>
+    /// <param name="cancellationToken">Unused while reading; kept for the call's shape.</param>
+    /// <returns>Where it stopped.</returns>
+    public Task<JoinStep> UseChainTextAsync(string text, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        try
+        {
+            Volatile.Read(ref _running)?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // The running call has just finished.
+        }
+        return SerializedAsync(_ => UseChainTextCoreAsync(text), cancellationToken);
     }
 
     private async Task<JoinStep> SerializedAsync(Func<CancellationToken, Task<JoinStep>> action, CancellationToken cancellationToken)
@@ -210,7 +276,7 @@ public sealed class JoinConversation
         PairingReceipt inviteReceipt;
         try
         {
-            inviteReceipt = await _transport.ReceiveInviteAsync(cancellationToken).ConfigureAwait(false);
+            inviteReceipt = await WaitAsync(_transport.ReceiveInviteAsync, cancellationToken).ConfigureAwait(false);
         }
         catch (PairingTransportException ex)
         {
@@ -246,12 +312,12 @@ public sealed class JoinConversation
         // failure deletes the keys.
         try
         {
-            PairingEnd? committed = await _transport.SendCommitmentAsync(started.Commitment.ToText(), cancellationToken).ConfigureAwait(false);
+            PairingEnd? committed = await SendAsync(token => _transport.SendCommitmentAsync(started.Commitment.ToText(), token), cancellationToken).ConfigureAwait(false);
             if (committed is not null)
             {
                 return new JoinStep.Ended(committed, await DeleteBeforeRevealAsync().ConfigureAwait(false));
             }
-            PairingReceipt challengeReceipt = await _transport.ReceiveChallengeAsync(cancellationToken).ConfigureAwait(false);
+            PairingReceipt challengeReceipt = await WaitAsync(_transport.ReceiveChallengeAsync, cancellationToken).ConfigureAwait(false);
             if (challengeReceipt.End is not null)
             {
                 return new JoinStep.Ended(challengeReceipt.End, await DeleteBeforeRevealAsync().ConfigureAwait(false));
@@ -278,7 +344,11 @@ public sealed class JoinConversation
         }
         catch (PairingTransportException ex)
         {
-            return new JoinStep.Unavailable(ex.Message, await DeleteBeforeRevealAsync().ConfigureAwait(false));
+            // Re-sends and waits ran to the limit. Nothing was stored, so the keys go, and the other device is told if it
+            // can be reached.
+            bool deleted = await DeleteBeforeRevealAsync().ConfigureAwait(false);
+            await EndQuietlyAsync(PairingEndReason.TimedOut, CancellationToken.None).ConfigureAwait(false);
+            return new JoinStep.Unavailable(ex.Message + " The join stopped; start again.", deleted);
         }
         catch (OperationCanceledException)
         {
@@ -333,30 +403,19 @@ public sealed class JoinConversation
         PendingJoinRecord record = _record!;
         try
         {
-            PairingEnd? revealEnd = await _transport.SendRevealAsync(record.Reveal, cancellationToken).ConfigureAwait(false);
+            PairingEnd? revealEnd = await SendAsync(token => _transport.SendRevealAsync(record.Reveal, token), cancellationToken).ConfigureAwait(false);
             if (revealEnd is not null)
             {
                 return await EndedAfterRevealAsync(revealEnd).ConfigureAwait(false);
             }
-            PairingReceipt chainReceipt = await _transport.ReceiveChainAsync(cancellationToken).ConfigureAwait(false);
+            PairingReceipt chainReceipt = await WaitAsync(_transport.ReceiveChainAsync, cancellationToken).ConfigureAwait(false);
             if (chainReceipt.End is not null)
             {
                 return await EndedAfterRevealAsync(chainReceipt.End).ConfigureAwait(false);
             }
-            if (!ChainMessage.TryParse(chainReceipt.Text, out AccountKeyChain? chain) || chain is null)
+            if (!ChainMessage.TryParse(chainReceipt.Text, out AccountKeyChain? chain) || chain is null || !await AcceptChainAsync(chain).ConfigureAwait(false))
             {
                 return AskAfterBadChain();
-            }
-            JoinCompletion completion = _pairing.CompleteJoin(pending, chain);
-            if (completion is not JoinCompletion.Joined joined)
-            {
-                return AskAfterBadChain();
-            }
-            _joined = joined.Profile;
-            if (_record!.SawAddedUtc is null)
-            {
-                _record = _record with { SawAddedUtc = _time.GetUtcNow() };
-                await SaveRecordQuietlyAsync().ConfigureAwait(false);
             }
             return new JoinStep.Ready(AccountShortName.Format(pending.Invite.AccountId), record.Code);
         }
@@ -366,18 +425,61 @@ public sealed class JoinConversation
         }
     }
 
+    // Keeps a chain that verifies, is this account's and lists this device, and marks the stored join as added.
+    private async Task<bool> AcceptChainAsync(AccountKeyChain chain)
+    {
+        if (_pairing.CompleteJoin(_pending!, chain) is not JoinCompletion.Joined joined)
+        {
+            return false;
+        }
+        _joined = joined.Profile;
+        await MarkSawAddedAsync().ConfigureAwait(false);
+        return true;
+    }
+
+    private async Task<JoinStep> UseChainTextCoreAsync(string text)
+    {
+        if (_pending is null || _record is null || _keysDeleted)
+        {
+            throw new InvalidOperationException("There is no stored join to finish.");
+        }
+        if (_record.SaidYesUtc is not null && _joined is not null)
+        {
+            return new JoinStep.ConfirmOwed(_joined, "The confirmation hasn't been sent yet.");
+        }
+        if (!ChainMessage.TryParse(text, out AccountKeyChain? chain) || chain is null || !await AcceptChainAsync(chain).ConfigureAwait(false))
+        {
+            // Typed or scanned text that isn't the chain for this join changes nothing.
+            return new JoinStep.Failed("That isn't the account's chain listing this device. Check the text on the other device.", false);
+        }
+        return new JoinStep.Ready(AccountShortName.Format(_pending.Invite.AccountId), _record.Code);
+    }
+
     private async Task<JoinStep> ConfirmCoreAsync(bool yes, CancellationToken cancellationToken)
     {
-        if (_step is not JoinStep.Ready || _joined is null || _record is null)
+        if (_joined is null || _record is null || _keysDeleted)
         {
             throw new InvalidOperationException("There is no added device to confirm; wait for the chain first.");
+        }
+        if (_record.SaidYesUtc is not null)
+        {
+            // Already "yes": only the confirmation is owed.
+            return await SendConfirmAsync(_joined, cancellationToken).ConfigureAwait(false);
         }
         if (!yes)
         {
             return new JoinStep.AskDelete(AccountShortName.Format(_joined.AccountId), true, null);
         }
         // The profile, then the mark: a stop between them leaves a saved profile, which a resume reads as "yes".
-        await _vault.SaveAsync(_joined).ConfigureAwait(false);
+        try
+        {
+            await _vault.SaveAsync(_joined).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            // Nothing is marked, so the question stands; ask it again.
+            return new JoinStep.Unavailable("The profile couldn't be saved, so nothing changed. Try again.", false);
+        }
         _record = _record with { SaidYesUtc = _time.GetUtcNow() };
         await SaveRecordQuietlyAsync().ConfigureAwait(false);
         return await SendConfirmAsync(_joined, cancellationToken).ConfigureAwait(false);
@@ -388,11 +490,19 @@ public sealed class JoinConversation
         PairingEnd? refused;
         try
         {
-            refused = await _transport.ConfirmAsync(cancellationToken).ConfigureAwait(false);
+            refused = await WaitAsync(_transport.ConfirmAsync, cancellationToken).ConfigureAwait(false);
+        }
+        catch (PairingTransportException ex) when (ex.Code is LinkDeniedCode or WindowClosedCode)
+        {
+            // Refused for good: the existing device denied the link after adding this one, or the window and its grace
+            // have passed. The device stays added; nothing is left to send.
+            await RemoveRecordQuietlyAsync().ConfigureAwait(false);
+            PairingEndReason reason = ex.Code == LinkDeniedCode ? PairingEndReason.Denied : PairingEndReason.Expired;
+            return new JoinStep.FinishedWithoutPasskey(profile, new PairingEnd(reason, PairingSide.Link, false, true));
         }
         catch (PairingTransportException ex)
         {
-            // The record stays, marked "yes", so a resume sends the confirmation again.
+            // Unreachable, rate limited or anything else: the record stays, marked "yes", so the confirmation is sent again.
             return new JoinStep.ConfirmOwed(profile, ex.Message);
         }
         // Accepted, or refused for good (denied, or the window and grace have passed): either way nothing is left to send.
@@ -412,7 +522,16 @@ public sealed class JoinConversation
         }
         // After an end that may have come after the other device signed, a saved profile that lists this device keeps
         // the keys. After the person's "no", their answer stands.
-        AccountKeyChain? latest = ask.AfterNo ? null : await LatestChainAsync().ConfigureAwait(false);
+        AccountKeyChain? latest = null;
+        if (!ask.AfterNo)
+        {
+            ChainCheck check = await LatestChainAsync().ConfigureAwait(false);
+            if (!check.Checked)
+            {
+                return new JoinStep.Failed("This device couldn't check its saved profiles, so its keys are kept. Try again.", false);
+            }
+            latest = check.Chain;
+        }
         bool deleted = await _pairing.CancelJoinAsync(_pending, latest).ConfigureAwait(false);
         _keysDeleted = deleted;
         if (!deleted)
@@ -425,7 +544,7 @@ public sealed class JoinConversation
         {
             try
             {
-                end = await _transport.EndAsync(PairingEndReason.NotAdded, cancellationToken).ConfigureAwait(false);
+                end = await WaitAsync(token => _transport.EndAsync(PairingEndReason.NotAdded, token), cancellationToken).ConfigureAwait(false);
             }
             catch (PairingTransportException)
             {
@@ -437,10 +556,22 @@ public sealed class JoinConversation
 
     private async Task<JoinStep> CancelCoreAsync(CancellationToken cancellationToken)
     {
-        if (_record?.SaidYesUtc is not null || _step is JoinStep.Ready || _step is JoinStep.Finished or JoinStep.FinishedWithoutPasskey or JoinStep.ConfirmOwed)
+        if (_step is JoinStep.Finished or JoinStep.FinishedWithoutPasskey || (_step is JoinStep.Ended or JoinStep.Failed && _keysDeleted))
         {
-            // The chain listed this device, or the person said "yes": a cancel changes nothing.
-            return _step!;
+            return _step;
+        }
+        if (_record?.SaidYesUtc is not null || _record?.SawAddedUtc is not null)
+        {
+            // This device knows it was added: a cancel sends no end and changes nothing. It goes back to where it was.
+            if (_joined is not null && _record.SaidYesUtc is not null)
+            {
+                return new JoinStep.ConfirmOwed(_joined, "The confirmation hasn't been sent yet.");
+            }
+            if (_joined is not null)
+            {
+                return new JoinStep.Ready(AccountShortName.Format(_joined.AccountId), _record.Code);
+            }
+            return new JoinStep.Unavailable("This device was added, so nothing was ended. Resume to read the chain.", false);
         }
         if (_pending is null || _keysDeleted)
         {
@@ -483,7 +614,13 @@ public sealed class JoinConversation
 
     private async Task<JoinStep> DeleteAfterApproverEndAsync(PairingEnd end)
     {
-        bool deleted = await _pairing.CancelJoinAsync(_pending!, await LatestChainAsync().ConfigureAwait(false)).ConfigureAwait(false);
+        ChainCheck check = await LatestChainAsync().ConfigureAwait(false);
+        if (!check.Checked)
+        {
+            // The saved profile couldn't be read: keep the keys and ask instead.
+            return new JoinStep.AskDelete(AccountShortName.Format(_pending!.Invite.AccountId), false, end);
+        }
+        bool deleted = await _pairing.CancelJoinAsync(_pending!, check.Chain).ConfigureAwait(false);
         _keysDeleted = deleted;
         if (deleted)
         {
@@ -524,7 +661,7 @@ public sealed class JoinConversation
     {
         try
         {
-            return await _transport.EndAsync(reason, cancellationToken).ConfigureAwait(false);
+            return await WaitAsync(token => _transport.EndAsync(reason, token), cancellationToken).ConfigureAwait(false);
         }
         catch (PairingTransportException)
         {
@@ -532,11 +669,54 @@ public sealed class JoinConversation
         }
     }
 
-    private async Task<AccountKeyChain?> LatestChainAsync()
+    // The latest chain this device holds for the account: a saved profile's, else the one received. Not checked when the
+    // saved profile exists but can't be read, since it may list this device.
+    private async Task<ChainCheck> LatestChainAsync()
     {
         ProfileLoad load = await _vault.LoadAsync(_pending!.Invite.AccountId).ConfigureAwait(false);
-        return load is ProfileLoad.Found found ? found.Profile.Chain : _joined?.Chain;
+        return load switch
+        {
+            ProfileLoad.Found found => new ChainCheck(true, found.Profile.Chain),
+            ProfileLoad.NotFound => new ChainCheck(true, _joined?.Chain),
+            _ => new ChainCheck(false, null),
+        };
     }
+
+    private sealed record ChainCheck(bool Checked, AccountKeyChain? Chain);
+
+    // Runs one wait, bounded by the wait limit. Reaching the limit answers as an unreachable server would, so each caller
+    // turns it into a step under the same rules.
+    private async Task<T> WaitAsync<T>(Func<CancellationToken, Task<T>> wait, CancellationToken cancellationToken)
+    {
+        using CancellationTokenSource deadline = new CancellationTokenSource(_options.WaitLimit, _time);
+        using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
+        try
+        {
+            return await wait(linked.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            throw new PairingTransportException(RelayPairingTransport.Unreachable, "The other side didn't answer in time.");
+        }
+    }
+
+    // Sends one message, re-sending the same text after an unreachable or rate-limited answer (the server takes the same
+    // text twice), until the wait limit.
+    private Task<PairingEnd?> SendAsync(Func<CancellationToken, Task<PairingEnd?>> send, CancellationToken cancellationToken)
+        => WaitAsync(async token =>
+        {
+            while (true)
+            {
+                try
+                {
+                    return await send(token).ConfigureAwait(false);
+                }
+                catch (PairingTransportException ex) when (ex.Code is RelayPairingTransport.Unreachable or RelayPairingTransport.RateLimited)
+                {
+                    await Task.Delay(_options.RetryInterval, _time, token).ConfigureAwait(false);
+                }
+            }
+        }, cancellationToken);
 
     private async Task MarkSawAddedAsync()
     {

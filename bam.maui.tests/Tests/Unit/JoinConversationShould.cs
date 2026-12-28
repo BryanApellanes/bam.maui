@@ -251,6 +251,182 @@ public class JoinConversationShould : UnitTestMenuContainer
         .UnlessItFailed();
     }
 
+    [UnitTest]
+    public void BoundEveryWaitAndResendWhatWasLost()
+    {
+        When.A<JoinConversationShould>("says yes offline, loses its commitment twice, never gets it through, and waits for a chain that doesn't come", () => this, _ =>
+        {
+            using Devices offline = new Devices();
+            Joiner sayingYes = offline.Joiner(null, TimeSpan.FromMilliseconds(400));
+            Shown shown = new Shown();
+            Task<JoinStep> join = sayingYes.Conversation.RunAsync(DeviceKind.Phone, null, shown);
+            offline.ApproveAsync(shown, ApproveUntil.Chain).GetAwaiter().GetResult();
+            join.GetAwaiter().GetResult();
+            offline.Box.Stall = step => step == "confirm";
+            JoinStep owed = sayingYes.Conversation.ConfirmAsync(true).GetAwaiter().GetResult();
+            JoinStep cancelledWhileOwed = sayingYes.Conversation.CancelAsync().GetAwaiter().GetResult();
+            offline.Box.Stall = null;
+            JoinStep sentLater = sayingYes.Conversation.ConfirmAsync(true).GetAwaiter().GetResult();
+
+            using Devices dropped = new Devices();
+            dropped.Box.Fail = step => step == "commitment" && dropped.Box.CommitmentPosts <= 2;
+            Joiner resending = dropped.Joiner();
+            Shown droppedShown = new Shown();
+            Task<JoinStep> droppedJoin = resending.Conversation.RunAsync(DeviceKind.Phone, null, droppedShown);
+            dropped.ApproveAsync(droppedShown, ApproveUntil.Chain).GetAwaiter().GetResult();
+            JoinStep readyAfterResends = droppedJoin.GetAwaiter().GetResult();
+
+            using Devices lost = new Devices();
+            lost.Box.Fail = step => step == "commitment";
+            Joiner givingUp = lost.Joiner(null, TimeSpan.FromMilliseconds(300));
+            Task<JoinStep> lostJoin = givingUp.Conversation.RunAsync(DeviceKind.Phone);
+            lost.Box.Approver.SendInviteAsync(lost.Invite()).GetAwaiter().GetResult();
+            JoinStep gaveUp = lostJoin.GetAwaiter().GetResult();
+
+            using Devices silent = new Devices();
+            silent.Box.Stall = step => step == "chain";
+            Joiner waiting = silent.Joiner(null, TimeSpan.FromMilliseconds(400));
+            Task<JoinStep> silentJoin = waiting.Conversation.RunAsync(DeviceKind.Phone);
+            silent.ApproveAsync(new Shown(), ApproveUntil.Reveal).GetAwaiter().GetResult();
+            JoinStep stopped = silentJoin.GetAwaiter().GetResult();
+            return new BoundOutcome(owed, cancelledWhileOwed, offline.Box.EndReason, sentLater, offline.Box.Confirmed, readyAfterResends, dropped.Box.CommitmentPosts,
+                gaveUp, lost.AnyKeys(givingUp), lost.Box.EndReason, stopped, silent.HasKeys(waiting), waiting.Joins.ListAsync().GetAwaiter().GetResult().Count);
+        })
+        .TheTest
+        .ShouldPass<BoundOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("a yes while the server can't be reached returns once the wait limit passes: " + outcome.Owed, outcome.Owed is JoinStep.ConfirmOwed);
+            because.ItsTrue("a cancel then sends no end and still answers: " + outcome.CancelledWhileOwed, outcome.CancelledWhileOwed is JoinStep.ConfirmOwed && outcome.OfflineEnd is null);
+            because.ItsTrue("and the confirmation goes once the server answers: " + outcome.SentLater, outcome.SentLater is JoinStep.Finished && outcome.OfflineConfirmed);
+            because.ItsTrue("a commitment lost twice is sent again, unchanged, and the join goes on: " + outcome.ReadyAfterResends, outcome.ReadyAfterResends is JoinStep.Ready && outcome.CommitmentPosts == 3);
+            because.ItsTrue("a commitment that never gets through stops the join, deletes the keys and tells the other device: " + outcome.GaveUp,
+                outcome.GaveUp is JoinStep.Unavailable { KeysDeleted: true } && !outcome.LostKeysLeft && outcome.LostEnd == PairingEndReason.TimedOut);
+            because.ItsTrue("a chain that doesn't come stops waiting, and keeps the keys and the stored join: " + outcome.Stopped,
+                outcome.Stopped is JoinStep.Unavailable { KeysDeleted: false } && outcome.SilentKeysKept && outcome.SilentStored == 1);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void KeepAnAddedPairingOpenAndTakeTheChainAsText()
+    {
+        When.A<JoinConversationShould>("backs out of a no, cancels a resumed wait, and takes the chain as text over the relay", () => this, _ =>
+        {
+            using Devices backing = new Devices();
+            Joiner joiner = backing.Joiner();
+            Shown shown = new Shown();
+            Task<JoinStep> join = joiner.Conversation.RunAsync(DeviceKind.Phone, null, shown);
+            backing.ApproveAsync(shown, ApproveUntil.Chain).GetAwaiter().GetResult();
+            join.GetAwaiter().GetResult();
+            JoinStep askedAfterNo = joiner.Conversation.ConfirmAsync(false).GetAwaiter().GetResult();
+            JoinStep backedOut = joiner.Conversation.CancelAsync().GetAwaiter().GetResult();
+            PairingEndReason? endAfterBackOut = backing.Box.EndReason;
+            backing.Box.Stall = step => step == "chain";
+            Joiner restarted = backing.Joiner(joiner, TimeSpan.FromMilliseconds(300));
+            JoinStep resumedWait = restarted.Conversation.ResumeAsync(joiner.Joins.ListAsync().GetAwaiter().GetResult().Single()).GetAwaiter().GetResult();
+            JoinStep cancelledResume = restarted.Conversation.CancelAsync().GetAwaiter().GetResult();
+            backing.Box.Stall = null;
+            JoinStep yes = joiner.Conversation.ConfirmAsync(true).GetAwaiter().GetResult();
+
+            using Devices text = new Devices();
+            Joiner reading = text.Joiner();
+            Shown textShown = new Shown();
+            Task<JoinStep> textJoin = reading.Conversation.RunAsync(DeviceKind.Phone, null, textShown);
+            Approved approved = text.ApproveAsync(textShown, ApproveUntil.Added).GetAwaiter().GetResult();
+            WaitUntil(() => text.Box.RevealPosts == 1);
+            JoinStep wrongText = reading.Conversation.UseChainTextAsync("not a chain").GetAwaiter().GetResult();
+            JoinStep stoppedForText = textJoin.GetAwaiter().GetResult();
+            JoinStep readyFromText = reading.Conversation.UseChainTextAsync(ChainMessage.ToText(approved.Chain!)).GetAwaiter().GetResult();
+            JoinStep finishedOverRelay = reading.Conversation.ConfirmAsync(true).GetAwaiter().GetResult();
+            return new OpenOutcome(askedAfterNo, backedOut, endAfterBackOut, resumedWait, cancelledResume, backing.Box.EndReason, yes, backing.Box.Confirmed,
+                wrongText, stoppedForText, text.HasKeys(reading), readyFromText, finishedOverRelay, text.Box.Confirmed);
+        })
+        .TheTest
+        .ShouldPass<OpenOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("a cancel after a no goes back to the question and ends nothing: " + outcome.BackedOut,
+                outcome.AskedAfterNo is JoinStep.AskDelete { AfterNo: true } && outcome.BackedOut is JoinStep.Ready && outcome.EndAfterBackOut is null);
+            because.ItsTrue("a cancel of a resumed wait on an added device ends nothing: " + outcome.ResumedWait + " / " + outcome.CancelledResume,
+                outcome.ResumedWait is JoinStep.Unavailable && outcome.CancelledResume is JoinStep.Unavailable { KeysDeleted: false } && outcome.EndAfterResume is null);
+            because.ItsTrue("so yes still finishes: " + outcome.Yes, outcome.Yes is JoinStep.Finished && outcome.BackingConfirmed);
+            because.ItsTrue("text that isn't the chain changes nothing: " + outcome.WrongText, outcome.WrongText is JoinStep.Failed { KeysDeleted: false } && outcome.TextKeysKept);
+            because.ItsTrue("the chain as text stops the relay wait and leads to the question: " + outcome.ReadyFromText,
+                outcome.StoppedForText is JoinStep.Unavailable && outcome.ReadyFromText is JoinStep.Ready);
+            because.ItsTrue("and the confirmation still goes over the relay: " + outcome.FinishedOverRelay, outcome.FinishedOverRelay is JoinStep.Finished && outcome.TextConfirmed);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void PinEverySafetyRule()
+    {
+        When.A<JoinConversationShould>("gets a chain that doesn't list it, a bad invite, failed keys, a failed save and an unreadable vault", () => this, _ =>
+        {
+            using Devices swapped = new Devices();
+            Joiner swappedJoiner = swapped.Joiner();
+            Shown shown = new Shown();
+            Task<JoinStep> swappedJoin = swappedJoiner.Conversation.RunAsync(DeviceKind.Phone, null, shown);
+            swapped.ApproveAsync(shown, ApproveUntil.Added).GetAwaiter().GetResult();
+            swapped.Box.Approver.SendChainAsync(ChainMessage.ToText(swapped.Origin.Chain)).GetAwaiter().GetResult();
+            JoinStep askedForSwapped = swappedJoin.GetAwaiter().GetResult();
+
+            using Devices badInvite = new Devices();
+            Joiner badJoiner = badInvite.Joiner();
+            Task<JoinStep> badJoin = badJoiner.Conversation.RunAsync(DeviceKind.Phone);
+            badInvite.Box.Approver.SendInviteAsync("not an invite").GetAwaiter().GetResult();
+            JoinStep refusedInvite = badJoin.GetAwaiter().GetResult();
+
+            using Devices noKeys = new Devices();
+            noKeys.Second.FailCreateNumber = 1;
+            Joiner keyless = noKeys.Joiner();
+            Task<JoinStep> keylessJoin = keyless.Conversation.RunAsync(DeviceKind.Phone);
+            noKeys.Box.Approver.SendInviteAsync(noKeys.Invite()).GetAwaiter().GetResult();
+            JoinStep keysFailed = keylessJoin.GetAwaiter().GetResult();
+
+            using Devices failedSave = new Devices();
+            Joiner saving = failedSave.Joiner();
+            Shown saveShown = new Shown();
+            Task<JoinStep> saveJoin = saving.Conversation.RunAsync(DeviceKind.Phone, null, saveShown);
+            failedSave.ApproveAsync(saveShown, ApproveUntil.Chain).GetAwaiter().GetResult();
+            saveJoin.GetAwaiter().GetResult();
+            saving.Vault.FailSave = true;
+            JoinStep notSaved = saving.Conversation.ConfirmAsync(true).GetAwaiter().GetResult();
+            bool markedWithoutProfile = saving.Joins.ListAsync().GetAwaiter().GetResult().Single().SaidYesUtc is not null;
+            saving.Vault.FailSave = false;
+            JoinStep savedOnRetry = saving.Conversation.ConfirmAsync(true).GetAwaiter().GetResult();
+
+            using Devices locked = new Devices();
+            locked.Box.Fail = step => step == "chain";
+            Joiner first = locked.Joiner();
+            Shown lockedShown = new Shown();
+            Task<JoinStep> lockedJoin = first.Conversation.RunAsync(DeviceKind.Phone, null, lockedShown);
+            locked.ApproveAsync(lockedShown, ApproveUntil.Chain).GetAwaiter().GetResult();
+            lockedJoin.GetAwaiter().GetResult();
+            locked.Box.Fail = null;
+            Joiner restarted = locked.Joiner(first);
+            restarted.Vault.LoadUnavailable = true;
+            int postsBefore = locked.Box.RevealPosts;
+            JoinStep vaultUnavailable = restarted.Conversation.ResumeAsync(first.Joins.ListAsync().GetAwaiter().GetResult().Single()).GetAwaiter().GetResult();
+            return new SafetyOutcome(askedForSwapped, swapped.HasKeys(swappedJoiner), refusedInvite, badInvite.Box.EndReason, keysFailed, noKeys.Box.EndReason,
+                notSaved, markedWithoutProfile, savedOnRetry, vaultUnavailable, locked.Box.RevealPosts - postsBefore);
+        })
+        .TheTest
+        .ShouldPass<SafetyOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("a chain that doesn't list this device asks and keeps the keys: " + outcome.AskedForSwapped,
+                outcome.AskedForSwapped is JoinStep.AskDelete { AfterNo: false } && outcome.SwappedKeysKept);
+            because.ItsTrue("a bad invite fails and tells the other device: " + outcome.RefusedInvite, outcome.RefusedInvite is JoinStep.Failed && outcome.BadInviteEnd == PairingEndReason.Cancelled);
+            because.ItsTrue("failed keys fail and tell the other device: " + outcome.KeysFailed, outcome.KeysFailed is JoinStep.Failed && outcome.KeysFailedEnd == PairingEndReason.KeysFailed);
+            because.ItsTrue("a profile that can't be saved leaves the yes unmarked: " + outcome.NotSaved, outcome.NotSaved is JoinStep.Unavailable && !outcome.MarkedWithoutProfile);
+            because.ItsTrue("and yes works once it can be saved: " + outcome.SavedOnRetry, outcome.SavedOnRetry is JoinStep.Finished);
+            because.ItsTrue("a resume that can't read the vault stops before posting anything: " + outcome.VaultUnavailable, outcome.VaultUnavailable is JoinStep.Unavailable && outcome.PostsOnResume == 0);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
     private static void WaitUntil(Func<bool> condition)
     {
         DateTime until = DateTime.UtcNow.AddSeconds(10);
@@ -296,13 +472,14 @@ public class JoinConversationShould : UnitTestMenuContainer
             => new DevicePairing(keys, new AccountKeyChainAppender(AccountKit.Verifier(ProcessModes.Dev), keys), AccountKit.Verifier(ProcessModes.Dev), new AccountKeyServiceOptions { Level = ProcessModes.Dev });
 
         // A new joiner, or one restarted over another's stores and keys: a fresh conversation and pairing steps.
-        public Joiner Joiner(Joiner? restartOf = null)
+        public Joiner Joiner(Joiner? restartOf = null, TimeSpan? waitLimit = null)
         {
             InMemorySecureValueStore secure = restartOf?.Secure ?? new InMemorySecureValueStore();
             InMemoryAppFileStore files = restartOf?.Files ?? new InMemoryAppFileStore();
             PendingJoinStore joins = new PendingJoinStore(secure, ProcessModes.Dev);
-            ProfileVault vault = new ProfileVault(secure, files, Second, AccountKit.Verifier(ProcessModes.Dev), new AccountKeyServiceOptions { Level = ProcessModes.Dev });
-            return new Joiner(new JoinConversation(Pairing(Second), Box.Requester, joins, vault), joins, vault, secure, files);
+            FlakyVault vault = new FlakyVault(new ProfileVault(secure, files, Second, AccountKit.Verifier(ProcessModes.Dev), new AccountKeyServiceOptions { Level = ProcessModes.Dev }));
+            JoinConversationOptions options = new JoinConversationOptions { WaitLimit = waitLimit ?? TimeSpan.FromSeconds(10), RetryInterval = TimeSpan.FromMilliseconds(10) };
+            return new Joiner(new JoinConversation(Pairing(Second), Box.Requester, joins, vault, null, null, options), joins, vault, secure, files);
         }
 
         // Whether every key the joining device made is still there (it makes only this join's two).
@@ -310,6 +487,8 @@ public class JoinConversationShould : UnitTestMenuContainer
 
         // Whether any key the joining device made is still there.
         public bool AnyKeys(Joiner joiner) => Second.Made.Any(id => Second.GetAsync(id).GetAwaiter().GetResult().Succeeded);
+
+        public string Invite() => Approving.CreateInvite(Origin).ToText();
 
         public async Task<Approved> ApproveAsync(Shown shown, ApproveUntil until)
         {
@@ -355,7 +534,23 @@ public class JoinConversationShould : UnitTestMenuContainer
         }
     }
 
-    private sealed record Joiner(JoinConversation Conversation, PendingJoinStore Joins, ProfileVault Vault, InMemorySecureValueStore Secure, InMemoryAppFileStore Files);
+    private sealed record Joiner(JoinConversation Conversation, PendingJoinStore Joins, FlakyVault Vault, InMemorySecureValueStore Secure, InMemoryAppFileStore Files);
+
+    // A profile vault that can fail a save, or answer a load as unavailable, on request.
+    private sealed class FlakyVault(IProfileVault inner) : IProfileVault
+    {
+        public bool FailSave { get; set; }
+
+        public bool LoadUnavailable { get; set; }
+
+        public Task SaveAsync(AccountProfile profile) => FailSave ? throw new IOException("disk full") : inner.SaveAsync(profile);
+
+        public Task<ProfileLoad> LoadAsync(string accountId) => LoadUnavailable ? Task.FromResult<ProfileLoad>(new ProfileLoad.Unavailable("locked")) : inner.LoadAsync(accountId);
+
+        public Task<ProfileList> ListAsync() => inner.ListAsync();
+
+        public Task<bool> DeleteAsync(string accountId) => inner.DeleteAsync(accountId);
+    }
 
     private sealed record Approved(bool Added, AccountKeyChain? Chain);
 
@@ -391,4 +586,14 @@ public class JoinConversationShould : UnitTestMenuContainer
 
     private sealed record ResumeOutcome(JoinStep Unavailable, bool KeysKept, JoinStep ResumedReady, int RevealPosts, JoinStep Owed, bool YesStored, JoinStep ConfirmedOnResume,
         bool LostChainConfirmed, int LostChainStored, JoinStep YesFromProfile, bool StopConfirmed, JoinStep ResumedOffline, bool OfflineKeysKept, int OfflineStored);
+
+    private sealed record BoundOutcome(JoinStep Owed, JoinStep CancelledWhileOwed, PairingEndReason? OfflineEnd, JoinStep SentLater, bool OfflineConfirmed, JoinStep ReadyAfterResends,
+        int CommitmentPosts, JoinStep GaveUp, bool LostKeysLeft, PairingEndReason? LostEnd, JoinStep Stopped, bool SilentKeysKept, int SilentStored);
+
+    private sealed record OpenOutcome(JoinStep AskedAfterNo, JoinStep BackedOut, PairingEndReason? EndAfterBackOut, JoinStep ResumedWait, JoinStep CancelledResume,
+        PairingEndReason? EndAfterResume, JoinStep Yes, bool BackingConfirmed, JoinStep WrongText, JoinStep StoppedForText, bool TextKeysKept, JoinStep ReadyFromText,
+        JoinStep FinishedOverRelay, bool TextConfirmed);
+
+    private sealed record SafetyOutcome(JoinStep AskedForSwapped, bool SwappedKeysKept, JoinStep RefusedInvite, PairingEndReason? BadInviteEnd, JoinStep KeysFailed,
+        PairingEndReason? KeysFailedEnd, JoinStep NotSaved, bool MarkedWithoutProfile, JoinStep SavedOnRetry, JoinStep VaultUnavailable, int PostsOnResume);
 }

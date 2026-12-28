@@ -6,7 +6,9 @@ namespace Bam.Maui.Tests.TestClasses;
 /// A pairing mailbox in memory, with both sides' transports over it, as the relay behaves (bam.maui#117): each slot is
 /// written once, a receive waits for its slot or an end, every end says whether it came after <c>Added</c>, the new
 /// device's confirm waits for <c>Added</c>, and no approver end is accepted after <c>Added</c>. A test can end the link
-/// itself, deny it after <c>Added</c>, and make a chosen step throw as an unreachable server does.
+/// itself, deny it after <c>Added</c> (a later confirm is refused with the relay's 409 code, thrown as the relay transport
+/// throws it), make a chosen step throw as an unreachable server does, or make it wait until cancelled as the relay
+/// transport's polling does while the server can't be reached.
 /// </summary>
 internal sealed class InMemoryPairingMailbox
 {
@@ -36,6 +38,12 @@ internal sealed class InMemoryPairingMailbox
 
     /// <summary>A step name ("invite", "commitment", "challenge", "reveal", "chain", "confirm", "end") to throw at, as an unreachable server; checked on the new device's side.</summary>
     public Func<string, bool>? Fail { get; set; }
+
+    /// <summary>A step name to wait at until the caller's token fires, as the relay transport keeps polling an unreachable server.</summary>
+    public Func<string, bool>? Stall { get; set; }
+
+    /// <summary>How many times the new device tried to post its commitment.</summary>
+    public int CommitmentPosts { get; private set; }
 
     /// <summary>How many times the new device posted its reveal.</summary>
     public int RevealPosts { get; private set; }
@@ -75,8 +83,12 @@ internal sealed class InMemoryPairingMailbox
         return EndFor(side)!;
     }
 
-    private void Check(string step)
+    private async Task CheckAsync(string step, CancellationToken cancellationToken)
     {
+        if (Stall?.Invoke(step) == true)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false);
+        }
         if (Fail?.Invoke(step) == true)
         {
             throw new PairingTransportException("Unreachable", "The server can't be reached (" + step + ").");
@@ -149,40 +161,41 @@ internal sealed class InMemoryPairingMailbox
     {
         public PairingEnd? Ended => box.EndFor(PairingSide.Requester);
 
-        public Task<PairingReceipt> ReceiveInviteAsync(CancellationToken cancellationToken = default)
+        public async Task<PairingReceipt> ReceiveInviteAsync(CancellationToken cancellationToken = default)
         {
-            box.Check("invite");
-            return box.ReceiveAsync(PairingSide.Requester, PairingSlot.Invite, cancellationToken);
+            await box.CheckAsync("invite", cancellationToken);
+            return await box.ReceiveAsync(PairingSide.Requester, PairingSlot.Invite, cancellationToken);
         }
 
-        public Task<PairingEnd?> SendCommitmentAsync(string text, CancellationToken cancellationToken = default)
+        public async Task<PairingEnd?> SendCommitmentAsync(string text, CancellationToken cancellationToken = default)
         {
-            box.Check("commitment");
-            return box.SendAsync(PairingSide.Requester, PairingSlot.Commitment, text);
+            box.CommitmentPosts++;
+            await box.CheckAsync("commitment", cancellationToken);
+            return await box.SendAsync(PairingSide.Requester, PairingSlot.Commitment, text);
         }
 
-        public Task<PairingReceipt> ReceiveChallengeAsync(CancellationToken cancellationToken = default)
+        public async Task<PairingReceipt> ReceiveChallengeAsync(CancellationToken cancellationToken = default)
         {
-            box.Check("challenge");
-            return box.ReceiveAsync(PairingSide.Requester, PairingSlot.Challenge, cancellationToken);
+            await box.CheckAsync("challenge", cancellationToken);
+            return await box.ReceiveAsync(PairingSide.Requester, PairingSlot.Challenge, cancellationToken);
         }
 
-        public Task<PairingEnd?> SendRevealAsync(string text, CancellationToken cancellationToken = default)
+        public async Task<PairingEnd?> SendRevealAsync(string text, CancellationToken cancellationToken = default)
         {
-            box.Check("reveal");
+            await box.CheckAsync("reveal", cancellationToken);
             box.RevealPosts++;
-            return box.SendAsync(PairingSide.Requester, PairingSlot.Reveal, text);
+            return await box.SendAsync(PairingSide.Requester, PairingSlot.Reveal, text);
         }
 
-        public Task<PairingReceipt> ReceiveChainAsync(CancellationToken cancellationToken = default)
+        public async Task<PairingReceipt> ReceiveChainAsync(CancellationToken cancellationToken = default)
         {
-            box.Check("chain");
-            return box.ReceiveAsync(PairingSide.Requester, PairingSlot.Chain, cancellationToken);
+            await box.CheckAsync("chain", cancellationToken);
+            return await box.ReceiveAsync(PairingSide.Requester, PairingSlot.Chain, cancellationToken);
         }
 
         public async Task<PairingEnd?> ConfirmAsync(CancellationToken cancellationToken = default)
         {
-            box.Check("confirm");
+            await box.CheckAsync("confirm", cancellationToken);
             PairingReceipt added = await box.ReceiveAsync(PairingSide.Requester, PairingSlot.Added, cancellationToken).ConfigureAwait(false);
             if (added.End is not null)
             {
@@ -192,7 +205,7 @@ internal sealed class InMemoryPairingMailbox
             {
                 if (box._denied)
                 {
-                    return new PairingEnd(PairingEndReason.Denied, PairingSide.Link, false, true);
+                    throw new PairingTransportException(JoinConversation.LinkDeniedCode, "The account server refused pairing requester/confirm: HTTP 409.");
                 }
             }
             PairingEnd? end = box.EndFor(PairingSide.Requester);
@@ -204,10 +217,10 @@ internal sealed class InMemoryPairingMailbox
             return null;
         }
 
-        public Task<PairingEnd> EndAsync(PairingEndReason reason, CancellationToken cancellationToken = default)
+        public async Task<PairingEnd> EndAsync(PairingEndReason reason, CancellationToken cancellationToken = default)
         {
-            box.Check("end");
-            return Task.FromResult(box.RecordEnd(reason, PairingSide.Requester));
+            await box.CheckAsync("end", cancellationToken);
+            return box.RecordEnd(reason, PairingSide.Requester);
         }
     }
 }
