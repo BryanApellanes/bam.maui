@@ -475,6 +475,7 @@ public sealed class PendingAddStore : PendingPairingStore<PendingAddRecord>, IPe
             }
             adds.Add(new PendingAdd(record, await ReadChainAsync(id, record).ConfigureAwait(false)));
         }
+        await SweepChainFilesAsync().ConfigureAwait(false);
         IReadOnlyList<PendingAdd> ordered = adds.OrderBy(add => add.Record.CreatedUtc).ToList();
         return ordered;
     });
@@ -492,8 +493,8 @@ public sealed class PendingAddStore : PendingPairingStore<PendingAddRecord>, IPe
         string checkedId = PendingPairingIds.Checked(id);
         return LockedAsync(async () =>
         {
-            // The record, then its chain files, then the index entry: a stop leaves files no record names, which a later
-            // save or removal of the id clears, or a listed id with nothing behind it, which lists as nothing.
+            // The record, then its chain files, then the index entry: a stop leaves files no record names, which the next
+            // list clears, or a listed id with nothing behind it, which lists as nothing.
             bool removed = await RemoveRecordAsync(checkedId).ConfigureAwait(false);
             await RemoveChainFilesAsync(checkedId, null).ConfigureAwait(false);
             await UnlistIdAsync(checkedId).ConfigureAwait(false);
@@ -501,7 +502,37 @@ public sealed class PendingAddStore : PendingPairingStore<PendingAddRecord>, IPe
         });
     }
 
-    private string ChainPrefix(string id) => "pairing-add-" + Level.ToString().ToLowerInvariant() + "-" + id + "-";
+    private string LevelPrefix => "pairing-add-" + Level.ToString().ToLowerInvariant() + "-";
+
+    private string ChainPrefix(string id) => LevelPrefix + id + "-";
+
+    // Clears chain files nothing names: ones whose id has no record (left when the app stopped between writing a chain
+    // file and its record) and old chains of a readable record. Files of a record that can't be read are kept.
+    private async Task SweepChainFilesAsync()
+    {
+        IReadOnlyList<string> names;
+        try
+        {
+            names = await _files.ListAsync(LevelPrefix).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return;
+        }
+        foreach (string id in names.Where(name => name.Length > LevelPrefix.Length + 32).Select(name => name.Substring(LevelPrefix.Length, 32))
+            .Where(PendingPairingIds.IsValid).Distinct(StringComparer.Ordinal).ToList())
+        {
+            StoredRecord stored = await ReadRecordAsync(id).ConfigureAwait(false);
+            if (!stored.Exists)
+            {
+                await RemoveChainFilesAsync(id, null).ConfigureAwait(false);
+            }
+            else if (stored.Record is not null)
+            {
+                await RemoveChainFilesAsync(id, ChainName(id, stored.Record.ChainLength, stored.Record.ChainHead)).ConfigureAwait(false);
+            }
+        }
+    }
 
     // Named for the record and its chain: the length and the first 16 hex characters of the head's SHA-256.
     private string ChainName(string id, long length, string head)
@@ -532,7 +563,7 @@ public sealed class PendingAddStore : PendingPairingStore<PendingAddRecord>, IPe
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // Left for a later save or removal of the id.
+            // Left for the next list to clear.
         }
     }
 

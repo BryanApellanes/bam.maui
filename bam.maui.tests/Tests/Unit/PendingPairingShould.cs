@@ -134,6 +134,7 @@ public class PendingPairingShould : UnitTestMenuContainer
             store.SaveAsync(b).GetAwaiter().GetResult();
             secure.SetAsync("bam.accounts.dev.pairing.joins", "{not json").GetAwaiter().GetResult();
             int fromBackup = store.ListAsync().GetAwaiter().GetResult().Count;
+            bool readBackupNotText = secure.GetAsync("bam.accounts.dev.pairing.joins.damaged").GetAwaiter().GetResult() is null;
             secure.SetAsync("bam.accounts.dev.pairing.joins", "[\"" + a.Id + "\",").GetAwaiter().GetResult();
             secure.SetAsync("bam.accounts.dev.pairing.joins.backup", "garbage " + b.Id).GetAwaiter().GetResult();
             int recovered = store.ListAsync().GetAwaiter().GetResult().Count;
@@ -146,12 +147,13 @@ public class PendingPairingShould : UnitTestMenuContainer
             prod.SaveAsync(Join()).GetAwaiter().GetResult();
             int devSees = store.ListAsync().GetAwaiter().GetResult().Count;
             int prodSees = prod.ListAsync().GetAwaiter().GetResult().Count;
-            return new IndexOutcome(fromBackup, recovered, afterNull, devSees, prodSees);
+            return new IndexOutcome(fromBackup, readBackupNotText, recovered, afterNull, devSees, prodSees);
         })
         .TheTest
         .ShouldPass<IndexOutcome>((because, outcome) =>
         {
-            because.ItsTrue("a damaged primary index reads from its backup: " + outcome.FromBackup, outcome.FromBackup == 2);
+            because.ItsTrue("a damaged primary index reads from its backup: " + outcome.FromBackup, outcome.FromBackup == 2
+                && outcome.ReadBackupNotText);
             because.ItsTrue("with both copies damaged, the ids in them that still have a record come back: " + outcome.Recovered, outcome.Recovered == 2);
             because.ItsTrue("an index holding null is damaged, not empty: its backup is used, so a later save hides nothing: " + outcome.AfterNull, outcome.AfterNull == 3);
             because.ItsTrue("a prod build doesn't see dev joins, nor dev prod ones: " + outcome.DevSees + "/" + outcome.ProdSees, outcome.DevSees == 3 && outcome.ProdSees == 1);
@@ -215,6 +217,80 @@ public class PendingPairingShould : UnitTestMenuContainer
             because.ItsTrue("a first save that stops before its record leaves no chain file", outcome.FirstStopped && outcome.ThreeFiles == 0);
             because.ItsTrue("a replacing save that stops keeps the chain the old record names", outcome.ReplaceStopped && outcome.OneAfter?.NextPrev == outcome.Signed.NextPrev);
             because.ItsTrue("removing takes the record and its chain files", outcome.Removed && outcome.OneFiles == 0);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void PinEveryWriteOrderAndRefusal()
+    {
+        When.A<PendingPairingShould>("fails index writes during saves and removals, saves over a newer add, swaps in a same-length chain and leaves a stray chain file", () => this, _ =>
+        {
+            PausingSecureStore joinSecure = new PausingSecureStore();
+            PendingJoinStore joins = new PendingJoinStore(joinSecure, ProcessModes.Dev);
+            PendingJoinRecord secretJoin = Join() with { LinkSecret = "secret-of-unlisted" };
+            joinSecure.FailSetWhen = key => key.EndsWith(".pairing.joins", StringComparison.Ordinal) || key.EndsWith(".pairing.joins.backup", StringComparison.Ordinal);
+            bool joinSaveStopped = Throws(() => joins.SaveAsync(secretJoin).GetAwaiter().GetResult());
+            joinSecure.FailSetWhen = null;
+            bool joinSecretNowhere = !joinSecure.Values().Any(value => value.Contains("secret-of-unlisted", StringComparison.Ordinal));
+
+            using HardwareLikeStore first = new HardwareLikeStore();
+            using HardwareLikeStore second = new HardwareLikeStore();
+            using HardwareLikeStore third = new HardwareLikeStore();
+            using HardwareLikeStore fourth = new HardwareLikeStore();
+            ManualClock clock = new ManualClock();
+            AccountProfile origin = Create(first);
+            Paired paired = Pair(first, second, origin, clock);
+            AccountKeyChain signed = paired.Added.Profile.Chain;
+            AccountKeyChain sameLength = Pair(third, fourth, Create(third), clock).Added.Profile.Chain;
+            PausingSecureStore secure = new PausingSecureStore();
+            InMemoryAppFileStore files = new InMemoryAppFileStore();
+            PendingAddStore adds = new PendingAddStore(secure, files, ProcessModes.Dev);
+            PendingAddRecord add = new PendingAddRecord { Id = PendingPairingIds.New(), AccountId = origin.AccountId, DeviceFingerprint = paired.Pending.DeviceFingerprint, CreatedUtc = clock.GetUtcNow() };
+            Func<string, bool> addIndex = key => key.EndsWith(".pairing.adds", StringComparison.Ordinal) || key.EndsWith(".pairing.adds.backup", StringComparison.Ordinal);
+
+            secure.FailSetWhen = addIndex;
+            bool addSaveStopped = Throws(() => adds.SaveAsync(add, signed).GetAwaiter().GetResult());
+            secure.FailSetWhen = null;
+            bool addSaveLeftNothing = secure.GetAsync("bam.accounts.dev.pairing.add." + add.Id).GetAwaiter().GetResult() is null
+                && files.ListAsync("pairing-add-dev-" + add.Id).GetAwaiter().GetResult().Count == 0;
+
+            adds.SaveAsync(add, signed).GetAwaiter().GetResult();
+            string addFile = files.ListAsync("pairing-add-dev-" + add.Id + "-").GetAwaiter().GetResult().Single();
+            files.WriteAsync(addFile, System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(sameLength.Envelopes.Select(Convert.ToBase64String).ToList())).GetAwaiter().GetResult();
+            AccountKeyChain? sameLengthRead = adds.ListAsync().GetAwaiter().GetResult().Single().Chain;
+
+            secure.FailSetWhen = addIndex;
+            bool addRemoveStopped = Throws(() => adds.RemoveAsync(add.Id).GetAwaiter().GetResult());
+            secure.FailSetWhen = null;
+            bool addRemoveTookRecordAndFiles = secure.GetAsync("bam.accounts.dev.pairing.add." + add.Id).GetAwaiter().GetResult() is null
+                && files.ListAsync("pairing-add-dev-" + add.Id).GetAwaiter().GetResult().Count == 0;
+
+            PendingAddRecord newer = add with { Id = PendingPairingIds.New() };
+            adds.SaveAsync(newer, signed).GetAwaiter().GetResult();
+            string newerKey = "bam.accounts.dev.pairing.add." + newer.Id;
+            secure.SetAsync(newerKey, "{\"Version\":99,\"Id\":\"" + newer.Id + "\"}").GetAwaiter().GetResult();
+            bool newerRefused = Throws(() => adds.SaveAsync(newer, signed).GetAwaiter().GetResult());
+            bool newerKept = secure.GetAsync(newerKey).GetAwaiter().GetResult()!.Contains("99", StringComparison.Ordinal);
+
+            string stray = "pairing-add-dev-" + PendingPairingIds.New() + "-2-0123456789abcdef.chain";
+            files.WriteAsync(stray, new byte[] { 1 }).GetAwaiter().GetResult();
+            adds.ListAsync().GetAwaiter().GetResult();
+            bool straySwept = files.ReadAsync(stray).GetAwaiter().GetResult() is null;
+            bool newerFilesKept = files.ListAsync("pairing-add-dev-" + newer.Id).GetAwaiter().GetResult().Count == 1;
+            return new OrderOutcome(joinSaveStopped, joinSecretNowhere, addSaveStopped, addSaveLeftNothing, signed.NextSeq == sameLength.NextSeq, sameLengthRead,
+                addRemoveStopped, addRemoveTookRecordAndFiles, newerRefused, newerKept, straySwept, newerFilesKept);
+        })
+        .TheTest
+        .ShouldPass<OrderOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("a join save whose index write fails throws and leaves its secret nowhere", outcome.JoinSaveStopped && outcome.JoinSecretNowhere);
+            because.ItsTrue("an add save whose index write fails throws and leaves no record or chain file", outcome.AddSaveStopped && outcome.AddSaveLeftNothing);
+            because.ItsTrue("another chain of the same length in the file isn't returned", outcome.SameLengthUsed && outcome.SameLengthRead is null);
+            because.ItsTrue("an add removal stopped at the index write has already taken the record and its chain files", outcome.AddRemoveStopped && outcome.AddRemoveTookRecordAndFiles);
+            because.ItsTrue("an add save over a newer app's record is refused and leaves it in place", outcome.NewerRefused && outcome.NewerKept);
+            because.ItsTrue("listing clears a chain file whose id has no record, and keeps an unreadable record's files", outcome.StraySwept && outcome.NewerFilesKept);
         })
         .SoBeHappy()
         .UnlessItFailed();
@@ -383,10 +459,13 @@ public class PendingPairingShould : UnitTestMenuContainer
     private sealed record OverlapOutcome(int Together, bool SaveStopped, int AfterStoppedSave, int AfterRetry, bool RemoveStopped, bool SecretGone, int AfterStoppedRemove,
         IReadOnlyList<string> Unreadable, string NewerId, bool OverwriteRefused, bool NewerKept, bool Cleared);
 
-    private sealed record IndexOutcome(int FromBackup, int Recovered, int AfterNull, int DevSees, int ProdSees);
+    private sealed record IndexOutcome(int FromBackup, bool ReadBackupNotText, int Recovered, int AfterNull, int DevSees, int ProdSees);
 
     private sealed record AddStoreOutcome(IReadOnlyList<PendingAdd> Both, AccountKeyChain Signed, string AccountId, bool UnknownRefused, AccountKeyChain? Swapped,
         bool FirstStopped, bool ReplaceStopped, int ThreeFiles, AccountKeyChain? OneAfter, bool Removed, int OneFiles);
+
+    private sealed record OrderOutcome(bool JoinSaveStopped, bool JoinSecretNowhere, bool AddSaveStopped, bool AddSaveLeftNothing, bool SameLengthUsed,
+        AccountKeyChain? SameLengthRead, bool AddRemoveStopped, bool AddRemoveTookRecordAndFiles, bool NewerRefused, bool NewerKept, bool StraySwept, bool NewerFilesKept);
 
     private sealed record RemovalOutcome(DeviceRemoval SelfAlone, DeviceRemoval SelfOfTwo, DeviceRemoval WrongAccount, DeviceRemoval WrongLevel, DeviceRemoval KeyUnread,
         int RefusedSigns, DeviceRemoval Cancel, DeviceRemoval Removed, bool OtherListed, bool SelfListed, DeviceRemoval Again, DeviceRemoval Broken, JoinCompletion OnSecond);
