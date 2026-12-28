@@ -39,6 +39,12 @@ internal sealed class InMemoryPairingMailbox
     /// <summary>A step name ("invite", "commitment", "challenge", "reveal", "chain", "confirm", "end") to throw at, as an unreachable server; checked on the new device's side.</summary>
     public Func<string, bool>? Fail { get; set; }
 
+    /// <summary>The code <see cref="Fail"/> throws with: unreachable by default, or rate limited.</summary>
+    public string FailCode { get; set; } = "Unreachable";
+
+    /// <summary>The refusal code a denied confirm is answered with: the link denied by default, or the window closed.</summary>
+    public string RefusalCode { get; set; } = JoinConversation.LinkDeniedCode;
+
     /// <summary>A step name to wait at until the caller's token fires, as the relay transport keeps polling an unreachable server.</summary>
     public Func<string, bool>? Stall { get; set; }
 
@@ -91,7 +97,7 @@ internal sealed class InMemoryPairingMailbox
         }
         if (Fail?.Invoke(step) == true)
         {
-            throw new PairingTransportException("Unreachable", "The server can't be reached (" + step + ").");
+            throw new PairingTransportException(FailCode, "The server can't be reached (" + step + ").");
         }
     }
 
@@ -205,7 +211,7 @@ internal sealed class InMemoryPairingMailbox
             {
                 if (box._denied)
                 {
-                    throw new PairingTransportException(JoinConversation.LinkDeniedCode, "The account server refused pairing requester/confirm: HTTP 409.");
+                    throw new PairingTransportException(box.RefusalCode, "The account server refused pairing requester/confirm.");
                 }
             }
             PairingEnd? end = box.EndFor(PairingSide.Requester);

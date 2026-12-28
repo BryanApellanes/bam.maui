@@ -163,7 +163,10 @@ public sealed class JoinConversation
     /// <param name="kind">What kind of device this is.</param>
     /// <param name="promptReason">The reason shown in the prompt for the new keys.</param>
     /// <param name="shown">Told the account's name as soon as the invite is read, and the code once the reveal is ready.</param>
-    /// <param name="cancellationToken">Stops waiting. Nothing kept is deleted when it fires.</param>
+    /// <param name="cancellationToken">
+    /// Stops waiting. Before the code is shown the new keys can't be on any chain, so they are deleted and the other device
+    /// is told; after it, nothing kept is deleted.
+    /// </param>
     /// <returns>Where it stopped.</returns>
     public Task<JoinStep> RunAsync(DeviceKind kind, string? promptReason = null, IProgress<JoinShown>? shown = null, CancellationToken cancellationToken = default)
         => SerializedAsync(token => RunCoreAsync(kind, promptReason, shown, token), cancellationToken);
@@ -233,6 +236,11 @@ public sealed class JoinConversation
     public Task<JoinStep> UseChainTextAsync(string text, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(text);
+        if (Volatile.Read(ref _record) is null || _keysDeleted)
+        {
+            // No code has been shown, so the other device can't have a chain for this join yet: leave the running call be.
+            return Task.FromResult<JoinStep>(new JoinStep.Failed("There's no chain to take yet: wait for the code, then compare it on the other device.", false));
+        }
         try
         {
             Volatile.Read(ref _running)?.Cancel();
@@ -352,7 +360,9 @@ public sealed class JoinConversation
         }
         catch (OperationCanceledException)
         {
+            // Stopped before the reveal was stored: no chain can hold the keys, so they go, and the other device is told.
             await DeleteBeforeRevealAsync().ConfigureAwait(false);
+            await EndQuietlyAsync(PairingEndReason.Cancelled, CancellationToken.None).ConfigureAwait(false);
             throw;
         }
 
@@ -372,6 +382,11 @@ public sealed class JoinConversation
             return new JoinStep.Failed("The stored join can't be read. It is kept; remove it from the list of unfinished joins.", false);
         }
         _pending = pending;
+        if (_record is not null)
+        {
+            // The same join resumed on this conversation: never lose a mark it already holds.
+            record = record with { SawAddedUtc = record.SawAddedUtc ?? _record.SawAddedUtc, SaidYesUtc = record.SaidYesUtc ?? _record.SaidYesUtc };
+        }
         _record = record;
         string accountName = AccountShortName.Format(pending.Invite.AccountId);
         shown?.Report(new JoinShown(accountName, record.Code));
@@ -463,7 +478,19 @@ public sealed class JoinConversation
         }
         if (_record.SaidYesUtc is not null)
         {
-            // Already "yes": only the confirmation is owed.
+            // Already "yes": the confirmation is owed. Save the profile again first if the vault no longer holds it whole
+            // (a lost chain file, say), so "finished" always means a saved profile.
+            if (!await HoldsProfileAsync().ConfigureAwait(false))
+            {
+                try
+                {
+                    await _vault.SaveAsync(_joined).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException)
+                {
+                    return new JoinStep.Unavailable("The profile couldn't be saved. Try again.", false);
+                }
+            }
             return await SendConfirmAsync(_joined, cancellationToken).ConfigureAwait(false);
         }
         if (!yes)
@@ -556,9 +583,16 @@ public sealed class JoinConversation
 
     private async Task<JoinStep> CancelCoreAsync(CancellationToken cancellationToken)
     {
-        if (_step is JoinStep.Finished or JoinStep.FinishedWithoutPasskey || (_step is JoinStep.Ended or JoinStep.Failed && _keysDeleted))
+        if (_step is JoinStep.Finished or JoinStep.FinishedWithoutPasskey)
         {
             return _step;
+        }
+        if (_keysDeleted)
+        {
+            // The keys are gone (a delete may have been stopped while it told the other device): say so, and make sure an
+            // end is sent.
+            PairingEnd gone = await EndQuietlyAsync(_record?.SawAddedUtc is null ? PairingEndReason.Cancelled : PairingEndReason.NotAdded, cancellationToken).ConfigureAwait(false);
+            return new JoinStep.Ended(gone, true);
         }
         if (_record?.SaidYesUtc is not null || _record?.SawAddedUtc is not null)
         {
@@ -573,10 +607,10 @@ public sealed class JoinConversation
             }
             return new JoinStep.Unavailable("This device was added, so nothing was ended. Resume to read the chain.", false);
         }
-        if (_pending is null || _keysDeleted)
+        if (_pending is null)
         {
             PairingEnd before = await EndQuietlyAsync(PairingEndReason.Cancelled, cancellationToken).ConfigureAwait(false);
-            return new JoinStep.Ended(before, _keysDeleted);
+            return new JoinStep.Ended(before, false);
         }
         PairingEnd end = await EndQuietlyAsync(PairingEndReason.Cancelled, cancellationToken).ConfigureAwait(false);
         if (_record is null)
@@ -683,6 +717,14 @@ public sealed class JoinConversation
     }
 
     private sealed record ChainCheck(bool Checked, AccountKeyChain? Chain);
+
+    // Whether the vault holds this join's profile, with a chain that lists this device under its own keys.
+    private async Task<bool> HoldsProfileAsync()
+    {
+        ProfileLoad load = await _vault.LoadAsync(_pending!.Invite.AccountId).ConfigureAwait(false);
+        return load is ProfileLoad.Found found && found.Profile.DeviceKey == _pending.DeviceKey
+            && _pairing.CompleteJoin(_pending, found.Profile.Chain) is JoinCompletion.Joined;
+    }
 
     // Runs one wait, bounded by the wait limit. Reaching the limit answers as an unreachable server would, so each caller
     // turns it into a step under the same rules.

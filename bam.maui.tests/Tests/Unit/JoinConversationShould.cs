@@ -427,6 +427,137 @@ public class JoinConversationShould : UnitTestMenuContainer
         .UnlessItFailed();
     }
 
+    [UnitTest]
+    public void HoldEveryRuleFromTheSecondReview()
+    {
+        When.A<JoinConversationShould>("meets a lost profile, a cancelled yes after a no, a closed window, unreadable profiles, rate limits, a bad chain once added, a cancelled delete and early chain text", () => this, _ =>
+        {
+            using Devices lostProfile = new Devices();
+            Joiner sayingYes = lostProfile.ReadyJoiner(TimeSpan.FromMilliseconds(300));
+            lostProfile.Box.Stall = step => step == "confirm";
+            JoinStep owed = sayingYes.Conversation.ConfirmAsync(true).GetAwaiter().GetResult();
+            sayingYes.Vault.DeleteAsync(lostProfile.Origin.AccountId).GetAwaiter().GetResult();
+            lostProfile.Box.Stall = null;
+            JoinStep yesAgain = sayingYes.Conversation.ConfirmAsync(true).GetAwaiter().GetResult();
+            ProfileLoad savedAgain = sayingYes.Vault.LoadAsync(lostProfile.Origin.AccountId).GetAwaiter().GetResult();
+
+            using Devices guarded = new Devices();
+            Joiner backAndForth = guarded.ReadyJoiner(TimeSpan.FromSeconds(10));
+            backAndForth.Conversation.ConfirmAsync(false).GetAwaiter().GetResult();
+            guarded.Box.Stall = step => step == "confirm";
+            using (CancellationTokenSource leaving = new CancellationTokenSource(TimeSpan.FromMilliseconds(200)))
+            {
+                Attempt(() => backAndForth.Conversation.ConfirmAsync(true, leaving.Token).GetAwaiter().GetResult());
+            }
+            string deleteAfterYes = Attempt(() => backAndForth.Conversation.DeleteKeysAsync().GetAwaiter().GetResult());
+            bool guardedKeysKept = guarded.HasKeys(backAndForth);
+
+            using Devices closed = new Devices();
+            Joiner late = closed.ReadyJoiner(TimeSpan.FromSeconds(10));
+            closed.Box.RefusalCode = JoinConversation.WindowClosedCode;
+            closed.Box.DenyAfterAdded();
+            JoinStep closedConfirm = late.Conversation.ConfirmAsync(true).GetAwaiter().GetResult();
+
+            using Devices unreadable = new Devices();
+            Joiner denied = unreadable.Joiner();
+            Task<JoinStep> deniedJoin = denied.Conversation.RunAsync(DeviceKind.Phone);
+            unreadable.ApproveAsync(new Shown(), ApproveUntil.Reveal).GetAwaiter().GetResult();
+            unreadable.Box.EndLink(PairingEndReason.Denied);
+            deniedJoin.GetAwaiter().GetResult();
+            denied.Vault.LoadUnavailable = true;
+            JoinStep deleteUnchecked = denied.Conversation.DeleteKeysAsync().GetAwaiter().GetResult();
+            bool uncheckedKeysKept = unreadable.HasKeys(denied);
+
+            using Devices approverEnd = new Devices();
+            Joiner ended = approverEnd.Joiner();
+            ended.Vault.LoadUnavailable = true;
+            Task<JoinStep> endedJoin = ended.Conversation.RunAsync(DeviceKind.Phone);
+            approverEnd.ApproveAsync(new Shown(), ApproveUntil.Reveal).GetAwaiter().GetResult();
+            approverEnd.Box.Approver.EndAsync(PairingEndReason.Refused).GetAwaiter().GetResult();
+            JoinStep approverEndUnchecked = endedJoin.GetAwaiter().GetResult();
+            bool approverEndKeysKept = approverEnd.HasKeys(ended);
+
+            using Devices limited = new Devices();
+            limited.Box.FailCode = "RateLimited";
+            limited.Box.Fail = step => step == "commitment" && limited.Box.CommitmentPosts <= 2;
+            Joiner patient = limited.Joiner();
+            Shown limitedShown = new Shown();
+            Task<JoinStep> limitedJoin = patient.Conversation.RunAsync(DeviceKind.Phone, null, limitedShown);
+            limited.ApproveAsync(limitedShown, ApproveUntil.Chain).GetAwaiter().GetResult();
+            JoinStep readyAfterLimits = limitedJoin.GetAwaiter().GetResult();
+
+            using Devices badAfterAdded = new Devices();
+            badAfterAdded.Box.Fail = step => step == "chain";
+            Joiner firstRun = badAfterAdded.Joiner();
+            Shown badShown = new Shown();
+            Task<JoinStep> badJoin = firstRun.Conversation.RunAsync(DeviceKind.Phone, null, badShown);
+            badAfterAdded.ApproveAsync(badShown, ApproveUntil.Added).GetAwaiter().GetResult();
+            badJoin.GetAwaiter().GetResult();
+            PendingJoinRecord marked = firstRun.Joins.ListAsync().GetAwaiter().GetResult().Single() with { SawAddedUtc = DateTimeOffset.UtcNow };
+            firstRun.Joins.SaveAsync(marked).GetAwaiter().GetResult();
+            badAfterAdded.Box.Fail = null;
+            badAfterAdded.Box.Approver.SendChainAsync(ChainMessage.ToText(badAfterAdded.Origin.Chain)).GetAwaiter().GetResult();
+            Joiner resumed = badAfterAdded.Joiner(firstRun);
+            JoinStep badChainOnceAdded = resumed.Conversation.ResumeAsync(marked).GetAwaiter().GetResult();
+            bool badChainKeysKept = badAfterAdded.HasKeys(resumed);
+
+            using Devices stoppedDelete = new Devices();
+            Joiner deleting = stoppedDelete.ReadyJoiner(TimeSpan.FromMilliseconds(300));
+            deleting.Conversation.ConfirmAsync(false).GetAwaiter().GetResult();
+            stoppedDelete.Box.Stall = step => step == "end";
+            Task<JoinStep> deleteRunning = deleting.Conversation.DeleteKeysAsync();
+            WaitUntil(() => !stoppedDelete.AnyKeys(deleting));
+            JoinStep cancelledDuringDelete = deleting.Conversation.CancelAsync().GetAwaiter().GetResult();
+            JoinStep stoppedDeleteStep = deleteRunning.GetAwaiter().GetResult();
+
+            using Devices early = new Devices();
+            Joiner waitingForInvite = early.Joiner();
+            Shown earlyShown = new Shown();
+            Task<JoinStep> earlyJoin = waitingForInvite.Conversation.RunAsync(DeviceKind.Phone, null, earlyShown);
+            JoinStep earlyText = waitingForInvite.Conversation.UseChainTextAsync("anything").GetAwaiter().GetResult();
+            early.ApproveAsync(earlyShown, ApproveUntil.Chain).GetAwaiter().GetResult();
+            JoinStep earlyStillRuns = earlyJoin.GetAwaiter().GetResult();
+            return new SecondReviewOutcome(owed, yesAgain, savedAgain, deleteAfterYes, guardedKeysKept, closedConfirm, deleteUnchecked, uncheckedKeysKept,
+                approverEndUnchecked, approverEndKeysKept, readyAfterLimits, limited.Box.CommitmentPosts, badChainOnceAdded, badChainKeysKept,
+                cancelledDuringDelete, stoppedDeleteStep, earlyText, earlyStillRuns);
+        })
+        .TheTest
+        .ShouldPass<SecondReviewOutcome>((because, outcome) =>
+        {
+            because.ItsTrue("a second yes saves a profile the vault lost before it finishes: " + outcome.YesAgain,
+                outcome.Owed is JoinStep.ConfirmOwed && outcome.YesAgain is JoinStep.Finished && outcome.SavedAgain is ProfileLoad.Found);
+            because.ItsTrue("after a no and a yes stopped by the caller, the keys can't be deleted: " + outcome.DeleteAfterYes,
+                outcome.DeleteAfterYes.StartsWith("refused", StringComparison.Ordinal) && outcome.GuardedKeysKept);
+            because.ItsTrue("a closed window on the confirmation is final: " + outcome.ClosedConfirm,
+                outcome.ClosedConfirm is JoinStep.FinishedWithoutPasskey { End.Reason: PairingEndReason.Expired });
+            because.ItsTrue("a delete that can't read the saved profile keeps the keys: " + outcome.DeleteUnchecked,
+                outcome.DeleteUnchecked is JoinStep.Failed { KeysDeleted: false } && outcome.UncheckedKeysKept);
+            because.ItsTrue("and so does the other device's end: " + outcome.ApproverEndUnchecked,
+                outcome.ApproverEndUnchecked is JoinStep.AskDelete && outcome.ApproverEndKeysKept);
+            because.ItsTrue("a rate-limited commitment is sent again: " + outcome.ReadyAfterLimits, outcome.ReadyAfterLimits is JoinStep.Ready && outcome.LimitedPosts == 3);
+            because.ItsTrue("an unusable chain once added fails and keeps the keys: " + outcome.BadChainOnceAdded,
+                outcome.BadChainOnceAdded is JoinStep.Failed { KeysDeleted: false } && outcome.BadChainKeysKept);
+            because.ItsTrue("a cancel during a delete says the keys are gone: " + outcome.CancelledDuringDelete + " / " + outcome.StoppedDeleteStep,
+                outcome.CancelledDuringDelete is JoinStep.Ended { KeysDeleted: true } && outcome.StoppedDeleteStep is JoinStep.Unavailable { KeysDeleted: true });
+            because.ItsTrue("chain text before the code changes nothing and leaves the join running: " + outcome.EarlyText,
+                outcome.EarlyText is JoinStep.Failed { KeysDeleted: false } && outcome.EarlyStillRuns is JoinStep.Ready);
+        })
+        .SoBeHappy()
+        .UnlessItFailed();
+    }
+
+    private static string Attempt(Func<JoinStep> action)
+    {
+        try
+        {
+            return "done: " + action();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException)
+        {
+            return "refused: " + ex.GetType().Name;
+        }
+    }
+
     private static void WaitUntil(Func<bool> condition)
     {
         DateTime until = DateTime.UtcNow.AddSeconds(10);
@@ -487,6 +618,20 @@ public class JoinConversationShould : UnitTestMenuContainer
 
         // Whether any key the joining device made is still there.
         public bool AnyKeys(Joiner joiner) => Second.Made.Any(id => Second.GetAsync(id).GetAwaiter().GetResult().Succeeded);
+
+        // A joiner that has reached the question, with a chain that lists it.
+        public Joiner ReadyJoiner(TimeSpan waitLimit)
+        {
+            Joiner joiner = Joiner(null, waitLimit);
+            Shown shown = new Shown();
+            Task<JoinStep> join = joiner.Conversation.RunAsync(DeviceKind.Phone, null, shown);
+            ApproveAsync(shown, ApproveUntil.Chain).GetAwaiter().GetResult();
+            if (join.GetAwaiter().GetResult() is not JoinStep.Ready)
+            {
+                throw new InvalidOperationException("The join didn't reach the question.");
+            }
+            return joiner;
+        }
 
         public string Invite() => Approving.CreateInvite(Origin).ToText();
 
@@ -596,4 +741,8 @@ public class JoinConversationShould : UnitTestMenuContainer
 
     private sealed record SafetyOutcome(JoinStep AskedForSwapped, bool SwappedKeysKept, JoinStep RefusedInvite, PairingEndReason? BadInviteEnd, JoinStep KeysFailed,
         PairingEndReason? KeysFailedEnd, JoinStep NotSaved, bool MarkedWithoutProfile, JoinStep SavedOnRetry, JoinStep VaultUnavailable, int PostsOnResume);
+
+    private sealed record SecondReviewOutcome(JoinStep Owed, JoinStep YesAgain, ProfileLoad SavedAgain, string DeleteAfterYes, bool GuardedKeysKept, JoinStep ClosedConfirm,
+        JoinStep DeleteUnchecked, bool UncheckedKeysKept, JoinStep ApproverEndUnchecked, bool ApproverEndKeysKept, JoinStep ReadyAfterLimits, int LimitedPosts,
+        JoinStep BadChainOnceAdded, bool BadChainKeysKept, JoinStep CancelledDuringDelete, JoinStep StoppedDeleteStep, JoinStep EarlyText, JoinStep EarlyStillRuns);
 }
