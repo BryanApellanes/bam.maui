@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### A secure value store for command lines and servers (bam.maui#169)
+- New `FileSecureValueStore`: an `ISecureValueStore` for machines with no phone keystore, so `ProfileVault` can keep an account profile there. Each value is sealed with bam.encryption's `AtRestValue` under a key from the host's `IAtRestKeySource`, and written through `DirectoryAppFileStore`, so a write replaces the file whole or not at all. Files are named by a hash of their key, and the key is bound into the seal, so a file moved to another name doesn't open. The folder is restricted to its owner (mode 0700, or an owner-only access list on Windows). The key is never created implicitly: the host calls `CreateKeyIfMissing()` once at setup. A value that won't open is an error, never "no value".
+
 ### Stored joins and adds, and removing a device (bam.maui#157, part 1 of 3)
 - New `IPendingJoinStore` / `PendingJoinStore`: the new device's unfinished joins (`PendingJoinRecord`: the link, the invite, the challenge, the key ids and fingerprints, the reveal, the code, when the person said "yes" and when this device saw it was added), kept in the profile vault's secure store so a join can resume after a restart. `ToPendingJoin` gives the join back as `DevicePairing` takes it; `ToString` never shows the link secret, the reveal or the code.
 - New `IPendingAddStore` / `PendingAddStore`: the existing device's unfinished adds (`PendingAddRecord`: the link id, the new device's fingerprint, whether `Added` and the chain were sent, when `Paired` was first read, and when "Remove" was tapped). The signed chain goes in the app file store, and the record names it by length and head hash: a file that isn't that chain is never returned. `UpdateAsync` changes the record and keeps the chain, its anchor and the account.
