@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### The new device's side of relay pairing (bam.maui#157, part 2 of 3)
+- New `JoinConversation`: runs a join over an `IJoinTransport`. It shows the account's short name and then the code (`JoinShown`), stores the join before posting the reveal, asks "Does your other device say it added this one?" once a verified chain lists this device, saves the profile before marking "yes", and sends the confirmation. `ResumeAsync` picks up a stored join after a restart (a saved profile listing this device counts as "yes"); `UseChainTextAsync` takes the chain as text when the relay couldn't carry it; `CancelAsync` and `DeleteKeysAsync` follow the design's rules for who may delete the new keys. Results are `JoinStep` cases.
+- Every wait and send is bounded by `JoinConversationOptions.WaitLimit` (the pairing window by default), and a send the server didn't answer is sent again unchanged. A confirmation the server refuses for good (`DeviceLinkDenied`, `PairingWindowClosed`) finishes without a passkey instead of being retried.
+
 ### Stored joins and adds, and removing a device (bam.maui#157, part 1 of 3)
 - New `IPendingJoinStore` / `PendingJoinStore`: the new device's unfinished joins (`PendingJoinRecord`: the link, the invite, the challenge, the key ids and fingerprints, the reveal, the code, when the person said "yes" and when this device saw it was added), kept in the profile vault's secure store so a join can resume after a restart. `ToPendingJoin` gives the join back as `DevicePairing` takes it; `ToString` never shows the link secret, the reveal or the code.
 - New `IPendingAddStore` / `PendingAddStore`: the existing device's unfinished adds (`PendingAddRecord`: the link id, the new device's fingerprint, whether `Added` and the chain were sent, when `Paired` was first read, and when "Remove" was tapped). The signed chain goes in the app file store, and the record names it by length and head hash: a file that isn't that chain is never returned. `UpdateAsync` changes the record and keeps the chain, its anchor and the account.
