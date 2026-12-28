@@ -36,5 +36,21 @@ check "  at the pin" "$(git -C "$work/bamtk" rev-parse HEAD)" "$merged"
 printf '%s\r\n' "$tip" > "$work/pin"
 check "a CRLF file is read" "$( (cd "$work/bamtk" && bash "$script" "$work/pin") > /dev/null 2>&1; echo $?)" 0
 
+# bam.maui#165: the branch moves while the job runs, and the commits it brings record a submodule commit that no
+# longer exists. The pin script's fetch must not follow submodules.
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=protocol.file.allow GIT_CONFIG_VALUE_0=always
+git init -q "$work/lib" && git -C "$work/lib" commit -q --allow-empty -m lib
+lib=$(git -C "$work/lib" rev-parse HEAD)
+git -C "$work/origin" submodule --quiet add "file://$work/lib" submodules/lib && git -C "$work/origin" commit -q -m "add lib"
+withlib=$(git -C "$work/origin" rev-parse HEAD)
+git clone -q --depth 1 --branch bamtk "file://$work/origin" "$work/moved"
+git -C "$work/moved" submodule --quiet update --init --depth 1
+for id in 1111111111111111111111111111111111111111 "$lib"; do
+  git -C "$work/origin" update-index --cacheinfo "160000,$id,submodules/lib" && git -C "$work/origin" commit -q -m "lib at $id"
+done
+printf '%s\n' "$withlib" > "$work/pin"
+check "a pin is checked out when the branch moved past an unreachable submodule commit" "$( (cd "$work/moved" && bash "$script" "$work/pin") > /dev/null 2>&1; echo $?)" 0
+check "  at the pin" "$(git -C "$work/moved" rev-parse HEAD)" "$withlib"
+
 echo "checkout-bamtk-pin: $passed passed, $failed failed"
 [ "$failed" = 0 ]
