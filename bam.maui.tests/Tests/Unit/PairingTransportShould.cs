@@ -578,7 +578,7 @@ public class PairingTransportShould : UnitTestMenuContainer
     public void CountTheAddedAndChainTextAsAddedWhenTheAnswerLeavesTheTimeOut()
     {
         After.Setup(reg => reg.Set(new FakeAccountEndpoints()))
-        .When<FakeAccountEndpoints>("reads the chain, reads Added, posts Added and reads the invite, each without addedUtc, then gets an end", (endpoints, reg) =>
+        .When<FakeAccountEndpoints>("reads the chain, reads Added, posts Added and reads the invite, each without addedUtc, then gets an end; and posts Added that loses to an end", (endpoints, reg) =>
         {
             endpoints.Respond(HttpStatusCode.OK, State("Open", text: "bam-chain.1.c"));
             endpoints.Respond(HttpStatusCode.OK, State("Ended", reason: "Cancelled", by: "Approver"));
@@ -602,7 +602,12 @@ public class PairingTransportShould : UnitTestMenuContainer
             RelayPairingTransport early = Transport(endpoints, RelayPairingLink.ForRequester(Server, "link-35", Secret));
             Wait(early.ReceiveInviteAsync());
             PairingReceipt beforeAdded = Wait(early.ReceiveChallengeAsync());
-            return new AddedTextOutcome(afterChain, afterAdded, afterPost, beforeAdded.End);
+
+            // The new device's person cancels while this device is at its signing prompt: the post is answered with the end.
+            endpoints.Respond(HttpStatusCode.OK, State("Ended", reason: "Cancelled", by: "Requester"));
+            RelayPairingTransport refused = Transport(endpoints, RelayPairingLink.ForApprover(Server, "link-37"));
+            PairingEnd? refusedPost = Wait(refused.SendAddedAsync());
+            return new AddedTextOutcome(afterChain, afterAdded, afterPost, beforeAdded.End, refusedPost);
         })
         .TheTest
         .ShouldPass<AddedTextOutcome>((because, outcome) =>
@@ -611,6 +616,8 @@ public class PairingTransportShould : UnitTestMenuContainer
             because.ItsTrue("an end after the Added text was read counts as after Added: " + outcome.AfterAdded, outcome.AfterAdded?.AfterAdded == true);
             because.ItsTrue("the existing device's end after posting Added counts as after Added: " + outcome.AfterPost, outcome.AfterPost.AfterAdded && outcome.AfterPost.BySelf);
             because.ItsTrue("an end after only the invite doesn't: " + outcome.BeforeAdded, outcome.BeforeAdded is not null && !outcome.BeforeAdded.AfterAdded);
+            because.ItsTrue("nor does a post of Added answered with an end, which the server didn't store: " + outcome.RefusedPost,
+                outcome.RefusedPost is not null && !outcome.RefusedPost.AfterAdded && !outcome.RefusedPost.BySelf);
         })
         .SoBeHappy()
         .UnlessItFailed();
@@ -769,7 +776,7 @@ public class PairingTransportShould : UnitTestMenuContainer
 
     private sealed record ResumeOutcome(PairingEnd? Confirmed, string Routes, PairingEnd? Ended);
 
-    private sealed record AddedTextOutcome(PairingEnd? AfterChain, PairingEnd? AfterAdded, PairingEnd AfterPost, PairingEnd? BeforeAdded);
+    private sealed record AddedTextOutcome(PairingEnd? AfterChain, PairingEnd? AfterAdded, PairingEnd AfterPost, PairingEnd? BeforeAdded, PairingEnd? RefusedPost);
 
     private sealed record OwnCodeOutcome(bool TimingRefused, string Unreachable, string Paired, string Invalid, int Calls);
 }

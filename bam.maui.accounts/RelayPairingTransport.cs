@@ -316,11 +316,12 @@ public sealed class RelayPairingTransport : IInviteTransport, IJoinTransport
         }
         PairingState state = ReadState(payload, route);
         bool addedSlot = slot is PairingSlot.Added or PairingSlot.Chain;
-        if (state.AddedUtc is not null || (addedSlot && state.Text is not null) || (addedSlot && text is not null))
+        if (state.AddedUtc is not null || (addedSlot && state.Text is not null) || (addedSlot && text is not null && state.Phase != PairingPhase.Ended))
         {
             // Kept once seen: a later answer without it doesn't make the new device's keys deletable again. The Added and
-            // Chain slots are written only after the new device is added, so reading or writing either counts, as in
-            // TextPairingTransport, even when the answer leaves addedUtc out.
+            // Chain slots are written only after the new device is added, so reading either, or a post of either that the
+            // server took, counts, as in TextPairingTransport, even when the answer leaves addedUtc out. A post answered
+            // with an end wasn't stored, so it doesn't count.
             _addedSeen = true;
         }
         if (state.Phase == PairingPhase.Ended && Ended is null)
