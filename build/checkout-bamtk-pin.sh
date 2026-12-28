@@ -13,12 +13,12 @@ pin=$(tr -d ' \r\n' < "$file")
 
 # A shallow checkout can't tell whether the pin is on the branch.
 if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
-  git fetch -q --no-tags --unshallow origin +refs/heads/bamtk:refs/remotes/origin/bamtk
+  git fetch -q --no-tags --no-recurse-submodules --unshallow origin +refs/heads/bamtk:refs/remotes/origin/bamtk
 else
-  git fetch -q --no-tags origin +refs/heads/bamtk:refs/remotes/origin/bamtk
+  git fetch -q --no-tags --no-recurse-submodules origin +refs/heads/bamtk:refs/remotes/origin/bamtk
 fi
 # A commit only on another branch isn't fetched above; fetch it by id so the refusal can say why.
-git cat-file -e "$pin^{commit}" 2>/dev/null || git fetch -q --no-tags origin "$pin" 2>/dev/null || true
+git cat-file -e "$pin^{commit}" 2>/dev/null || git fetch -q --no-tags --no-recurse-submodules origin "$pin" 2>/dev/null || true
 git cat-file -e "$pin^{commit}" 2>/dev/null || { echo "::error::bamtk has no commit $pin."; exit 1; }
 # The full ref name: a tag called origin/bamtk would shadow the short one (bam.maui#106).
 git merge-base --is-ancestor "$pin" refs/remotes/origin/bamtk || { echo "::error::$pin isn't on bamtk's bamtk branch; pin a merged commit."; exit 1; }
