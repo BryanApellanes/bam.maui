@@ -18,7 +18,11 @@ namespace Bam.Maui.Accounts;
 /// <para>The folder is made readable by its owner only: mode 0700 on Linux and macOS, and on Windows an access list that
 /// grants the current user alone, with inherited entries removed.</para>
 /// <para>The key is never created here (bam.encryption#30): call <see cref="CreateKeyIfMissing"/> once when the host sets
-/// up, and a lost key then shows as an error instead of a silently empty store.</para>
+/// up, and a lost key then shows as an error on every read and write instead of a silently empty store.</para>
+/// <para>Limits: use one instance per folder, in one process; files are locked per process, not across processes. Give
+/// each store its own key name. A sealed file is bound to its key, not to a version, so an older copy of a value, or a
+/// removed one, opens again if someone with write access to the folder puts it back; the folder being owner only is what
+/// stands against that.</para>
 /// </remarks>
 public sealed class FileSecureValueStore : ISecureValueStore
 {
@@ -28,12 +32,14 @@ public sealed class FileSecureValueStore : ISecureValueStore
     private const string FileSuffix = ".value";
     private const string AssociatedDataPrefix = "bam.maui.secure-value.v1:";
 
+    // Throws on text that isn't valid UTF-16 (an unpaired surrogate), so two different keys never share a file.
+    private static readonly UTF8Encoding StrictUtf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
     private readonly string _directory;
     private readonly DirectoryAppFileStore _files;
     private readonly IAtRestKeySource _keys;
     private readonly string _keyName;
     private readonly object _folderLock = new object();
-    private bool _folderReady;
 
     /// <summary>Creates the store; the folder is made, owner only, when it's first used.</summary>
     /// <param name="directory">The folder, as a full path; one the host keeps for this store alone.</param>
@@ -66,12 +72,12 @@ public sealed class FileSecureValueStore : ISecureValueStore
     {
         ArgumentNullException.ThrowIfNull(key);
         EnsureFolder();
+        using AeadKey aead = Key();
         byte[]? sealedValue = await _files.ReadAsync(FileNameOf(key)).ConfigureAwait(false);
         if (sealedValue is null)
         {
             return null;
         }
-        using AeadKey aead = Key();
         AtRestOpenResult opened = AtRestValue.Open(aead, sealedValue, AssociatedData(key));
         if (!opened.Succeeded || opened.Plaintext is null)
         {
@@ -91,7 +97,7 @@ public sealed class FileSecureValueStore : ISecureValueStore
         byte[] sealedValue;
         using (AeadKey aead = Key())
         {
-            sealedValue = AtRestValue.Seal(aead, Encoding.UTF8.GetBytes(value), AssociatedData(key));
+            sealedValue = AtRestValue.Seal(aead, StrictUtf8.GetBytes(value), AssociatedData(key));
         }
         await _files.WriteAsync(FileNameOf(key), sealedValue).ConfigureAwait(false);
     }
@@ -107,47 +113,93 @@ public sealed class FileSecureValueStore : ISecureValueStore
     /// <summary>The file a key is stored in: a hash, so any key is a plain, fixed-length name.</summary>
     /// <param name="key">The key.</param>
     /// <returns>The file name.</returns>
-    internal static string FileNameOf(string key) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key))) + FileSuffix;
+    internal static string FileNameOf(string key) => Convert.ToHexStringLower(SHA256.HashData(KeyBytes(key))) + FileSuffix;
 
-    private static byte[] AssociatedData(string key) => Encoding.UTF8.GetBytes(AssociatedDataPrefix + key);
+    private static byte[] AssociatedData(string key) => StrictUtf8.GetBytes(AssociatedDataPrefix + key);
+
+    private static byte[] KeyBytes(string key)
+    {
+        try
+        {
+            return StrictUtf8.GetBytes(key);
+        }
+        catch (EncoderFallbackException ex)
+        {
+            throw new ArgumentException("The key isn't valid text.", nameof(key), ex);
+        }
+    }
 
     private AeadKey Key() => _keys.GetKey(_keyName)
         ?? throw new InvalidOperationException("The secure value store's key \"" + _keyName + "\" is missing. Create it once when the host is set up.");
 
-    // Makes the folder, owner only, before the first file in it; an existing folder is narrowed to owner only too.
+    // Makes the folder owner only before any file goes in it, every time it's missing (it may have been removed since), and
+    // narrows an existing one on first use. Reads the protection back, so a folder that can't be restricted is an error.
+    private bool _folderChecked;
+
     private void EnsureFolder()
     {
         lock (_folderLock)
         {
-            if (_folderReady)
+            if (_folderChecked && Directory.Exists(_directory))
             {
                 return;
             }
             if (OperatingSystem.IsWindows())
             {
-                Directory.CreateDirectory(_directory);
-                RestrictToOwner(new DirectoryInfo(_directory));
+                DirectoryInfo folder = new DirectoryInfo(_directory);
+                if (!folder.Exists)
+                {
+                    // Created with its access list in one call, so it's never open to others, even briefly.
+                    folder.Create(OwnerOnlySecurity());
+                }
+                else
+                {
+                    folder.SetAccessControl(OwnerOnlySecurity());
+                }
+                if (!IsOwnerOnly(new DirectoryInfo(_directory)))
+                {
+                    throw new InvalidOperationException("The secure value folder couldn't be made readable by its owner only.");
+                }
             }
             else
             {
                 const UnixFileMode OwnerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
                 Directory.CreateDirectory(_directory, OwnerOnly);
                 File.SetUnixFileMode(_directory, OwnerOnly);
+                if (File.GetUnixFileMode(_directory) != OwnerOnly)
+                {
+                    throw new InvalidOperationException("The secure value folder couldn't be made readable by its owner only.");
+                }
             }
-            _folderReady = true;
+            _folderChecked = true;
         }
     }
 
     [SupportedOSPlatform("windows")]
-    private static void RestrictToOwner(DirectoryInfo folder)
+    private static DirectorySecurity OwnerOnlySecurity()
     {
-        using WindowsIdentity me = WindowsIdentity.GetCurrent();
-        SecurityIdentifier owner = me.User ?? throw new InvalidOperationException("The current Windows user has no security id.");
+        SecurityIdentifier owner = CurrentUser();
         DirectorySecurity security = new DirectorySecurity();
         security.SetOwner(owner);
         security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
         security.AddAccessRule(new FileSystemAccessRule(owner, FileSystemRights.FullControl,
             InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
-        folder.SetAccessControl(security);
+        return security;
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static bool IsOwnerOnly(DirectoryInfo folder)
+    {
+        SecurityIdentifier owner = CurrentUser();
+        DirectorySecurity security = folder.GetAccessControl();
+        return security.AreAccessRulesProtected && security.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>()
+            .All(rule => rule.AccessControlType == AccessControlType.Deny || rule.IdentityReference.Equals(owner));
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static SecurityIdentifier CurrentUser()
+    {
+        using WindowsIdentity me = WindowsIdentity.GetCurrent();
+        return me.User ?? throw new InvalidOperationException("The current Windows user has no security id.");
     }
 }

@@ -79,8 +79,10 @@ public class FileSecureValueStoreShould : UnitTestMenuContainer
                 string otherKeyOpened = Attempt(() => otherKey.GetAsync("b").GetAwaiter().GetResult());
                 FileSecureValueStore keyless = new FileSecureValueStore(folder, new InMemoryAtRestKeySource());
                 string keylessSet = Attempt(() => { keyless.SetAsync("d", "x").GetAwaiter().GetResult(); return "set"; });
+                string keylessGet = Attempt(() => keyless.GetAsync("b").GetAwaiter().GetResult());
+                string badKey = Attempt(() => { store.SetAsync("bad\uD800key", "x").GetAwaiter().GetResult(); return "set"; });
                 return new KeyOutcome(removed, removedAgain, afterRemove, movedOpened, stillThere, otherKeyOpened, keylessSet,
-                    File.Exists(Path.Combine(folder, FileSecureValueStore.FileNameOf("d"))));
+                    File.Exists(Path.Combine(folder, FileSecureValueStore.FileNameOf("d"))), keylessGet, badKey);
             }
             finally
             {
@@ -96,6 +98,9 @@ public class FileSecureValueStoreShould : UnitTestMenuContainer
             because.ItsTrue("a value doesn't open under another key: " + outcome.OtherKeyOpened, outcome.OtherKeyOpened.StartsWith("refused", StringComparison.Ordinal));
             because.ItsTrue("a store without its key refuses to write, and writes nothing: " + outcome.KeylessSet,
                 outcome.KeylessSet.StartsWith("refused", StringComparison.Ordinal) && !outcome.KeylessFileWritten);
+            because.ItsTrue("and refuses to read a value that is there, saying the key is missing: " + outcome.KeylessGet,
+                outcome.KeylessGet.StartsWith("refused", StringComparison.Ordinal) && outcome.KeylessGet.Contains("is missing", StringComparison.Ordinal));
+            because.ItsTrue("a key that isn't valid text is refused, so two keys never share a file: " + outcome.BadKey, outcome.BadKey.StartsWith("refused", StringComparison.Ordinal));
         })
         .SoBeHappy()
         .UnlessItFailed();
@@ -144,7 +149,7 @@ public class FileSecureValueStoreShould : UnitTestMenuContainer
     [UnitTest]
     public void KeepItsFolderToItsOwner()
     {
-        When.A<FileSecureValueStoreShould>("makes its folder", () => this, _ =>
+        When.A<FileSecureValueStoreShould>("makes its folder, and makes it again after it was removed", () => this, _ =>
         {
             string folder = NewFolder();
             try
@@ -153,7 +158,10 @@ public class FileSecureValueStoreShould : UnitTestMenuContainer
                 FileSecureValueStore store = new FileSecureValueStore(folder, keys);
                 store.CreateKeyIfMissing();
                 store.SetAsync("a", "x").GetAwaiter().GetResult();
-                return new FolderOutcome(OwnerOnly(folder), OwnerOnly(Path.Combine(folder, FileSecureValueStore.FileNameOf("a"))));
+                string first = OwnerOnly(folder);
+                Directory.Delete(folder, true);
+                store.SetAsync("b", "y").GetAwaiter().GetResult();
+                return new FolderOutcome(first, OwnerOnly(Path.Combine(folder, FileSecureValueStore.FileNameOf("b"))), OwnerOnly(folder));
             }
             finally
             {
@@ -165,6 +173,7 @@ public class FileSecureValueStoreShould : UnitTestMenuContainer
         {
             because.ItsTrue("the folder is its owner's only: " + outcome.Folder, outcome.Folder == "owner only");
             because.ItsTrue("and so is a file in it: " + outcome.File, outcome.File == "owner only");
+            because.ItsTrue("a folder removed between writes comes back owner only: " + outcome.Remade, outcome.Remade == "owner only");
         })
         .SoBeHappy()
         .UnlessItFailed();
@@ -181,9 +190,9 @@ public class FileSecureValueStoreShould : UnitTestMenuContainer
         {
             return "opened: " + action();
         }
-        catch (Exception ex) when (ex is InvalidOperationException or IOException)
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or ArgumentException)
         {
-            return "refused: " + ex.GetType().Name;
+            return "refused: " + ex.GetType().Name + ": " + ex.Message;
         }
     }
 
@@ -208,9 +217,9 @@ public class FileSecureValueStoreShould : UnitTestMenuContainer
     private sealed record RestartOutcome(bool Created, bool CreatedAgain, ProfileLoad Loaded, string AccountId, bool PlaintextOnDisk);
 
     private sealed record KeyOutcome(bool Removed, bool RemovedAgain, string? AfterRemove, string MovedOpened, string? StillThere, string OtherKeyOpened, string KeylessSet,
-        bool KeylessFileWritten);
+        bool KeylessFileWritten, string KeylessGet, string BadKey);
 
     private sealed record HalfOutcome(string Stopped, string? AfterStop, int LeftoversAfterStop, string? WithLeftover, bool LeftoverAfterRemove);
 
-    private sealed record FolderOutcome(string Folder, string File);
+    private sealed record FolderOutcome(string Folder, string File, string Remade);
 }
